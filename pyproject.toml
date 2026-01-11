@@ -1,0 +1,175 @@
+[project]
+name = "tensor-portfolio"
+version = "0.1.0"
+description = "Tensor Network Portfolio Optimization Platform for Indian Investors"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "Tensor Portfolio Team"}
+]
+keywords = ["portfolio", "optimization", "tensor-network", "finance", "india"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+dependencies = [
+    # Web Framework
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "python-multipart>=0.0.6",
+
+    # Database
+    "sqlalchemy>=2.0.25",
+    "asyncpg>=0.29.0",
+    "alembic>=1.13.1",
+    "psycopg2-binary>=2.9.9",
+
+    # Redis & Caching
+    "redis>=5.0.1",
+    "hiredis>=2.3.2",
+
+    # Task Queue
+    "celery[redis]>=5.3.6",
+
+    # Data Processing
+    "numpy>=1.26.3",
+    "scipy>=1.12.0",
+    "pandas>=2.1.4",
+    "polars>=0.20.5",
+
+    # Machine Learning
+    "scikit-learn>=1.4.0",
+    "hmmlearn>=0.3.0",
+
+    # Financial Data
+    "yfinance>=0.2.35",
+    "requests>=2.31.0",
+    "aiohttp>=3.9.1",
+    "beautifulsoup4>=4.12.3",
+    "lxml>=5.1.0",
+
+    # Authentication & Security
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "cryptography>=42.0.0",
+
+    # Validation & Settings
+    "pydantic>=2.5.3",
+    "pydantic-settings>=2.1.0",
+    "email-validator>=2.1.0",
+
+    # Date/Time
+    "python-dateutil>=2.8.2",
+    "pytz>=2024.1",
+
+    # Logging & Monitoring
+    "structlog>=24.1.0",
+    "prometheus-client>=0.19.0",
+
+    # Utilities
+    "httpx>=0.26.0",
+    "tenacity>=8.2.3",
+    "orjson>=3.9.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.4",
+    "pytest-asyncio>=0.23.3",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.12.0",
+    "hypothesis>=6.92.2",
+    "mypy>=1.8.0",
+    "ruff>=0.1.13",
+    "black>=24.1.0",
+    "isort>=5.13.2",
+    "pre-commit>=3.6.0",
+    "faker>=22.2.0",
+    "factory-boy>=3.3.0",
+    "respx>=0.20.2",
+]
+
+gpu = [
+    "jax[cuda12_pip]>=0.4.23",
+    "jaxlib>=0.4.23",
+]
+
+[project.scripts]
+tensor-portfolio = "tensor_portfolio.api.main:run"
+tp-worker = "tensor_portfolio.workers.celery_app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tensor_portfolio"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-v --cov=tensor_portfolio --cov-report=term-missing --cov-report=html"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = [
+    "yfinance.*",
+    "hmmlearn.*",
+    "celery.*",
+    "redis.*",
+]
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # Pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+    "ARG", # flake8-unused-arguments
+    "SIM", # flake8-simplify
+]
+ignore = [
+    "E501",  # line too long (handled by black)
+    "B008",  # do not perform function calls in argument defaults
+]
+
+[tool.ruff.isort]
+known-first-party = ["tensor_portfolio"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.coverage.run]
+source = ["src/tensor_portfolio"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+]

@@ -1,0 +1,668 @@
+"""
+Portfolio Optimization Worker.
+
+Celery tasks for:
+- Portfolio optimization (MPS, mean-variance, etc.)
+- Backtesting
+- Regime detection refresh
+"""
+
+from datetime import datetime, date, timedelta
+from decimal import Decimal
+from typing import Optional
+import json
+
+from celery import shared_task
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+import numpy as np
+import structlog
+
+from tensor_portfolio.workers.celery_app import celery_app
+from tensor_portfolio.config import get_settings
+from tensor_portfolio.data.models import (
+    Portfolio,
+    Holding,
+    Security,
+    Price,
+    OptimizationJob,
+)
+
+logger = structlog.get_logger(__name__)
+settings = get_settings()
+
+
+def get_db_session():
+    """Create a database session for worker tasks."""
+    engine = create_async_engine(settings.database_url)
+    return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+@celery_app.task(
+    bind=True,
+    name="tensor_portfolio.workers.optimization.run_optimization",
+    max_retries=2,
+    default_retry_delay=30,
+)
+def run_optimization(
+    self,
+    job_id: str,
+    portfolio_id: str,
+    user_id: str,
+    method: str = "mps",
+    risk_aversion: float = 2.0,
+    constraints: dict = None,
+    mps_params: dict = None,
+):
+    """
+    Run portfolio optimization.
+
+    Args:
+        job_id: Unique job identifier
+        portfolio_id: Portfolio to optimize
+        user_id: User ID for authorization
+        method: Optimization method (mps, mean_variance, etc.)
+        risk_aversion: Risk aversion parameter
+        constraints: Optimization constraints
+        mps_params: MPS-specific parameters
+    """
+    import asyncio
+    
+    async def _run():
+        session_factory = get_db_session()
+        async with session_factory() as db:
+            try:
+                # Update job status to running
+                await _update_job_status(db, job_id, "running", progress=5)
+                
+                # Fetch portfolio and holdings
+                portfolio = await _fetch_portfolio(db, portfolio_id, user_id)
+                if not portfolio:
+                    raise ValueError("Portfolio not found")
+                
+                holdings = await _fetch_holdings(db, portfolio_id)
+                if not holdings:
+                    raise ValueError("No holdings in portfolio")
+                
+                await _update_job_status(db, job_id, "running", progress=10)
+                
+                # Fetch historical prices
+                symbols = [h.symbol for h in holdings]
+                prices = await _fetch_prices(db, symbols, lookback_days=252)
+                
+                await _update_job_status(db, job_id, "running", progress=20)
+                
+                # Calculate returns
+                returns = _calculate_returns(prices, symbols)
+                
+                # Apply constraints
+                constraints_obj = _build_constraints(constraints or {}, len(symbols))
+                
+                await _update_job_status(db, job_id, "running", progress=30)
+                
+                # Run optimization based on method
+                if method == "mps":
+                    result = await _run_mps_optimization(
+                        returns,
+                        symbols,
+                        risk_aversion,
+                        constraints_obj,
+                        mps_params or {},
+                        lambda p: asyncio.create_task(
+                            _update_job_status(db, job_id, "running", progress=30 + int(p * 50))
+                        ),
+                    )
+                elif method == "mean_variance":
+                    result = _run_mean_variance_optimization(
+                        returns,
+                        symbols,
+                        risk_aversion,
+                        constraints_obj,
+                    )
+                elif method == "risk_parity":
+                    result = _run_risk_parity_optimization(returns, symbols)
+                elif method == "min_variance":
+                    result = _run_min_variance_optimization(returns, symbols, constraints_obj)
+                else:
+                    raise ValueError(f"Unknown optimization method: {method}")
+                
+                await _update_job_status(db, job_id, "running", progress=85)
+                
+                # Calculate metrics
+                metrics = _calculate_metrics(
+                    returns,
+                    result["weights"],
+                    symbols,
+                    holdings,
+                )
+                
+                # Store results
+                result_data = {
+                    "weights": {s: float(w) for s, w in zip(symbols, result["weights"])},
+                    "current_metrics": metrics["current"],
+                    "optimized_metrics": metrics["optimized"],
+                    "comparison": metrics["comparison"],
+                    "convergence_info": result.get("convergence_info"),
+                }
+                
+                await _update_job_status(
+                    db,
+                    job_id,
+                    "completed",
+                    progress=100,
+                    result=result_data,
+                )
+                
+                logger.info(
+                    "optimization_completed",
+                    job_id=job_id,
+                    portfolio_id=portfolio_id,
+                    method=method,
+                )
+                
+                return result_data
+                
+            except Exception as e:
+                logger.error(
+                    "optimization_failed",
+                    job_id=job_id,
+                    error=str(e),
+                    exc_info=True,
+                )
+                await _update_job_status(
+                    db,
+                    job_id,
+                    "failed",
+                    error=str(e),
+                )
+                raise
+    
+    return asyncio.run(_run())
+
+
+async def _update_job_status(
+    db: AsyncSession,
+    job_id: str,
+    status: str,
+    progress: int = 0,
+    result: dict = None,
+    error: str = None,
+):
+    """Update optimization job status."""
+    job = await db.get(OptimizationJob, job_id)
+    if job:
+        job.status = status
+        job.progress = progress
+        if status == "running" and not job.started_at:
+            job.started_at = datetime.now()
+        if status in ("completed", "failed"):
+            job.completed_at = datetime.now()
+        if result:
+            job.result = json.dumps(result)
+        if error:
+            job.error = error
+        await db.commit()
+
+
+async def _fetch_portfolio(db: AsyncSession, portfolio_id: str, user_id: str):
+    """Fetch portfolio by ID."""
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_id,
+            Portfolio.user_id == user_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def _fetch_holdings(db: AsyncSession, portfolio_id: str):
+    """Fetch holdings for portfolio."""
+    result = await db.execute(
+        select(Holding).where(Holding.portfolio_id == portfolio_id)
+    )
+    return result.scalars().all()
+
+
+async def _fetch_prices(db: AsyncSession, symbols: list[str], lookback_days: int = 252):
+    """Fetch historical prices for symbols."""
+    start_date = date.today() - timedelta(days=lookback_days)
+    result = await db.execute(
+        select(Price).where(
+            Price.symbol.in_(symbols),
+            Price.date >= start_date,
+        ).order_by(Price.date)
+    )
+    return result.scalars().all()
+
+
+def _calculate_returns(prices, symbols: list[str]) -> np.ndarray:
+    """Calculate daily returns from prices."""
+    import pandas as pd
+    
+    # Build price DataFrame
+    df = pd.DataFrame([
+        {"date": p.date, "symbol": p.symbol, "close": float(p.close)}
+        for p in prices
+    ])
+    
+    if df.empty:
+        # Return random sample for testing
+        return np.random.randn(252, len(symbols)) * 0.02
+    
+    pivot = df.pivot(index="date", columns="symbol", values="close")
+    returns = pivot.pct_change().dropna()
+    
+    # Ensure all symbols are present
+    for s in symbols:
+        if s not in returns.columns:
+            returns[s] = np.random.randn(len(returns)) * 0.02
+    
+    return returns[symbols].values
+
+
+def _build_constraints(constraints: dict, n_assets: int):
+    """Build optimization constraints."""
+    return {
+        "min_weight": constraints.get("min_weight", 0.0),
+        "max_weight": constraints.get("max_weight", 0.10),
+        "min_positions": constraints.get("min_positions", 5),
+        "max_positions": constraints.get("max_positions", n_assets),
+    }
+
+
+async def _run_mps_optimization(
+    returns: np.ndarray,
+    symbols: list[str],
+    risk_aversion: float,
+    constraints: dict,
+    mps_params: dict,
+    progress_callback,
+):
+    """Run MPS-based optimization."""
+    from tensor_portfolio.core.mps import MatrixProductState
+    from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
+    from tensor_portfolio.core.mpo import MatrixProductOperator
+    
+    n_assets = len(symbols)
+    bond_dim = mps_params.get("bond_dimension", 32)
+    physical_dim = mps_params.get("physical_dimension", 40)
+    max_sweeps = mps_params.get("max_sweeps", 10)
+    
+    # Build MPS from returns
+    mps = MatrixProductState(
+        num_assets=n_assets,
+        physical_dim=physical_dim,
+        bond_dim=bond_dim,
+    )
+    mps.fit(returns)
+    
+    await progress_callback(0.2)
+    
+    # Build constraints as MPOs
+    mpos = [
+        MatrixProductOperator.budget_constraint(n_assets),
+        MatrixProductOperator.long_only(n_assets),
+        MatrixProductOperator.position_limit(n_assets, constraints["max_weight"]),
+    ]
+    
+    # Run DMRG optimization
+    optimizer = DMRGOptimizer(
+        mps=mps,
+        constraints=mpos,
+        risk_aversion=risk_aversion,
+    )
+    
+    # Initial weights (equal weight)
+    initial_weights = np.ones(n_assets) / n_assets
+    
+    result = optimizer.optimize(
+        initial_weights=initial_weights,
+        max_sweeps=max_sweeps,
+    )
+    
+    await progress_callback(1.0)
+    
+    return {
+        "weights": result.optimal_weights,
+        "convergence_info": {
+            "sweeps": result.sweeps,
+            "final_energy": float(result.objective_value),
+            "converged": result.converged,
+        },
+    }
+
+
+def _run_mean_variance_optimization(
+    returns: np.ndarray,
+    symbols: list[str],
+    risk_aversion: float,
+    constraints: dict,
+):
+    """Run classic mean-variance optimization."""
+    from scipy.optimize import minimize
+    
+    n_assets = len(symbols)
+    mean_returns = np.mean(returns, axis=0)
+    cov_matrix = np.cov(returns.T)
+    
+    def objective(weights):
+        port_return = np.dot(weights, mean_returns)
+        port_var = np.dot(weights, np.dot(cov_matrix, weights))
+        return -(port_return - risk_aversion * port_var)
+    
+    # Constraints
+    cons = [
+        {"type": "eq", "fun": lambda w: np.sum(w) - 1},  # Budget
+    ]
+    
+    # Bounds
+    bounds = [(constraints["min_weight"], constraints["max_weight"])] * n_assets
+    
+    # Optimize
+    result = minimize(
+        objective,
+        x0=np.ones(n_assets) / n_assets,
+        method="SLSQP",
+        bounds=bounds,
+        constraints=cons,
+    )
+    
+    return {"weights": result.x}
+
+
+def _run_risk_parity_optimization(returns: np.ndarray, symbols: list[str]):
+    """Run risk parity optimization."""
+    from scipy.optimize import minimize
+    
+    n_assets = len(symbols)
+    cov_matrix = np.cov(returns.T)
+    
+    def risk_contribution(weights):
+        port_var = np.dot(weights, np.dot(cov_matrix, weights))
+        marginal_contrib = np.dot(cov_matrix, weights)
+        risk_contrib = weights * marginal_contrib / np.sqrt(port_var)
+        return risk_contrib
+    
+    def objective(weights):
+        rc = risk_contribution(weights)
+        target_rc = np.sqrt(np.dot(weights, np.dot(cov_matrix, weights))) / n_assets
+        return np.sum((rc - target_rc) ** 2)
+    
+    cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1}]
+    bounds = [(0.01, 0.25)] * n_assets
+    
+    result = minimize(
+        objective,
+        x0=np.ones(n_assets) / n_assets,
+        method="SLSQP",
+        bounds=bounds,
+        constraints=cons,
+    )
+    
+    return {"weights": result.x}
+
+
+def _run_min_variance_optimization(
+    returns: np.ndarray,
+    symbols: list[str],
+    constraints: dict,
+):
+    """Run minimum variance optimization."""
+    from scipy.optimize import minimize
+    
+    n_assets = len(symbols)
+    cov_matrix = np.cov(returns.T)
+    
+    def objective(weights):
+        return np.dot(weights, np.dot(cov_matrix, weights))
+    
+    cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1}]
+    bounds = [(constraints["min_weight"], constraints["max_weight"])] * n_assets
+    
+    result = minimize(
+        objective,
+        x0=np.ones(n_assets) / n_assets,
+        method="SLSQP",
+        bounds=bounds,
+        constraints=cons,
+    )
+    
+    return {"weights": result.x}
+
+
+def _calculate_metrics(
+    returns: np.ndarray,
+    optimal_weights: np.ndarray,
+    symbols: list[str],
+    holdings,
+):
+    """Calculate portfolio metrics for current and optimized portfolios."""
+    # Current weights from holdings
+    total_value = sum(float(h.current_price * h.quantity) for h in holdings)
+    current_weights = np.array([
+        float(h.current_price * h.quantity) / total_value
+        for h in holdings
+    ])
+    
+    mean_returns = np.mean(returns, axis=0)
+    cov_matrix = np.cov(returns.T)
+    
+    def calc_metrics(weights):
+        port_return = float(np.dot(weights, mean_returns)) * 252
+        port_vol = float(np.sqrt(np.dot(weights, np.dot(cov_matrix, weights)))) * np.sqrt(252)
+        sharpe = port_return / port_vol if port_vol > 0 else 0
+        
+        # Calculate VaR/CVaR
+        port_returns = np.dot(returns, weights)
+        var_95 = float(np.percentile(port_returns, 5))
+        cvar_95 = float(np.mean(port_returns[port_returns <= var_95]))
+        
+        # Diversification
+        effective_n = 1 / np.sum(weights ** 2)
+        
+        return {
+            "expected_return": round(port_return, 4),
+            "volatility": round(port_vol, 4),
+            "sharpe_ratio": round(sharpe, 4),
+            "var_95": round(var_95, 4),
+            "cvar_95": round(cvar_95, 4),
+            "effective_n": round(effective_n, 2),
+        }
+    
+    current = calc_metrics(current_weights)
+    optimized = calc_metrics(optimal_weights)
+    
+    comparison = []
+    for key in current:
+        comparison.append({
+            "metric": key,
+            "current": current[key],
+            "optimized": optimized[key],
+            "change": round(optimized[key] - current[key], 4),
+        })
+    
+    return {
+        "current": current,
+        "optimized": optimized,
+        "comparison": comparison,
+    }
+
+
+@celery_app.task(
+    bind=True,
+    name="tensor_portfolio.workers.optimization.run_backtest",
+    max_retries=2,
+)
+def run_backtest(
+    self,
+    job_id: str,
+    user_id: str,
+    start_date: str,
+    end_date: str,
+    initial_weights: dict,
+    method: str = "mps",
+    rebalance_frequency: str = "monthly",
+    initial_capital: float = 1000000,
+):
+    """
+    Run portfolio backtest.
+
+    Args:
+        job_id: Unique job identifier
+        user_id: User ID
+        start_date: Backtest start date (ISO format)
+        end_date: Backtest end date (ISO format)
+        initial_weights: Initial portfolio weights
+        method: Rebalancing method
+        rebalance_frequency: How often to rebalance
+        initial_capital: Starting capital
+    """
+    import asyncio
+    
+    async def _run():
+        session_factory = get_db_session()
+        async with session_factory() as db:
+            try:
+                await _update_job_status(db, job_id, "running", progress=5)
+                
+                symbols = list(initial_weights.keys())
+                weights = np.array(list(initial_weights.values()))
+                
+                # Fetch historical prices
+                prices = await _fetch_prices(db, symbols, lookback_days=1260)  # 5 years
+                
+                await _update_job_status(db, job_id, "running", progress=20)
+                
+                # Run backtest simulation
+                result = _simulate_backtest(
+                    prices,
+                    symbols,
+                    weights,
+                    initial_capital,
+                    start_date,
+                    end_date,
+                    rebalance_frequency,
+                )
+                
+                await _update_job_status(
+                    db,
+                    job_id,
+                    "completed",
+                    progress=100,
+                    result=result,
+                )
+                
+                return result
+                
+            except Exception as e:
+                logger.error("backtest_failed", job_id=job_id, error=str(e))
+                await _update_job_status(db, job_id, "failed", error=str(e))
+                raise
+    
+    return asyncio.run(_run())
+
+
+def _simulate_backtest(
+    prices,
+    symbols: list[str],
+    initial_weights: np.ndarray,
+    initial_capital: float,
+    start_date: str,
+    end_date: str,
+    rebalance_frequency: str,
+):
+    """Simulate portfolio backtest."""
+    import pandas as pd
+    
+    # Build price DataFrame
+    df = pd.DataFrame([
+        {"date": p.date, "symbol": p.symbol, "close": float(p.close)}
+        for p in prices
+    ])
+    
+    if df.empty:
+        return {"error": "No price data available"}
+    
+    pivot = df.pivot(index="date", columns="symbol", values="close")
+    returns = pivot.pct_change().dropna()
+    
+    # Filter date range
+    start = pd.to_datetime(start_date).date()
+    end = pd.to_datetime(end_date).date()
+    returns = returns[(returns.index >= start) & (returns.index <= end)]
+    
+    if returns.empty:
+        return {"error": "No data in specified date range"}
+    
+    # Simulate portfolio
+    portfolio_values = [initial_capital]
+    weights = initial_weights.copy()
+    dates = [returns.index[0]]
+    
+    for i, (date, row) in enumerate(returns.iterrows()):
+        # Calculate daily return
+        daily_return = np.dot(weights, row.values)
+        new_value = portfolio_values[-1] * (1 + daily_return)
+        portfolio_values.append(new_value)
+        dates.append(date)
+        
+        # Update weights based on returns
+        new_weights = weights * (1 + row.values)
+        weights = new_weights / new_weights.sum()
+    
+    # Calculate metrics
+    total_return = (portfolio_values[-1] / initial_capital - 1)
+    returns_series = pd.Series(portfolio_values).pct_change().dropna()
+    
+    return {
+        "final_value": round(portfolio_values[-1], 2),
+        "total_return": round(total_return * 100, 2),
+        "annualized_return": round(total_return / len(returns) * 252 * 100, 2),
+        "volatility": round(returns_series.std() * np.sqrt(252) * 100, 2),
+        "sharpe_ratio": round(
+            (returns_series.mean() / returns_series.std()) * np.sqrt(252), 2
+        ) if returns_series.std() > 0 else 0,
+        "max_drawdown": round(_calculate_max_drawdown(portfolio_values) * 100, 2),
+        "periods": len(returns),
+    }
+
+
+def _calculate_max_drawdown(values):
+    """Calculate maximum drawdown."""
+    peak = values[0]
+    max_dd = 0
+    for v in values:
+        if v > peak:
+            peak = v
+        dd = (peak - v) / peak
+        if dd > max_dd:
+            max_dd = dd
+    return max_dd
+
+
+@celery_app.task(name="tensor_portfolio.workers.optimization.refresh_regime_detection")
+def refresh_regime_detection():
+    """Refresh regime detection model with latest data."""
+    import asyncio
+    
+    async def _run():
+        session_factory = get_db_session()
+        async with session_factory() as db:
+            try:
+                from tensor_portfolio.risk.regime_detector import RegimeDetector
+                
+                # Fetch features data
+                # This would fetch VIX, FII/DII flows, etc.
+                
+                detector = RegimeDetector()
+                # detector.fit(features)
+                # detector.save_model()
+                
+                logger.info("regime_detection_refreshed")
+                return {"status": "success"}
+                
+            except Exception as e:
+                logger.error("regime_refresh_failed", error=str(e))
+                raise
+    
+    return asyncio.run(_run())

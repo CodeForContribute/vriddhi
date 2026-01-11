@@ -1,0 +1,265 @@
+"""
+Application configuration using Pydantic settings.
+
+Supports loading from environment variables and .env files.
+"""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class DatabaseSettings(BaseSettings):
+    """Database connection settings."""
+
+    model_config = SettingsConfigDict(env_prefix="DB_")
+
+    host: str = "localhost"
+    port: int = 5432
+    user: str = "tensor_user"
+    password: SecretStr = SecretStr("tensor_secret")
+    name: str = "tensor_portfolio"
+    pool_size: int = 5
+    max_overflow: int = 10
+    pool_timeout: int = 30
+    echo: bool = False
+
+    @property
+    def url(self) -> str:
+        """Synchronous database URL."""
+        return (
+            f"postgresql://{self.user}:{self.password.get_secret_value()}"
+            f"@{self.host}:{self.port}/{self.name}"
+        )
+
+    @property
+    def async_url(self) -> str:
+        """Asynchronous database URL for asyncpg."""
+        return (
+            f"postgresql+asyncpg://{self.user}:{self.password.get_secret_value()}"
+            f"@{self.host}:{self.port}/{self.name}"
+        )
+
+
+class RedisSettings(BaseSettings):
+    """Redis connection settings."""
+
+    model_config = SettingsConfigDict(env_prefix="REDIS_")
+
+    host: str = "localhost"
+    port: int = 6379
+    db: int = 0
+    password: SecretStr | None = None
+    ssl: bool = False
+    socket_timeout: int = 5
+    decode_responses: bool = True
+
+    @property
+    def url(self) -> str:
+        """Redis connection URL."""
+        auth = f":{self.password.get_secret_value()}@" if self.password else ""
+        protocol = "rediss" if self.ssl else "redis"
+        return f"{protocol}://{auth}{self.host}:{self.port}/{self.db}"
+
+
+class CelerySettings(BaseSettings):
+    """Celery task queue settings."""
+
+    model_config = SettingsConfigDict(env_prefix="CELERY_")
+
+    broker_url: str = "redis://localhost:6379/1"
+    result_backend: str = "redis://localhost:6379/2"
+    task_serializer: str = "json"
+    result_serializer: str = "json"
+    accept_content: list[str] = ["json"]
+    timezone: str = "Asia/Kolkata"
+    enable_utc: bool = True
+    task_track_started: bool = True
+    task_time_limit: int = 600  # 10 minutes max per task
+    worker_prefetch_multiplier: int = 1
+    worker_concurrency: int = 4
+
+
+class JWTSettings(BaseSettings):
+    """JWT authentication settings."""
+
+    model_config = SettingsConfigDict(env_prefix="JWT_")
+
+    secret_key: SecretStr = SecretStr("your-super-secret-jwt-key-change-in-production")
+    algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 7
+
+
+class SecuritySettings(BaseSettings):
+    """Security-related settings."""
+
+    model_config = SettingsConfigDict(env_prefix="SECURITY_")
+
+    # Encryption key for sensitive data (PAN, bank details)
+    encryption_key: SecretStr = SecretStr("your-32-byte-encryption-key-here!")
+
+    # CORS settings
+    allowed_origins: list[str] = ["http://localhost:3000"]
+    allowed_methods: list[str] = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allowed_headers: list[str] = ["*"]
+
+    # Rate limiting
+    rate_limit_requests: int = 100
+    rate_limit_window_seconds: int = 60
+    optimization_rate_limit: int = 10  # Optimization requests per minute
+
+
+class DataIngestionSettings(BaseSettings):
+    """Settings for market data ingestion."""
+
+    model_config = SettingsConfigDict(env_prefix="DATA_")
+
+    # Yahoo Finance settings
+    yahoo_request_timeout: int = 30
+    yahoo_max_retries: int = 3
+
+    # NSE data settings
+    nse_base_url: str = "https://www.nseindia.com"
+    nse_request_timeout: int = 30
+    nse_max_retries: int = 3
+
+    # AMFI NAV feed URL
+    amfi_nav_url: str = "https://www.amfiindia.com/spages/NAVAll.txt"
+    amfi_request_timeout: int = 60
+
+    # FII/DII data
+    nsdl_base_url: str = "https://www.fpi.nsdl.co.in"
+
+    # Data sync schedule (cron expressions)
+    price_sync_cron: str = "0 18 * * 1-5"  # 6 PM IST weekdays
+    nav_sync_cron: str = "0 22 * * 1-5"  # 10 PM IST weekdays
+    fii_dii_sync_cron: str = "0 20 * * 1-5"  # 8 PM IST weekdays
+
+
+class TensorNetworkSettings(BaseSettings):
+    """Settings for tensor network computations."""
+
+    model_config = SettingsConfigDict(env_prefix="TENSOR_")
+
+    # MPS settings
+    default_physical_dim: int = 40  # Number of return bins
+    default_bond_dim: int = 32  # Bond dimension (accuracy vs speed tradeoff)
+    max_bond_dim: int = 64
+
+    # Return discretization
+    return_min: float = -0.15  # -15% (circuit breaker limit)
+    return_max: float = 0.15  # +15%
+
+    # Optimization settings
+    max_dmrg_sweeps: int = 10
+    convergence_tolerance: float = 1e-6
+
+    # Performance
+    use_float64: bool = True
+    parallel_contractions: bool = True
+
+
+class TaxSettings(BaseSettings):
+    """Indian tax-related settings."""
+
+    model_config = SettingsConfigDict(env_prefix="TAX_")
+
+    # Equity STCG/LTCG
+    equity_stcg_rate: float = 0.15  # 15%
+    equity_ltcg_rate: float = 0.10  # 10%
+    equity_ltcg_exemption: float = 125000.0  # Rs 1.25 lakh
+    equity_holding_period_months: int = 12
+
+    # Grandfathering date for LTCG
+    grandfathering_date: str = "2018-01-31"
+
+    # Transaction costs
+    stt_delivery_rate: float = 0.001  # 0.1%
+    stamp_duty_rate: float = 0.00015  # 0.015%
+    gst_rate: float = 0.18  # 18% on brokerage
+    exchange_fee_rate: float = 0.0000345  # NSE transaction charges
+
+
+class IndianMarketSettings(BaseSettings):
+    """Indian market-specific settings."""
+
+    model_config = SettingsConfigDict(env_prefix="MARKET_")
+
+    # Trading hours (IST)
+    market_open: str = "09:15"
+    market_close: str = "15:30"
+    pre_open_start: str = "09:00"
+    pre_open_end: str = "09:08"
+
+    # Timezone
+    timezone: str = "Asia/Kolkata"
+
+    # Circuit breaker limits
+    circuit_breaker_levels: list[float] = [0.05, 0.10, 0.15, 0.20]
+
+    # Settlement
+    settlement_days: int = 1  # T+1
+
+    # Default stock universe (Nifty 200 approximate)
+    default_universe_size: int = 200
+
+
+class Settings(BaseSettings):
+    """Main application settings aggregating all sub-settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = "Tensor Portfolio"
+    environment: Literal["development", "staging", "production"] = "development"
+    debug: bool = False
+    log_level: str = "INFO"
+    api_version: str = "v1"
+
+    # Nested settings
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
+    celery: CelerySettings = Field(default_factory=CelerySettings)
+    jwt: JWTSettings = Field(default_factory=JWTSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
+    data_ingestion: DataIngestionSettings = Field(default_factory=DataIngestionSettings)
+    tensor: TensorNetworkSettings = Field(default_factory=TensorNetworkSettings)
+    tax: TaxSettings = Field(default_factory=TaxSettings)
+    market: IndianMarketSettings = Field(default_factory=IndianMarketSettings)
+
+    @field_validator("log_level")
+    @classmethod
+    def validate_log_level(cls, v: str) -> str:
+        """Validate log level is valid."""
+        valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        v = v.upper()
+        if v not in valid_levels:
+            raise ValueError(f"Invalid log level: {v}. Must be one of {valid_levels}")
+        return v
+
+    @property
+    def is_development(self) -> bool:
+        """Check if running in development mode."""
+        return self.environment == "development"
+
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production mode."""
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Get cached application settings."""
+    return Settings()
+
+
+# Convenience function for accessing settings
+settings = get_settings()

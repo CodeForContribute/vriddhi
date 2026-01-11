@@ -1,0 +1,767 @@
+"""
+Broker Integration Routes.
+
+Handles broker OAuth connections, holdings sync, and order execution.
+"""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
+import structlog
+
+from tensor_portfolio.api.dependencies import (
+    get_db,
+    get_current_user,
+    CurrentUser,
+    get_broker_adapter,
+)
+from tensor_portfolio.api.schemas.auth import (
+    BrokerConnectRequest,
+    BrokerConnectResponse,
+    BrokerCallbackRequest,
+    BrokerConnectionResponse,
+)
+from tensor_portfolio.api.schemas.portfolio import HoldingResponse
+from tensor_portfolio.data.models import BrokerConnection, Portfolio, Holding
+from tensor_portfolio.execution.brokers.base import (
+    BrokerAdapter,
+    BrokerType,
+    Exchange,
+    Order,
+    OrderSide,
+    OrderType,
+)
+from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+from tensor_portfolio.execution.brokers.groww import GrowwAdapter
+from tensor_portfolio.config import get_settings
+
+logger = structlog.get_logger(__name__)
+router = APIRouter(prefix="/brokers", tags=["brokers"])
+
+
+@router.get("/", response_model=list[BrokerConnectionResponse])
+async def list_broker_connections(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    List all broker connections for current user.
+
+    Returns connection status for each supported broker.
+    """
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == current_user.id,
+        )
+    )
+    connections = result.scalars().all()
+
+    # Build response with all supported brokers
+    supported_brokers = ["zerodha", "upstox", "groww"]
+    connection_map = {c.broker_type: c for c in connections}
+
+    responses = []
+    for broker in supported_brokers:
+        if broker in connection_map:
+            conn = connection_map[broker]
+            responses.append(
+                BrokerConnectionResponse(
+                    broker_type=broker,
+                    is_connected=conn.is_active and conn.access_token is not None,
+                    broker_user_id=conn.broker_user_id,
+                    broker_user_name=conn.broker_user_name,
+                    connected_at=conn.created_at,
+                    expires_at=conn.token_expires_at,
+                )
+            )
+        else:
+            responses.append(
+                BrokerConnectionResponse(
+                    broker_type=broker,
+                    is_connected=False,
+                )
+            )
+
+    return responses
+
+
+@router.post("/connect", response_model=BrokerConnectResponse)
+async def initiate_broker_connection(
+    request: BrokerConnectRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Initiate OAuth connection to a broker.
+
+    Returns the authorization URL to redirect the user to.
+    """
+    settings = get_settings()
+
+    # Generate state token for CSRF protection
+    state = secrets.token_urlsafe(32)
+
+    # Get appropriate adapter
+    if request.broker_type == "zerodha":
+        if not settings.zerodha_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Zerodha API key not configured",
+            )
+        adapter = ZerodhaAdapter(
+            api_key=settings.zerodha_api_key,
+            api_secret=settings.zerodha_api_secret,
+        )
+    elif request.broker_type == "upstox":
+        if not settings.upstox_client_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Upstox client ID not configured",
+            )
+        adapter = UpstoxAdapter(
+            client_id=settings.upstox_client_id,
+            client_secret=settings.upstox_client_secret,
+        )
+    elif request.broker_type == "groww":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Groww does not support OAuth. Use CSV import instead.",
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported broker: {request.broker_type}",
+        )
+
+    # Get login URL
+    auth_url = await adapter.get_login_url(request.redirect_uri)
+
+    # Store state in database for verification
+    existing = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == current_user.id,
+            BrokerConnection.broker_type == request.broker_type,
+        )
+    )
+    connection = existing.scalar_one_or_none()
+
+    if connection:
+        connection.oauth_state = state
+        connection.updated_at = datetime.now()
+    else:
+        connection = BrokerConnection(
+            user_id=current_user.id,
+            broker_type=request.broker_type,
+            oauth_state=state,
+            is_active=False,
+        )
+        db.add(connection)
+
+    await db.commit()
+
+    # Add state to auth URL
+    if "?" in auth_url:
+        auth_url = f"{auth_url}&state={state}"
+    else:
+        auth_url = f"{auth_url}?state={state}"
+
+    logger.info(
+        "broker_connection_initiated",
+        user_id=current_user.id,
+        broker=request.broker_type,
+    )
+
+    return BrokerConnectResponse(auth_url=auth_url, state=state)
+
+
+@router.post("/callback", response_model=BrokerConnectionResponse)
+async def handle_broker_callback(
+    request: BrokerCallbackRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Handle OAuth callback from broker.
+
+    Exchanges auth code for access token and stores credentials.
+    """
+    settings = get_settings()
+
+    # Verify state
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == current_user.id,
+            BrokerConnection.broker_type == request.broker_type,
+            BrokerConnection.oauth_state == request.state,
+        )
+    )
+    connection = result.scalar_one_or_none()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid state token",
+        )
+
+    # Get appropriate adapter
+    if request.broker_type == "zerodha":
+        adapter = ZerodhaAdapter(
+            api_key=settings.zerodha_api_key,
+            api_secret=settings.zerodha_api_secret,
+        )
+    elif request.broker_type == "upstox":
+        adapter = UpstoxAdapter(
+            client_id=settings.upstox_client_id,
+            client_secret=settings.upstox_client_secret,
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported broker: {request.broker_type}",
+        )
+
+    # Exchange code for token
+    try:
+        auth_token = await adapter.authenticate(request.auth_code, request.redirect_uri)
+    except Exception as e:
+        logger.error(
+            "broker_auth_failed",
+            user_id=current_user.id,
+            broker=request.broker_type,
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Authentication failed: {str(e)}",
+        )
+
+    # Update connection
+    connection.access_token = auth_token.access_token
+    connection.refresh_token = auth_token.refresh_token
+    connection.token_expires_at = auth_token.expires_at
+    connection.broker_user_id = auth_token.user_id
+    connection.broker_user_name = auth_token.user_name
+    connection.is_active = True
+    connection.oauth_state = None  # Clear state after use
+    connection.updated_at = datetime.now()
+
+    await db.commit()
+
+    logger.info(
+        "broker_connected",
+        user_id=current_user.id,
+        broker=request.broker_type,
+        broker_user=auth_token.user_id,
+    )
+
+    return BrokerConnectionResponse(
+        broker_type=request.broker_type,
+        is_connected=True,
+        broker_user_id=auth_token.user_id,
+        broker_user_name=auth_token.user_name,
+        connected_at=connection.created_at,
+        expires_at=auth_token.expires_at,
+    )
+
+
+@router.delete("/{broker_type}")
+async def disconnect_broker(
+    broker_type: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Disconnect a broker connection.
+
+    Revokes tokens and removes connection.
+    """
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == current_user.id,
+            BrokerConnection.broker_type == broker_type,
+        )
+    )
+    connection = result.scalar_one_or_none()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No connection found for broker: {broker_type}",
+        )
+
+    # Clear credentials
+    connection.access_token = None
+    connection.refresh_token = None
+    connection.is_active = False
+    connection.updated_at = datetime.now()
+
+    await db.commit()
+
+    logger.info(
+        "broker_disconnected",
+        user_id=current_user.id,
+        broker=broker_type,
+    )
+
+    return {"message": f"Disconnected from {broker_type}"}
+
+
+@router.get("/{broker_type}/holdings")
+async def get_broker_holdings(
+    broker_type: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Fetch current holdings from broker.
+
+    Returns live holdings data from the broker account.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    try:
+        holdings = await adapter.get_holdings()
+    except Exception as e:
+        logger.error(
+            "holdings_fetch_failed",
+            user_id=current_user.id,
+            broker=broker_type,
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch holdings: {str(e)}",
+        )
+
+    return [
+        {
+            "symbol": h.symbol,
+            "isin": h.isin,
+            "exchange": h.exchange.value,
+            "quantity": h.quantity,
+            "average_price": str(h.average_price),
+            "last_price": str(h.last_price),
+            "pnl": str(h.pnl),
+            "pnl_percent": str(h.pnl_percent),
+            "invested_value": str(h.invested_value),
+            "current_value": str(h.current_value),
+        }
+        for h in holdings
+    ]
+
+
+@router.post("/{broker_type}/sync/{portfolio_id}")
+async def sync_broker_holdings(
+    broker_type: str,
+    portfolio_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Sync holdings from broker to a portfolio.
+
+    Fetches current holdings and updates the specified portfolio.
+    """
+    # Verify portfolio ownership
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_id,
+            Portfolio.user_id == current_user.id,
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    try:
+        broker_holdings = await adapter.get_holdings()
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch holdings: {str(e)}",
+        )
+
+    # Update portfolio holdings
+    synced_count = 0
+    for bh in broker_holdings:
+        # Check if holding exists
+        existing = await db.execute(
+            select(Holding).where(
+                Holding.portfolio_id == portfolio_id,
+                Holding.symbol == bh.symbol,
+            )
+        )
+        holding = existing.scalar_one_or_none()
+
+        if holding:
+            # Update existing
+            holding.quantity = bh.quantity
+            holding.average_price = bh.average_price
+            holding.current_price = bh.last_price
+            holding.updated_at = datetime.now()
+        else:
+            # Create new
+            holding = Holding(
+                portfolio_id=portfolio_id,
+                symbol=bh.symbol,
+                isin=bh.isin,
+                exchange=bh.exchange.value,
+                quantity=bh.quantity,
+                average_price=bh.average_price,
+                current_price=bh.last_price,
+            )
+            db.add(holding)
+
+        synced_count += 1
+
+    await db.commit()
+
+    logger.info(
+        "holdings_synced",
+        user_id=current_user.id,
+        portfolio_id=portfolio_id,
+        broker=broker_type,
+        count=synced_count,
+    )
+
+    return {
+        "message": f"Synced {synced_count} holdings from {broker_type}",
+        "count": synced_count,
+    }
+
+
+@router.post("/{broker_type}/import-csv/{portfolio_id}")
+async def import_holdings_csv(
+    broker_type: str,
+    portfolio_id: str,
+    file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Import holdings from broker CSV export.
+
+    Supports Groww and other brokers that provide CSV exports.
+    """
+    # Verify portfolio ownership
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_id,
+            Portfolio.user_id == current_user.id,
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Read CSV content
+    content = await file.read()
+    csv_content = content.decode("utf-8")
+
+    # Use Groww adapter for CSV import (works for generic CSVs too)
+    adapter = GrowwAdapter(paper_trading=True)
+
+    try:
+        imported_holdings = adapter.import_holdings_from_csv(csv_content)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to parse CSV: {str(e)}",
+        )
+
+    # Update portfolio holdings
+    imported_count = 0
+    for ih in imported_holdings:
+        existing = await db.execute(
+            select(Holding).where(
+                Holding.portfolio_id == portfolio_id,
+                Holding.symbol == ih.symbol,
+            )
+        )
+        holding = existing.scalar_one_or_none()
+
+        if holding:
+            holding.quantity = ih.quantity
+            holding.average_price = ih.average_price
+            holding.current_price = ih.last_price
+            holding.updated_at = datetime.now()
+        else:
+            holding = Holding(
+                portfolio_id=portfolio_id,
+                symbol=ih.symbol,
+                isin=ih.isin,
+                exchange=ih.exchange.value,
+                quantity=ih.quantity,
+                average_price=ih.average_price,
+                current_price=ih.last_price,
+            )
+            db.add(holding)
+
+        imported_count += 1
+
+    await db.commit()
+
+    logger.info(
+        "holdings_imported_csv",
+        user_id=current_user.id,
+        portfolio_id=portfolio_id,
+        count=imported_count,
+    )
+
+    return {
+        "message": f"Imported {imported_count} holdings from CSV",
+        "count": imported_count,
+    }
+
+
+@router.get("/{broker_type}/quotes")
+async def get_quotes(
+    broker_type: str,
+    symbols: str,  # Comma-separated symbols
+    exchange: str = "NSE",
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get market quotes for symbols.
+
+    Returns current prices and other market data.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    symbol_list = [s.strip().upper() for s in symbols.split(",")]
+    exchange_enum = Exchange.NSE if exchange.upper() == "NSE" else Exchange.BSE
+
+    try:
+        quotes = await adapter.get_quotes(
+            [(s, exchange_enum) for s in symbol_list]
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch quotes: {str(e)}",
+        )
+
+    return [
+        {
+            "symbol": q.symbol,
+            "exchange": q.exchange.value,
+            "last_price": str(q.last_price),
+            "open": str(q.open_price),
+            "high": str(q.high_price),
+            "low": str(q.low_price),
+            "close": str(q.close_price),
+            "volume": q.volume,
+            "change": str(q.change),
+            "change_percent": str(q.change_percent),
+            "bid": str(q.bid_price),
+            "ask": str(q.ask_price),
+            "timestamp": q.timestamp.isoformat(),
+        }
+        for q in quotes
+    ]
+
+
+@router.get("/{broker_type}/margins")
+async def get_margins(
+    broker_type: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get account margins/funds.
+
+    Returns available cash, used margin, and total balance.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    try:
+        margins = await adapter.get_margins()
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch margins: {str(e)}",
+        )
+
+    return margins
+
+
+@router.post("/{broker_type}/orders")
+async def place_order(
+    broker_type: str,
+    symbol: str,
+    side: str,  # buy or sell
+    quantity: int,
+    order_type: str = "market",  # market, limit, sl, sl-m
+    price: Optional[Decimal] = None,
+    trigger_price: Optional[Decimal] = None,
+    exchange: str = "NSE",
+    product: str = "CNC",  # CNC, MIS, NRML
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Place an order with the broker.
+
+    Supports market, limit, and stop-loss orders.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    # Map string values to enums
+    side_enum = OrderSide.BUY if side.lower() == "buy" else OrderSide.SELL
+    order_type_map = {
+        "market": OrderType.MARKET,
+        "limit": OrderType.LIMIT,
+        "sl": OrderType.SL,
+        "sl-m": OrderType.SLM,
+    }
+    order_type_enum = order_type_map.get(order_type.lower(), OrderType.MARKET)
+    exchange_enum = Exchange.NSE if exchange.upper() == "NSE" else Exchange.BSE
+
+    order = Order(
+        symbol=symbol.upper(),
+        exchange=exchange_enum,
+        side=side_enum,
+        quantity=quantity,
+        order_type=order_type_enum,
+        price=price,
+        trigger_price=trigger_price,
+        product=product.upper(),
+    )
+
+    try:
+        response = await adapter.place_order(order)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        logger.error(
+            "order_placement_failed",
+            user_id=current_user.id,
+            broker=broker_type,
+            symbol=symbol,
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Order placement failed: {str(e)}",
+        )
+
+    logger.info(
+        "order_placed",
+        user_id=current_user.id,
+        broker=broker_type,
+        order_id=response.order_id,
+        symbol=symbol,
+        side=side,
+        quantity=quantity,
+    )
+
+    return {
+        "order_id": response.order_id,
+        "status": response.status.value,
+        "symbol": response.symbol,
+        "side": response.side.value,
+        "quantity": response.quantity,
+        "filled_quantity": response.filled_quantity,
+        "average_price": str(response.average_price) if response.average_price else None,
+        "placed_at": response.placed_at.isoformat(),
+    }
+
+
+@router.get("/{broker_type}/orders/{order_id}")
+async def get_order_status(
+    broker_type: str,
+    order_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get status of an order.
+
+    Returns current order status and execution details.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    try:
+        response = await adapter.get_order_status(order_id)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to get order status: {str(e)}",
+        )
+
+    return {
+        "order_id": response.order_id,
+        "status": response.status.value,
+        "symbol": response.symbol,
+        "side": response.side.value,
+        "quantity": response.quantity,
+        "filled_quantity": response.filled_quantity,
+        "pending_quantity": response.pending_quantity,
+        "average_price": str(response.average_price) if response.average_price else None,
+        "placed_at": response.placed_at.isoformat(),
+        "updated_at": response.updated_at.isoformat() if response.updated_at else None,
+        "rejection_reason": response.rejection_reason,
+    }
+
+
+@router.delete("/{broker_type}/orders/{order_id}")
+async def cancel_order(
+    broker_type: str,
+    order_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Cancel a pending order.
+
+    Only works for orders that haven't been executed yet.
+    """
+    adapter = await get_broker_adapter(broker_type, current_user, db)
+
+    try:
+        success = await adapter.cancel_order(order_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to cancel order: {str(e)}",
+        )
+
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order could not be cancelled (may be already executed)",
+        )
+
+    logger.info(
+        "order_cancelled",
+        user_id=current_user.id,
+        broker=broker_type,
+        order_id=order_id,
+    )
+
+    return {"message": f"Order {order_id} cancelled successfully"}

@@ -1,0 +1,164 @@
+version: '3.9'
+
+services:
+  # PostgreSQL with TimescaleDB extension
+  db:
+    image: timescale/timescaledb:latest-pg15
+    container_name: tensor_portfolio_db
+    environment:
+      POSTGRES_USER: ${DB_USER:-tensor_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-tensor_secret}
+      POSTGRES_DB: ${DB_NAME:-tensor_portfolio}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-tensor_user} -d ${DB_NAME:-tensor_portfolio}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tensor_network
+
+  # Redis for caching and Celery broker
+  redis:
+    image: redis:7-alpine
+    container_name: tensor_portfolio_redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tensor_network
+
+  # FastAPI Application Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: tensor_portfolio_api
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-tensor_user}:${DB_PASSWORD:-tensor_secret}@db:5432/${DB_NAME:-tensor_portfolio}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-your-super-secret-jwt-key-change-in-production}
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./src:/app/src:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - tensor_network
+    restart: unless-stopped
+
+  # Celery Worker for background jobs
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: tensor_portfolio_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-tensor_user}:${DB_PASSWORD:-tensor_secret}@db:5432/${DB_NAME:-tensor_portfolio}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - ./src:/app/src:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tensor_network
+    restart: unless-stopped
+
+  # Celery Beat for scheduled tasks
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: tensor_portfolio_beat
+    command: celery -A tensor_portfolio.workers.celery_app beat --loglevel=info
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-tensor_user}:${DB_PASSWORD:-tensor_secret}@db:5432/${DB_NAME:-tensor_portfolio}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+    volumes:
+      - ./src:/app/src:ro
+    depends_on:
+      - worker
+    networks:
+      - tensor_network
+    restart: unless-stopped
+
+  # Flower for Celery monitoring (development only)
+  flower:
+    image: mher/flower:2.0
+    container_name: tensor_portfolio_flower
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - FLOWER_PORT=5555
+    ports:
+      - "${FLOWER_PORT:-5555}:5555"
+    depends_on:
+      - redis
+      - worker
+    networks:
+      - tensor_network
+    profiles:
+      - dev
+
+  # Next.js Frontend (development)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: tensor_portfolio_frontend
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:${API_PORT:-8000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    volumes:
+      - ./frontend/src:/app/src:ro
+      - ./frontend/public:/app/public:ro
+    depends_on:
+      - api
+    networks:
+      - tensor_network
+    profiles:
+      - frontend
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  tensor_network:
+    driver: bridge
