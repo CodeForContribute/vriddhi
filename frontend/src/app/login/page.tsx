@@ -16,6 +16,18 @@ export default function LoginPage() {
   });
   const [error, setError] = useState('');
 
+  const setAuthCookie = (userId: string) => {
+    // Create a mock JWT token for development (expires in 24 hours)
+    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const exp = Math.floor(Date.now() / 1000) + 86400; // 24 hours from now
+    const payload = btoa(JSON.stringify({ sub: userId, exp }));
+    const mockToken = `${header}.${payload}.mock_signature`;
+
+    // Set cookies that middleware expects
+    document.cookie = `tensor_access_token=${mockToken}; path=/; max-age=86400; SameSite=Lax`;
+    document.cookie = `tensor_refresh_token=${mockToken}; path=/; max-age=604800; SameSite=Lax`;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
@@ -33,6 +45,9 @@ export default function LoginPage() {
       };
       localStorage.setItem('user', JSON.stringify(user));
       localStorage.setItem('isAuthenticated', 'true');
+
+      // Set auth cookies for middleware
+      setAuthCookie(user.id);
 
       // Navigate to dashboard
       window.location.href = '/';
@@ -53,6 +68,9 @@ export default function LoginPage() {
     };
     localStorage.setItem('user', JSON.stringify(user));
     localStorage.setItem('isAuthenticated', 'true');
+
+    // Set auth cookies for middleware
+    setAuthCookie(user.id);
 
     // Navigate to dashboard
     window.location.href = '/';
