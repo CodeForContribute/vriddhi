@@ -37,6 +37,30 @@ from tensor_portfolio.api.schemas.risk import (
     StressTestResponse,
     CorrelationResponse,
 )
+from tensor_portfolio.api.schemas.sync import (
+    SyncStatus,
+    SyncType,
+    SyncTriggerRequest,
+    SyncProgressResponse,
+    SyncResultResponse,
+    SyncStatusResponse,
+    SyncHistoryResponse,
+    PriceSyncResult,
+    HoldingValuation,
+    PortfolioValuationSummary,
+    CorporateActionSync,
+)
+from tensor_portfolio.api.schemas.import_schemas import (
+    BrokerFormat,
+    ImportStatus,
+    ImportedHoldingResponse,
+    ImportPreviewResponse,
+    ImportHoldingItem,
+    ImportConfirmRequest,
+    ImportedHoldingResult,
+    ImportConfirmResponse,
+    SupportedFormatsResponse,
+)
 
 __all__ = [
     # Auth
@@ -68,4 +92,26 @@ __all__ = [
     "FactorExposureResponse",
     "StressTestResponse",
     "CorrelationResponse",
+    # Sync
+    "SyncStatus",
+    "SyncType",
+    "SyncTriggerRequest",
+    "SyncProgressResponse",
+    "SyncResultResponse",
+    "SyncStatusResponse",
+    "SyncHistoryResponse",
+    "PriceSyncResult",
+    "HoldingValuation",
+    "PortfolioValuationSummary",
+    "CorporateActionSync",
+    # Import
+    "BrokerFormat",
+    "ImportStatus",
+    "ImportedHoldingResponse",
+    "ImportPreviewResponse",
+    "ImportHoldingItem",
+    "ImportConfirmRequest",
+    "ImportedHoldingResult",
+    "ImportConfirmResponse",
+    "SupportedFormatsResponse",
 ]

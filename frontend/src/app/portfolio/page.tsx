@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { HoldingsTable } from '@/components/portfolio/holdings-table';
 import { AllocationPieChart } from '@/components/charts/allocation-pie';
 import { PerformanceChart } from '@/components/charts/performance-chart';
+import { AddHoldingModal } from '@/components/portfolio/add-holding-modal';
+import { SyncPanel } from '@/components/portfolio/sync-panel';
+import { ImportModal } from '@/components/portfolio/import-modal';
 import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
@@ -128,9 +131,14 @@ export default function PortfolioPage() {
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [taxFilter, setTaxFilter] = useState<TaxFilter>('all');
   const [pnlFilter, setPnlFilter] = useState<PnlFilter>('all');
+  const [showAddHoldingModal, setShowAddHoldingModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
   const periods = ['1M', '3M', '6M', '1Y', '3Y', '5Y', 'ALL'];
+
+  // Default portfolio ID for demo
+  const portfolioId = 'primary';
 
   const { data: portfolio, isLoading } = useQuery({
     queryKey: ['portfolio', 'primary'],
@@ -271,7 +279,7 @@ export default function PortfolioPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
             <Upload className="h-4 w-4 mr-2" />
             Import
           </Button>
@@ -279,7 +287,7 @@ export default function PortfolioPage() {
             <RefreshCw className="h-4 w-4 mr-2" />
             Sync
           </Button>
-          <Button size="sm">
+          <Button size="sm" onClick={() => setShowAddHoldingModal(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Add Holding
           </Button>
@@ -364,6 +372,9 @@ export default function PortfolioPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Sync Panel */}
+      <SyncPanel portfolioId={portfolioId} />
 
       {/* Charts Row */}
       <div className="grid gap-6 lg:grid-cols-3">
@@ -487,6 +498,24 @@ export default function PortfolioPage() {
           <HoldingsTable holdings={filteredHoldings} isLoading={isLoading} />
         </CardContent>
       </Card>
+
+      {/* Add Holding Modal */}
+      <AddHoldingModal
+        isOpen={showAddHoldingModal}
+        onClose={() => setShowAddHoldingModal(false)}
+        portfolioId={portfolioId}
+      />
+
+      {/* Import Modal */}
+      <ImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        portfolioId={portfolioId}
+        onImportComplete={() => {
+          // Refresh portfolio data after import
+          // The useQuery will automatically refetch
+        }}
+      />
     </div>
   );
 }

@@ -5,15 +5,23 @@ Handles portfolio CRUD, holdings import, and performance tracking.
 """
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.schemas.portfolio import (
+    AddHoldingRequest,
+    AddHoldingResponse,
+    CalculateChargesRequest,
+    CalculateChargesResponse,
+    SecurityLookupResponse,
+)
+from tensor_portfolio.tax.lot_tracker import TaxLot, TaxLotTracker, LotSource
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -322,3 +330,373 @@ async def get_portfolio_history(
     """
     # TODO: Calculate historical values
     return {"dates": [], "values": [], "returns": []}
+
+
+# =============================================================================
+# Add Holding Endpoints
+# =============================================================================
+
+# In-memory storage for demo (would be database in production)
+_securities_cache: dict[str, dict] = {}
+_tax_lot_trackers: dict[str, TaxLotTracker] = {}
+
+
+# Sample securities for autocomplete
+KNOWN_SECURITIES = {
+    "RELIANCE": {"name": "Reliance Industries Ltd", "sector": "Oil & Gas", "isin": "INE002A01018"},
+    "TCS": {"name": "Tata Consultancy Services Ltd", "sector": "Information Technology", "isin": "INE467B01029"},
+    "HDFCBANK": {"name": "HDFC Bank Ltd", "sector": "Banking", "isin": "INE040A01034"},
+    "INFY": {"name": "Infosys Ltd", "sector": "Information Technology", "isin": "INE009A01021"},
+    "ICICIBANK": {"name": "ICICI Bank Ltd", "sector": "Banking", "isin": "INE090A01021"},
+    "HINDUNILVR": {"name": "Hindustan Unilever Ltd", "sector": "FMCG", "isin": "INE030A01027"},
+    "ITC": {"name": "ITC Ltd", "sector": "FMCG", "isin": "INE154A01025"},
+    "SBIN": {"name": "State Bank of India", "sector": "Banking", "isin": "INE062A01020"},
+    "BHARTIARTL": {"name": "Bharti Airtel Ltd", "sector": "Telecom", "isin": "INE397D01024"},
+    "KOTAKBANK": {"name": "Kotak Mahindra Bank Ltd", "sector": "Banking", "isin": "INE237A01028"},
+    "LT": {"name": "Larsen & Toubro Ltd", "sector": "Infrastructure", "isin": "INE018A01030"},
+    "AXISBANK": {"name": "Axis Bank Ltd", "sector": "Banking", "isin": "INE238A01034"},
+    "ASIANPAINT": {"name": "Asian Paints Ltd", "sector": "Consumer Durables", "isin": "INE021A01026"},
+    "MARUTI": {"name": "Maruti Suzuki India Ltd", "sector": "Automobile", "isin": "INE585B01010"},
+    "WIPRO": {"name": "Wipro Ltd", "sector": "Information Technology", "isin": "INE075A01022"},
+    "HCLTECH": {"name": "HCL Technologies Ltd", "sector": "Information Technology", "isin": "INE860A01027"},
+    "SUNPHARMA": {"name": "Sun Pharmaceutical Industries Ltd", "sector": "Pharmaceuticals", "isin": "INE044A01036"},
+    "TITAN": {"name": "Titan Company Ltd", "sector": "Consumer Durables", "isin": "INE280A01028"},
+    "BAJFINANCE": {"name": "Bajaj Finance Ltd", "sector": "Financial Services", "isin": "INE296A01024"},
+    "TATAMOTORS": {"name": "Tata Motors Ltd", "sector": "Automobile", "isin": "INE155A01022"},
+    "TATASTEEL": {"name": "Tata Steel Ltd", "sector": "Metals & Mining", "isin": "INE081A01020"},
+    "POWERGRID": {"name": "Power Grid Corporation of India Ltd", "sector": "Utilities", "isin": "INE752E01010"},
+    "NTPC": {"name": "NTPC Ltd", "sector": "Utilities", "isin": "INE733E01010"},
+    "ONGC": {"name": "Oil and Natural Gas Corporation Ltd", "sector": "Oil & Gas", "isin": "INE213A01029"},
+    "JSWSTEEL": {"name": "JSW Steel Ltd", "sector": "Metals & Mining", "isin": "INE019A01038"},
+    "COALINDIA": {"name": "Coal India Ltd", "sector": "Mining", "isin": "INE522F01014"},
+    "ADANIENT": {"name": "Adani Enterprises Ltd", "sector": "Conglomerate", "isin": "INE423A01024"},
+    "ADANIPORTS": {"name": "Adani Ports and Special Economic Zone Ltd", "sector": "Infrastructure", "isin": "INE742F01042"},
+    "ULTRACEMCO": {"name": "UltraTech Cement Ltd", "sector": "Cement", "isin": "INE481G01011"},
+    "TECHM": {"name": "Tech Mahindra Ltd", "sector": "Information Technology", "isin": "INE669C01036"},
+}
+
+
+def calculate_transaction_charges(
+    quantity: Decimal,
+    price: Decimal,
+    exchange: str = "NSE",
+) -> dict:
+    """
+    Calculate transaction charges for a buy order.
+
+    Uses standard Indian equity transaction charges:
+    - STT: 0.1% for delivery
+    - Stamp Duty: 0.015%
+    - Exchange Transaction Charges: 0.00345%
+    - SEBI Turnover Fees: 0.0001%
+    - Brokerage: Assumed flat Rs 20 or 0.03% whichever is lower (discount broker)
+    - GST: 18% on brokerage + exchange charges
+    """
+    trade_value = quantity * price
+
+    # STT (Securities Transaction Tax) - 0.1% for delivery buy
+    stt = (trade_value * Decimal("0.001")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Stamp Duty - 0.015%
+    stamp_duty = (trade_value * Decimal("0.00015")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Exchange Transaction Charges - 0.00345% for NSE
+    exchange_rate = Decimal("0.0000345") if exchange == "NSE" else Decimal("0.0000345")
+    exchange_fees = (trade_value * exchange_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # SEBI Turnover Fees - 0.0001%
+    sebi_fees = (trade_value * Decimal("0.000001")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Brokerage - min of Rs 20 or 0.03%
+    brokerage_pct = (trade_value * Decimal("0.0003")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    brokerage = min(brokerage_pct, Decimal("20"))
+
+    # GST on brokerage + exchange charges - 18%
+    gst_base = brokerage + exchange_fees
+    gst = (gst_base * Decimal("0.18")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    total_charges = stt + stamp_duty + exchange_fees + sebi_fees + brokerage + gst
+    cost_basis = trade_value + total_charges
+    cost_per_unit = (cost_basis / quantity).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+    return {
+        "trade_value": trade_value,
+        "brokerage": brokerage,
+        "stt": stt,
+        "stamp_duty": stamp_duty,
+        "exchange_fees": exchange_fees,
+        "sebi_fees": sebi_fees,
+        "gst": gst,
+        "total_charges": total_charges,
+        "cost_basis": cost_basis,
+        "cost_per_unit": cost_per_unit,
+    }
+
+
+@router.get("/securities/search", response_model=list[SecurityLookupResponse])
+async def search_securities(
+    query: str = Query(..., min_length=1, max_length=50, description="Search query"),
+    limit: int = Query(10, ge=1, le=50, description="Max results to return"),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Search for securities by symbol or name.
+
+    Returns matching securities for autocomplete functionality.
+    """
+    query_upper = query.upper()
+    results = []
+
+    for symbol, details in KNOWN_SECURITIES.items():
+        # Match by symbol or name
+        if query_upper in symbol or query_upper in details["name"].upper():
+            results.append(SecurityLookupResponse(
+                symbol=symbol,
+                name=details["name"],
+                isin=details.get("isin"),
+                exchange="NSE",
+                security_type="equity",
+                sector=details.get("sector"),
+                is_active=True,
+            ))
+
+            if len(results) >= limit:
+                break
+
+    logger.info(
+        "securities_search",
+        query=query,
+        results_count=len(results),
+    )
+
+    return results
+
+
+@router.get("/securities/{symbol}", response_model=SecurityLookupResponse)
+async def get_security(
+    symbol: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get security details by symbol.
+
+    Validates that the symbol exists and returns security information.
+    """
+    symbol_upper = symbol.upper()
+
+    if symbol_upper not in KNOWN_SECURITIES:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Security '{symbol}' not found. Please check the symbol and try again.",
+        )
+
+    details = KNOWN_SECURITIES[symbol_upper]
+
+    return SecurityLookupResponse(
+        symbol=symbol_upper,
+        name=details["name"],
+        isin=details.get("isin"),
+        exchange="NSE",
+        security_type="equity",
+        sector=details.get("sector"),
+        is_active=True,
+    )
+
+
+@router.post("/calculate-charges", response_model=CalculateChargesResponse)
+async def calculate_charges(
+    request: CalculateChargesRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Calculate transaction charges for a potential trade.
+
+    Useful for previewing total cost before adding a holding.
+    """
+    charges = calculate_transaction_charges(
+        quantity=request.quantity,
+        price=request.price,
+        exchange=request.exchange,
+    )
+
+    return CalculateChargesResponse(**charges)
+
+
+@router.post("/{portfolio_id}/holdings/add", response_model=AddHoldingResponse, status_code=status.HTTP_201_CREATED)
+async def add_holding(
+    portfolio_id: str,
+    request: AddHoldingRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Add a new holding (tax lot) to the portfolio.
+
+    Creates a new tax lot with full cost basis tracking including
+    all transaction costs. Validates the symbol against known securities.
+    """
+    # Validate symbol exists
+    symbol_upper = request.symbol.upper()
+
+    if symbol_upper not in KNOWN_SECURITIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown symbol '{request.symbol}'. Please search for valid securities first.",
+        )
+
+    security = KNOWN_SECURITIES[symbol_upper]
+
+    # Validate purchase date
+    if request.purchase_date > date.today():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Purchase date cannot be in the future.",
+        )
+
+    # Validate grandfathering date
+    grandfathering_date = date(2018, 1, 31)
+    if request.fmv_jan31_2018 is not None and request.purchase_date >= grandfathering_date:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="FMV on Jan 31, 2018 is only applicable for purchases before that date.",
+        )
+
+    # Calculate charges if not provided
+    if request.brokerage is None or request.stt is None or request.stamp_duty is None:
+        calculated = calculate_transaction_charges(
+            quantity=request.quantity,
+            price=request.purchase_price,
+            exchange=request.exchange,
+        )
+        brokerage = request.brokerage if request.brokerage is not None else calculated["brokerage"]
+        stt = request.stt if request.stt is not None else calculated["stt"]
+        stamp_duty = request.stamp_duty if request.stamp_duty is not None else calculated["stamp_duty"]
+    else:
+        brokerage = request.brokerage
+        stt = request.stt
+        stamp_duty = request.stamp_duty
+
+    other_charges = request.other_charges or Decimal("0")
+
+    # Calculate cost basis
+    trade_value = request.quantity * request.purchase_price
+    total_charges = brokerage + stt + stamp_duty + other_charges
+    cost_basis = trade_value + total_charges
+    cost_per_unit = (cost_basis / request.quantity).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+    # Get or create tax lot tracker for portfolio
+    if portfolio_id not in _tax_lot_trackers:
+        _tax_lot_trackers[portfolio_id] = TaxLotTracker(UUID(portfolio_id) if len(portfolio_id) == 36 else uuid4())
+
+    tracker = _tax_lot_trackers[portfolio_id]
+
+    # Create the tax lot
+    lot = TaxLot(
+        id=uuid4(),
+        portfolio_id=tracker.portfolio_id,
+        security_id=uuid4(),  # Would look up from securities table
+        symbol=symbol_upper,
+        purchase_date=request.purchase_date,
+        purchase_price=request.purchase_price,
+        original_quantity=request.quantity,
+        remaining_quantity=request.quantity,
+        cost_basis=cost_basis,
+        cost_per_unit=cost_per_unit,
+        brokerage=brokerage,
+        stt=stt,
+        stamp_duty=stamp_duty,
+        other_charges=other_charges,
+        source=LotSource.PURCHASE,
+        fmv_grandfathering=request.fmv_jan31_2018,
+        notes=request.notes or "",
+    )
+
+    # Add to tracker
+    tracker.add_lot(lot)
+
+    # Calculate tax status
+    holding_days = lot.holding_period_days()
+    is_ltcg_eligible = lot.is_ltcg_eligible()
+    days_to_ltcg = lot.days_to_ltcg()
+
+    logger.info(
+        "holding_added",
+        portfolio_id=portfolio_id,
+        symbol=symbol_upper,
+        quantity=float(request.quantity),
+        cost_basis=float(cost_basis),
+        is_ltcg_eligible=is_ltcg_eligible,
+    )
+
+    return AddHoldingResponse(
+        id=str(lot.id),
+        portfolio_id=portfolio_id,
+        symbol=symbol_upper,
+        security_name=security["name"],
+        quantity=request.quantity,
+        purchase_price=request.purchase_price,
+        purchase_date=request.purchase_date,
+        cost_basis=cost_basis,
+        cost_per_unit=cost_per_unit,
+        trade_value=trade_value,
+        brokerage=brokerage,
+        stt=stt,
+        stamp_duty=stamp_duty,
+        other_charges=other_charges,
+        total_charges=total_charges,
+        is_ltcg_eligible=is_ltcg_eligible,
+        holding_days=holding_days,
+        days_to_ltcg=days_to_ltcg,
+        fmv_grandfathering=request.fmv_jan31_2018,
+        created_at=lot.created_at,
+    )
+
+
+@router.get("/{portfolio_id}/tax-lots")
+async def get_portfolio_tax_lots(
+    portfolio_id: str,
+    include_closed: bool = Query(False, description="Include closed (fully sold) lots"),
+    symbol: Optional[str] = Query(None, description="Filter by symbol"),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get all tax lots for a portfolio.
+
+    Returns individual purchase lots with FIFO ordering and tax classification.
+    """
+    if portfolio_id not in _tax_lot_trackers:
+        return []
+
+    tracker = _tax_lot_trackers[portfolio_id]
+
+    if include_closed:
+        lots = tracker.lots
+    else:
+        lots = tracker.open_lots
+
+    # Filter by symbol if provided
+    if symbol:
+        symbol_upper = symbol.upper()
+        lots = [lot for lot in lots if lot.symbol == symbol_upper]
+
+    # Convert to response format
+    result = []
+    for lot in lots:
+        security = KNOWN_SECURITIES.get(lot.symbol, {"name": lot.symbol})
+        result.append({
+            "id": str(lot.id),
+            "symbol": lot.symbol,
+            "security_name": security["name"] if isinstance(security, dict) else lot.symbol,
+            "purchase_date": lot.purchase_date.isoformat(),
+            "quantity": str(lot.original_quantity),
+            "remaining_quantity": str(lot.remaining_quantity),
+            "purchase_price": str(lot.purchase_price),
+            "cost_per_unit": str(lot.cost_per_unit),
+            "cost_basis": str(lot.cost_basis),
+            "holding_days": lot.holding_period_days(),
+            "is_ltcg_eligible": lot.is_ltcg_eligible(),
+            "days_to_ltcg": lot.days_to_ltcg(),
+            "status": lot.status.value,
+            "fmv_grandfathering": str(lot.fmv_grandfathering) if lot.fmv_grandfathering else None,
+        })
+
+    return result

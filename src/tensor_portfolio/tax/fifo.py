@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import structlog
 
-from tensor_portfolio.tax.lot_tracker import TaxLot, TaxEvent
+from tensor_portfolio.tax.lot_tracker import TaxLot, TaxEvent, LotSource
 
 logger = structlog.get_logger(__name__)
 
@@ -234,7 +234,7 @@ class FIFOEngine:
 
             # Create match record
             match = FIFOMatch(
-                lot_id=lot.id,
+                lot_id=str(lot.id),
                 lot_purchase_date=lot.purchase_date,
                 quantity_matched=quantity_from_lot,
                 cost_basis=cost_basis,
@@ -244,8 +244,8 @@ class FIFOEngine:
                 gain_loss=gain_loss,
                 holding_period_days=holding_days,
                 is_ltcg=is_ltcg,
-                grandfathered_cost=lot.grandfathered_cost,
-                jan_31_2018_fmv=lot.jan_31_2018_fmv,
+                grandfathered_cost=lot.fmv_grandfathering,
+                jan_31_2018_fmv=lot.fmv_grandfathering,
             )
 
             result.add_match(match)
@@ -254,18 +254,18 @@ class FIFOEngine:
             from tensor_portfolio.tax.lot_tracker import TaxEvent
 
             tax_event = TaxEvent(
-                event_type="SALE",
-                event_date=sale_date,
                 lot_id=lot.id,
-                security_id=security_id,
-                quantity=quantity_from_lot,
-                price=sale_price,
-                cost_basis=cost_basis,
-                proceeds=sale_proceeds,
+                sale_date=sale_date,
+                quantity_sold=quantity_from_lot,
+                sale_price=sale_price,
+                sale_proceeds=sale_proceeds,
+                cost_basis_used=cost_basis,
+                effective_cost_per_unit=effective_cost_per_unit,
                 gain_loss=gain_loss,
-                is_ltcg=is_ltcg,
+                is_gain=gain_loss >= 0,
+                tax_type="ltcg" if is_ltcg else "stcg",
                 holding_period_days=holding_days,
-                description=f"FIFO sale: {quantity_from_lot} units of {symbol}",
+                grandfathering_applied=lot.fmv_grandfathering is not None,
             )
             result.tax_events.append(tax_event)
 
@@ -320,26 +320,8 @@ class FIFOEngine:
             FIFOSaleResult with projected tax impact
         """
         # Create copies to avoid modifying originals
-        lot_copies = [
-            TaxLot(
-                id=lot.id,
-                security_id=lot.security_id,
-                symbol=lot.symbol,
-                purchase_date=lot.purchase_date,
-                quantity=lot.quantity,
-                remaining_quantity=lot.remaining_quantity,
-                cost_per_unit=lot.cost_per_unit,
-                total_cost=lot.total_cost,
-                transaction_costs=lot.transaction_costs,
-                security_type=lot.security_type,
-                grandfathered_cost=lot.grandfathered_cost,
-                jan_31_2018_fmv=lot.jan_31_2018_fmv,
-                parent_lot_id=lot.parent_lot_id,
-                is_bonus=lot.is_bonus,
-                notes=lot.notes,
-            )
-            for lot in lots
-        ]
+        import copy
+        lot_copies = [copy.deepcopy(lot) for lot in lots]
 
         return self.process_sale(
             lots=lot_copies,
@@ -512,15 +494,15 @@ class FIFOEngine:
 
             result.append({
                 "fifo_position": i + 1,
-                "lot_id": lot.id,
+                "lot_id": str(lot.id),
                 "purchase_date": lot.purchase_date.isoformat(),
                 "remaining_quantity": str(lot.remaining_quantity),
                 "cost_per_unit": str(lot.cost_per_unit),
                 "holding_days": lot.holding_period_days(sale_date),
                 "is_ltcg_eligible": lot.is_ltcg_eligible(sale_date),
                 "days_to_ltcg": days_to_ltcg,
-                "is_bonus": lot.is_bonus,
-                "has_grandfathering": lot.jan_31_2018_fmv is not None,
+                "is_bonus": lot.source == LotSource.BONUS,
+                "has_grandfathering": lot.fmv_grandfathering is not None,
             })
 
         return result

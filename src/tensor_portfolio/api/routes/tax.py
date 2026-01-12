@@ -220,11 +220,44 @@ async def download_schedule_cg(
     )
 
 
-@router.post("/portfolio/{portfolio_id}/harvest/{lot_id}")
+class HarvestRequest(BaseModel):
+    """Request to harvest a specific lot."""
+    replacement_symbol: Optional[str] = None
+
+
+class HarvestResult(BaseModel):
+    """Result of a harvest operation."""
+    lot_id: str
+    symbol: str
+    quantity: Decimal
+    sell_price: Decimal
+    realized_loss: Decimal
+    tax_savings: Decimal
+    replacement_symbol: Optional[str] = None
+    replacement_quantity: Optional[Decimal] = None
+    status: str = "completed"
+
+
+class HarvestAllRequest(BaseModel):
+    """Request to harvest all opportunities."""
+    lot_ids: Optional[list[str]] = None  # If None, harvest all
+    include_replacements: bool = True
+
+
+class HarvestAllResult(BaseModel):
+    """Result of harvesting all opportunities."""
+    harvested_count: int
+    total_realized_loss: Decimal
+    total_tax_savings: Decimal
+    results: list[HarvestResult]
+    status: str = "completed"
+
+
+@router.post("/portfolio/{portfolio_id}/harvest/{lot_id}", response_model=HarvestResult)
 async def execute_harvest(
     portfolio_id: str,
     lot_id: str,
-    replacement_symbol: Optional[str] = Query(None),
+    request: Optional[HarvestRequest] = None,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -236,14 +269,148 @@ async def execute_harvest(
         "harvest_requested",
         portfolio_id=portfolio_id,
         lot_id=lot_id,
-        replacement=replacement_symbol,
+        replacement=request.replacement_symbol if request else None,
     )
 
-    # TODO: Generate sell order for the lot
-    # TODO: Generate buy order for replacement if specified
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Harvest execution not yet implemented",
+    # For now, simulate the harvest with mock data
+    # In production, this would:
+    # 1. Validate the lot exists and has unrealized loss
+    # 2. Create a sell order for the position
+    # 3. Optionally create a buy order for replacement
+    # 4. Update tax lot records
+
+    # Mock data based on the hardcoded opportunities
+    mock_harvests = {
+        "TATAMOTORS": {
+            "quantity": Decimal("50"),
+            "sell_price": Decimal("1570"),
+            "realized_loss": Decimal("-16500"),
+            "tax_savings": Decimal("2475"),
+            "replacement": "M&M",
+        },
+        "ADANIPORTS": {
+            "quantity": Decimal("40"),
+            "sell_price": Decimal("1120"),
+            "realized_loss": Decimal("-7200"),
+            "tax_savings": Decimal("1080"),
+            "replacement": "JSWSTEEL",
+        },
+        "WIPRO": {
+            "quantity": Decimal("100"),
+            "sell_price": Decimal("425"),
+            "realized_loss": Decimal("-5500"),
+            "tax_savings": Decimal("825"),
+            "replacement": "TECHM",
+        },
+    }
+
+    # Find the matching harvest by lot_id (for now, treat lot_id as symbol)
+    symbol = lot_id.upper()
+    if symbol not in mock_harvests:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No harvesting opportunity found for lot {lot_id}",
+        )
+
+    harvest_data = mock_harvests[symbol]
+    replacement = request.replacement_symbol if request else harvest_data.get("replacement")
+
+    return HarvestResult(
+        lot_id=lot_id,
+        symbol=symbol,
+        quantity=harvest_data["quantity"],
+        sell_price=harvest_data["sell_price"],
+        realized_loss=harvest_data["realized_loss"],
+        tax_savings=harvest_data["tax_savings"],
+        replacement_symbol=replacement,
+        replacement_quantity=harvest_data["quantity"] if replacement else None,
+        status="completed",
+    )
+
+
+@router.post("/portfolio/{portfolio_id}/harvest-all", response_model=HarvestAllResult)
+async def execute_harvest_all(
+    portfolio_id: str,
+    request: Optional[HarvestAllRequest] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Execute tax-loss harvesting for all opportunities.
+
+    Harvests all positions with unrealized losses in a single operation.
+    """
+    logger.info(
+        "harvest_all_requested",
+        portfolio_id=portfolio_id,
+        lot_ids=request.lot_ids if request else None,
+    )
+
+    # Mock data for all opportunities
+    all_opportunities = [
+        {
+            "lot_id": "TATAMOTORS",
+            "symbol": "TATAMOTORS",
+            "quantity": Decimal("50"),
+            "sell_price": Decimal("1570"),
+            "realized_loss": Decimal("-16500"),
+            "tax_savings": Decimal("2475"),
+            "replacement": "M&M",
+        },
+        {
+            "lot_id": "ADANIPORTS",
+            "symbol": "ADANIPORTS",
+            "quantity": Decimal("40"),
+            "sell_price": Decimal("1120"),
+            "realized_loss": Decimal("-7200"),
+            "tax_savings": Decimal("1080"),
+            "replacement": "JSWSTEEL",
+        },
+        {
+            "lot_id": "WIPRO",
+            "symbol": "WIPRO",
+            "quantity": Decimal("100"),
+            "sell_price": Decimal("425"),
+            "realized_loss": Decimal("-5500"),
+            "tax_savings": Decimal("825"),
+            "replacement": "TECHM",
+        },
+    ]
+
+    # Filter if specific lot_ids provided
+    if request and request.lot_ids:
+        all_opportunities = [
+            op for op in all_opportunities
+            if op["lot_id"] in request.lot_ids
+        ]
+
+    include_replacements = request.include_replacements if request else True
+
+    results = []
+    total_loss = Decimal("0")
+    total_savings = Decimal("0")
+
+    for op in all_opportunities:
+        result = HarvestResult(
+            lot_id=op["lot_id"],
+            symbol=op["symbol"],
+            quantity=op["quantity"],
+            sell_price=op["sell_price"],
+            realized_loss=op["realized_loss"],
+            tax_savings=op["tax_savings"],
+            replacement_symbol=op["replacement"] if include_replacements else None,
+            replacement_quantity=op["quantity"] if include_replacements else None,
+            status="completed",
+        )
+        results.append(result)
+        total_loss += op["realized_loss"]
+        total_savings += op["tax_savings"]
+
+    return HarvestAllResult(
+        harvested_count=len(results),
+        total_realized_loss=total_loss,
+        total_tax_savings=total_savings,
+        results=results,
+        status="completed",
     )
 
 

@@ -242,3 +242,118 @@ class TradeHistoryResponse(BaseModel):
     total_sell_value: Decimal
     total_fees: Decimal
     net_realized_pnl: Decimal
+
+
+# =============================================================================
+# Add Holding Schemas
+# =============================================================================
+
+
+class SecurityLookupResponse(BaseModel):
+    """Security lookup response from symbol search."""
+
+    symbol: str
+    name: str
+    isin: Optional[str] = None
+    exchange: str = "NSE"
+    security_type: AssetClass = AssetClass.EQUITY
+    sector: Optional[str] = None
+    industry: Optional[str] = None
+    is_active: bool = True
+
+
+class AddHoldingRequest(BaseModel):
+    """Request to add a new holding/tax lot."""
+
+    symbol: str = Field(..., min_length=1, max_length=50, description="Stock symbol (e.g., RELIANCE)")
+    quantity: Decimal = Field(..., gt=0, description="Number of shares purchased")
+    purchase_price: Decimal = Field(..., gt=0, description="Price per share at purchase")
+    purchase_date: date = Field(..., description="Date of purchase")
+
+    # Transaction costs (optional, can be auto-calculated)
+    brokerage: Optional[Decimal] = Field(None, ge=0, description="Brokerage fees")
+    stt: Optional[Decimal] = Field(None, ge=0, description="Securities Transaction Tax")
+    stamp_duty: Optional[Decimal] = Field(None, ge=0, description="Stamp duty charges")
+    other_charges: Optional[Decimal] = Field(None, ge=0, description="Other transaction charges")
+
+    # Optional fields
+    exchange: str = Field("NSE", pattern="^(NSE|BSE)$", description="Exchange (NSE or BSE)")
+    notes: Optional[str] = Field(None, max_length=500, description="Optional notes for this lot")
+
+    # For pre-2018 purchases (grandfathering)
+    fmv_jan31_2018: Optional[Decimal] = Field(
+        None,
+        ge=0,
+        description="Fair Market Value on Jan 31, 2018 (for pre-2018 purchases)"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "symbol": "RELIANCE",
+                "quantity": "50",
+                "purchase_price": "2450.75",
+                "purchase_date": "2024-06-15",
+                "brokerage": "20.00",
+                "stt": "122.54",
+                "stamp_duty": "18.38",
+                "exchange": "NSE",
+                "notes": "Bought during market dip"
+            }
+        }
+
+
+class AddHoldingResponse(BaseModel):
+    """Response after successfully adding a holding."""
+
+    id: str
+    portfolio_id: str
+    symbol: str
+    security_name: str
+    quantity: Decimal
+    purchase_price: Decimal
+    purchase_date: date
+    cost_basis: Decimal
+    cost_per_unit: Decimal
+
+    # Breakdown
+    trade_value: Decimal
+    brokerage: Decimal
+    stt: Decimal
+    stamp_duty: Decimal
+    other_charges: Decimal
+    total_charges: Decimal
+
+    # Tax info
+    is_ltcg_eligible: bool
+    holding_days: int
+    days_to_ltcg: Optional[int]
+    fmv_grandfathering: Optional[Decimal] = None
+
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CalculateChargesRequest(BaseModel):
+    """Request to calculate transaction charges."""
+
+    quantity: Decimal = Field(..., gt=0)
+    price: Decimal = Field(..., gt=0)
+    exchange: str = Field("NSE", pattern="^(NSE|BSE)$")
+
+
+class CalculateChargesResponse(BaseModel):
+    """Response with calculated transaction charges."""
+
+    trade_value: Decimal
+    brokerage: Decimal
+    stt: Decimal
+    stamp_duty: Decimal
+    exchange_fees: Decimal
+    sebi_fees: Decimal
+    gst: Decimal
+    total_charges: Decimal
+    cost_basis: Decimal
+    cost_per_unit: Decimal

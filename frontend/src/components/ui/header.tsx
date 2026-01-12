@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle } from 'lucide-react';
+import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock } from 'lucide-react';
 import { Button } from './button';
 import { useUIStore } from '@/lib/store';
+import { SyncPanel } from '@/components/portfolio/sync-panel';
 
 interface Notification {
   id: string;
@@ -127,6 +128,11 @@ export function Header() {
         <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted text-xs">
           <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
           <span>Market Open</span>
+        </div>
+
+        {/* Sync Status (Compact) */}
+        <div className="hidden lg:block">
+          <SyncPanel portfolioId="primary" compact />
         </div>
 
         {/* Theme Toggle */}

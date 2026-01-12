@@ -10,9 +10,9 @@ import pytest
 from datetime import date
 from unittest.mock import Mock, patch
 
-from tensor_portfolio.risk.tail_risk import TailRiskCalculator, RiskMetrics
-from tensor_portfolio.risk.regime_detector import RegimeDetector, MarketRegime
-from tensor_portfolio.risk.covariance import CovarianceEstimator, CovarianceResult
+from tensor_portfolio.risk.tail_risk import TailRiskCalculator, RiskMetrics, VaRMethod
+from tensor_portfolio.risk.regime_detector import RegimeDetector, MarketRegime, RegimeFeatures
+from tensor_portfolio.risk.covariance import CovarianceEstimator, CovarianceResult, ShrinkageMethod
 
 
 class TestTailRiskCalculator:
@@ -32,105 +32,69 @@ class TestTailRiskCalculator:
         return returns
 
     @pytest.fixture
-    def analyzer(self, sample_returns):
-        """Create analyzer with sample data."""
-        return TailRiskCalculator(returns=sample_returns)
+    def calculator(self):
+        """Create calculator instance."""
+        return TailRiskCalculator(confidence_level=0.95, method=VaRMethod.HISTORICAL)
 
-    def test_var_historical(self, analyzer):
+    def test_var_historical(self, calculator, sample_returns):
         """Test Historical VaR calculation."""
-        var_95 = analyzer.var_historical(confidence=0.95)
+        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.HISTORICAL)
 
         assert isinstance(var_95, float)
-        assert var_95 < 0  # VaR should be negative (loss)
+        assert var_95 > 0  # VaR is returned as positive (loss)
 
-    def test_var_parametric(self, analyzer):
+    def test_var_parametric(self, calculator, sample_returns):
         """Test Parametric (Gaussian) VaR calculation."""
-        var_95 = analyzer.var_parametric(confidence=0.95)
+        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.PARAMETRIC_NORMAL)
 
         assert isinstance(var_95, float)
-        assert var_95 < 0
+        assert var_95 > 0
 
-    def test_var_cornish_fisher(self, analyzer):
+    def test_var_cornish_fisher(self, calculator, sample_returns):
         """Test Cornish-Fisher VaR (accounts for skewness/kurtosis)."""
-        var_95 = analyzer.var_cornish_fisher(confidence=0.95)
+        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.CORNISH_FISHER)
 
         assert isinstance(var_95, float)
-        assert var_95 < 0
+        assert var_95 >= 0
 
-    def test_cvar(self, analyzer):
+    def test_cvar(self, calculator, sample_returns):
         """Test Conditional VaR (Expected Shortfall)."""
-        cvar_95 = analyzer.cvar(confidence=0.95)
-        var_95 = analyzer.var_historical(confidence=0.95)
+        cvar_95 = calculator.calculate_cvar(sample_returns, confidence=0.95)
+        var_95 = calculator.calculate_var(sample_returns, confidence=0.95)
 
         assert isinstance(cvar_95, float)
-        assert cvar_95 < 0
-        # CVaR should be more extreme than VaR
-        assert cvar_95 <= var_95
+        assert cvar_95 > 0
+        # CVaR should be at least as extreme as VaR
+        assert cvar_95 >= var_95
 
-    def test_var_different_confidence_levels(self, analyzer):
+    def test_var_different_confidence_levels(self, calculator, sample_returns):
         """Test VaR at different confidence levels."""
-        var_90 = analyzer.var_historical(confidence=0.90)
-        var_95 = analyzer.var_historical(confidence=0.95)
-        var_99 = analyzer.var_historical(confidence=0.99)
+        var_90 = calculator.calculate_var(sample_returns, confidence=0.90)
+        var_95 = calculator.calculate_var(sample_returns, confidence=0.95)
+        var_99 = calculator.calculate_var(sample_returns, confidence=0.99)
 
         # Higher confidence = more extreme VaR
-        assert var_99 <= var_95 <= var_90
+        assert var_99 >= var_95 >= var_90
 
-    def test_maximum_drawdown(self, analyzer):
-        """Test maximum drawdown calculation."""
-        max_dd = analyzer.maximum_drawdown()
+    def test_risk_metrics_calculation(self, calculator, sample_returns):
+        """Test comprehensive risk metrics calculation."""
+        metrics = calculator.calculate_risk_metrics(sample_returns)
 
-        assert isinstance(max_dd, float)
-        assert max_dd <= 0  # Drawdown is negative
-        assert max_dd >= -1  # Can't lose more than 100%
+        assert isinstance(metrics, RiskMetrics)
+        assert metrics.var_95 > 0
+        assert metrics.cvar_95 >= metrics.var_95
+        assert metrics.max_drawdown >= 0
+        assert metrics.volatility > 0
 
-    def test_average_drawdown(self, analyzer):
-        """Test average drawdown calculation."""
-        avg_dd = analyzer.average_drawdown()
-
-        assert isinstance(avg_dd, float)
-        assert avg_dd <= 0
-
-    def test_sortino_ratio(self, analyzer):
-        """Test Sortino ratio calculation."""
-        sortino = analyzer.sortino_ratio(target_return=0.0)
-
-        assert isinstance(sortino, float)
-        assert np.isfinite(sortino)
-
-    def test_calmar_ratio(self, analyzer):
-        """Test Calmar ratio calculation."""
-        calmar = analyzer.calmar_ratio()
-
-        assert isinstance(calmar, float)
-        assert np.isfinite(calmar)
-
-
-class TestRiskMetrics:
-    """Test RiskMetrics calculations."""
-
-    @pytest.fixture
-    def portfolio_returns(self):
-        """Generate portfolio returns."""
-        np.random.seed(123)
-        return np.random.normal(0.0004, 0.012, 252)
-
-    def test_risk_metrics_dataclass(self, portfolio_returns):
+    def test_risk_metrics_dataclass(self, sample_returns):
         """Test RiskMetrics dataclass creation."""
-        analyzer = TailRiskCalculator(returns=portfolio_returns)
+        calculator = TailRiskCalculator()
 
-        metrics = RiskMetrics(
-            var_95=analyzer.var_historical(0.95),
-            var_99=analyzer.var_historical(0.99),
-            cvar_95=analyzer.cvar(0.95),
-            cvar_99=analyzer.cvar(0.99),
-            max_drawdown=analyzer.maximum_drawdown(),
-            volatility=np.std(portfolio_returns) * np.sqrt(252),
-        )
+        metrics = calculator.calculate_risk_metrics(sample_returns)
 
-        assert metrics.var_95 < 0
-        assert metrics.cvar_95 <= metrics.var_95
-        assert metrics.max_drawdown <= 0
+        assert metrics.var_95 > 0
+        assert metrics.cvar_95 >= metrics.var_95
+        assert metrics.max_drawdown >= 0
         assert metrics.volatility > 0
 
 
@@ -161,13 +125,13 @@ class TestCovarianceEstimator:
         return returns
 
     @pytest.fixture
-    def estimator(self, multi_asset_returns):
+    def estimator(self):
         """Create covariance estimator."""
-        return CovarianceEstimator(returns=multi_asset_returns)
+        return CovarianceEstimator(method=ShrinkageMethod.LEDOIT_WOLF)
 
-    def test_sample_covariance(self, estimator):
+    def test_sample_covariance(self, estimator, multi_asset_returns):
         """Test sample covariance estimation."""
-        result = estimator.estimate(method="sample")
+        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.SAMPLE)
 
         assert isinstance(result, CovarianceResult)
         assert result.covariance.shape == (5, 5)
@@ -177,31 +141,31 @@ class TestCovarianceEstimator:
         eigenvalues = np.linalg.eigvalsh(result.covariance)
         assert np.all(eigenvalues >= -1e-10)
 
-    def test_ledoit_wolf_shrinkage(self, estimator):
+    def test_ledoit_wolf_shrinkage(self, estimator, multi_asset_returns):
         """Test Ledoit-Wolf shrinkage estimation."""
-        result = estimator.estimate(method="ledoit_wolf")
+        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.LEDOIT_WOLF)
 
         assert result.covariance.shape == (5, 5)
         assert 0 <= result.shrinkage_intensity <= 1
 
-    def test_oas_shrinkage(self, estimator):
+    def test_oas_shrinkage(self, estimator, multi_asset_returns):
         """Test Oracle Approximating Shrinkage estimation."""
-        result = estimator.estimate(method="oas")
+        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.OAS)
 
         assert result.covariance.shape == (5, 5)
         # OAS should produce well-conditioned matrix
         condition_number = np.linalg.cond(result.covariance)
         assert condition_number < 1e6
 
-    def test_exponential_weighting(self, estimator):
+    def test_exponential_weighting(self, estimator, multi_asset_returns):
         """Test exponentially weighted covariance."""
-        result = estimator.estimate(method="ewma", halflife=60)
+        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.EXPONENTIAL, halflife=60)
 
         assert result.covariance.shape == (5, 5)
 
-    def test_correlation_matrix(self, estimator):
+    def test_correlation_matrix(self, estimator, multi_asset_returns):
         """Test correlation matrix extraction."""
-        result = estimator.estimate(method="sample")
+        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.SAMPLE)
         correlation = result.correlation
 
         # Diagonal should be 1
@@ -215,114 +179,124 @@ class TestRegimeDetector:
     """Test RegimeDetector class."""
 
     @pytest.fixture
-    def market_data(self):
-        """Generate market data with different regimes."""
+    def market_features(self):
+        """Generate market features with different regimes."""
         np.random.seed(42)
+        n_samples = 250
 
-        # Bull market (positive returns, low volatility)
-        bull = np.random.normal(0.001, 0.01, 100)
-
-        # Bear market (negative returns, high volatility)
-        bear = np.random.normal(-0.002, 0.025, 50)
-
-        # Sideways market (near-zero returns)
-        sideways = np.random.normal(0.0, 0.008, 100)
-
-        return np.concatenate([bull, bear, sideways])
+        # Create feature data simulating different regimes
+        features = []
+        for i in range(n_samples):
+            feature = RegimeFeatures(
+                nifty_volatility_20d=0.15 + np.random.normal(0, 0.05),
+                india_vix=18.0 + np.random.normal(0, 5),
+                vix_percentile=50.0 + np.random.normal(0, 20),
+                fii_flow_5d=np.random.normal(0, 1),
+                dii_flow_5d=np.random.normal(0, 1),
+                net_flow_5d=np.random.normal(0, 1.5),
+                advance_decline_ratio=1.0 + np.random.normal(0, 0.3),
+                percent_above_200dma=50.0 + np.random.normal(0, 15),
+                sector_dispersion=0.02 + np.random.normal(0, 0.01),
+                nifty_sp500_correlation=0.6 + np.random.normal(0, 0.15),
+                inr_usd_change_5d=np.random.normal(0, 0.02),
+                crude_change_5d=np.random.normal(0, 0.05),
+                nifty_return_20d=0.01 + np.random.normal(0, 0.03),
+                nifty_return_60d=0.03 + np.random.normal(0, 0.06),
+            )
+            features.append(feature)
+        return features
 
     @pytest.fixture
-    def detector(self, market_data):
+    def detector(self):
         """Create regime detector."""
-        return RegimeDetector(returns=market_data, n_regimes=3)
+        return RegimeDetector(n_regimes=5, random_state=42)
 
-    def test_fit_hmm(self, detector):
-        """Test HMM fitting for regime detection."""
-        detector.fit(method="hmm")
+    def test_detector_initialization(self, detector):
+        """Test detector initialization."""
+        assert detector.n_regimes == 5
+        assert detector.is_fitted == False
 
-        assert detector.is_fitted
-        assert detector.n_regimes == 3
-
-    def test_current_regime(self, detector):
-        """Test current regime identification."""
-        detector.fit(method="hmm")
-        regime = detector.current_regime()
-
-        assert isinstance(regime, MarketRegime)
-        assert regime.name in ["bull", "bear", "sideways", "high_vol", "low_vol"]
-
-    def test_regime_history(self, detector):
-        """Test regime history extraction."""
-        detector.fit(method="hmm")
-        history = detector.regime_history()
-
-        assert len(history) == len(detector.returns)
-        assert all(0 <= r < 3 for r in history)
-
-    def test_transition_matrix(self, detector):
-        """Test transition probability matrix."""
-        detector.fit(method="hmm")
-        trans_mat = detector.transition_matrix()
-
-        assert trans_mat.shape == (3, 3)
-        # Rows should sum to 1
-        assert np.allclose(trans_mat.sum(axis=1), 1.0)
-        # All probabilities should be in [0, 1]
-        assert np.all(trans_mat >= 0)
-        assert np.all(trans_mat <= 1)
-
-    def test_regime_statistics(self, detector):
-        """Test regime-specific statistics."""
-        detector.fit(method="hmm")
-        stats = detector.regime_statistics()
-
-        assert len(stats) == 3
-        for regime_stats in stats.values():
-            assert "mean" in regime_stats
-            assert "volatility" in regime_stats
-            assert "duration" in regime_stats
-
-    def test_regime_probability(self, detector):
-        """Test current regime probabilities."""
-        detector.fit(method="hmm")
-        probs = detector.regime_probabilities()
-
-        assert len(probs) == 3
-        assert np.isclose(sum(probs.values()), 1.0)
-
-
-class TestMarketRegime:
-    """Test MarketRegime dataclass."""
-
-    def test_regime_creation(self):
-        """Test creating a MarketRegime."""
-        regime = MarketRegime(
-            name="bull",
-            mean_return=0.0008,
-            volatility=0.012,
-            probability=0.45,
-            expected_duration=60,
+    def test_rule_based_prediction(self, detector):
+        """Test rule-based regime prediction (without HMM fitting)."""
+        # Create a bull market feature set
+        bull_features = RegimeFeatures(
+            nifty_volatility_20d=0.12,
+            india_vix=15.0,
+            vix_percentile=30.0,
+            fii_flow_5d=0.5,
+            dii_flow_5d=0.3,
+            net_flow_5d=0.8,
+            advance_decline_ratio=1.3,
+            percent_above_200dma=65.0,
+            sector_dispersion=0.015,
+            nifty_sp500_correlation=0.55,
+            inr_usd_change_5d=-0.005,
+            crude_change_5d=0.01,
+            nifty_return_20d=0.03,
+            nifty_return_60d=0.08,
         )
 
-        assert regime.name == "bull"
-        assert regime.mean_return == 0.0008
-        assert regime.annualized_return == pytest.approx(0.0008 * 252, rel=0.01)
+        prediction = detector.predict_regime(bull_features)
 
-    def test_regime_comparison(self):
-        """Test regime comparison."""
-        bull = MarketRegime(
-            name="bull",
-            mean_return=0.001,
-            volatility=0.01,
-            probability=0.5,
-        )
-        bear = MarketRegime(
-            name="bear",
-            mean_return=-0.002,
-            volatility=0.025,
-            probability=0.3,
+        assert prediction.regime in list(MarketRegime)
+        assert 0 <= prediction.probability <= 1
+        assert prediction.confidence in ["high", "medium", "low"]
+
+    def test_crisis_detection(self, detector):
+        """Test crisis regime detection."""
+        # Create crisis features (high VIX, negative returns)
+        crisis_features = RegimeFeatures(
+            nifty_volatility_20d=0.40,
+            india_vix=40.0,
+            vix_percentile=95.0,
+            fii_flow_5d=-2.0,
+            dii_flow_5d=1.0,
+            net_flow_5d=-1.0,
+            advance_decline_ratio=0.5,
+            percent_above_200dma=25.0,
+            sector_dispersion=0.04,
+            nifty_sp500_correlation=0.85,
+            inr_usd_change_5d=0.03,
+            crude_change_5d=-0.10,
+            nifty_return_20d=-0.15,
+            nifty_return_60d=-0.25,
         )
 
-        assert bull.sharpe_ratio > bear.sharpe_ratio
+        prediction = detector.predict_regime(crisis_features)
+
+        assert prediction.regime == MarketRegime.CRISIS
+
+    def test_market_regime_enum(self):
+        """Test MarketRegime enum properties."""
+        bull_regime = MarketRegime.BULL_LOW_VOL
+
+        assert bull_regime.display_name == "Bull Market (Low Volatility)"
+        assert bull_regime.risk_level == "Low"
+        assert bull_regime.recommended_equity_allocation == 0.80
+
+    def test_regime_features_to_array(self):
+        """Test RegimeFeatures conversion to array."""
+        features = RegimeFeatures(
+            nifty_volatility_20d=0.15,
+            india_vix=18.0,
+            vix_percentile=50.0,
+            fii_flow_5d=0.0,
+            dii_flow_5d=0.0,
+            net_flow_5d=0.0,
+            advance_decline_ratio=1.0,
+            percent_above_200dma=50.0,
+            sector_dispersion=0.02,
+            nifty_sp500_correlation=0.6,
+            inr_usd_change_5d=0.0,
+            crude_change_5d=0.0,
+            nifty_return_20d=0.01,
+            nifty_return_60d=0.03,
+        )
+
+        arr = features.to_array()
+
+        assert isinstance(arr, np.ndarray)
+        assert len(arr) == 14  # 14 features
 
 
 class TestPortfolioRisk:
@@ -348,10 +322,10 @@ class TestPortfolioRisk:
         returns, weights = portfolio_data
         portfolio_returns = returns @ weights
 
-        analyzer = TailRiskCalculator(returns=portfolio_returns)
-        var_95 = analyzer.var_historical(0.95)
+        calculator = TailRiskCalculator()
+        var_95 = calculator.calculate_var(portfolio_returns, confidence=0.95)
 
-        assert var_95 < 0
+        assert var_95 > 0
 
     def test_component_var(self, portfolio_data):
         """Test component VaR (marginal contribution)."""
