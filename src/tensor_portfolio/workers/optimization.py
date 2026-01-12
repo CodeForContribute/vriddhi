@@ -89,11 +89,26 @@ def run_optimization(
                 # Fetch historical prices
                 symbols = [h.symbol for h in holdings]
                 prices = await _fetch_prices(db, symbols, lookback_days=252)
-                
+
                 await _update_job_status(db, job_id, "running", progress=20)
-                
-                # Calculate returns
-                returns = _calculate_returns(prices, symbols)
+
+                # Calculate returns - this will raise InsufficientDataError if data is missing
+                try:
+                    returns = _calculate_returns(prices, symbols)
+                except InsufficientDataError as e:
+                    logger.error(
+                        "insufficient_data_for_optimization",
+                        job_id=job_id,
+                        portfolio_id=portfolio_id,
+                        error=str(e),
+                    )
+                    await _update_job_status(
+                        db,
+                        job_id,
+                        "failed",
+                        error=f"Insufficient market data: {str(e)}",
+                    )
+                    raise
                 
                 # Apply constraints
                 constraints_obj = _build_constraints(constraints or {}, len(symbols))
@@ -188,20 +203,69 @@ async def _update_job_status(
     result: dict = None,
     error: str = None,
 ):
-    """Update optimization job status."""
-    job = await db.get(OptimizationJob, job_id)
-    if job:
-        job.status = status
-        job.progress = progress
-        if status == "running" and not job.started_at:
-            job.started_at = datetime.now()
-        if status in ("completed", "failed"):
-            job.completed_at = datetime.now()
-        if result:
-            job.result = json.dumps(result)
-        if error:
-            job.error = error
-        await db.commit()
+    """
+    Update optimization job status with proper locking.
+
+    Uses SELECT FOR UPDATE to prevent race conditions when multiple
+    workers might update the same job.
+    """
+    from sqlalchemy import select
+
+    try:
+        # Use FOR UPDATE to acquire row-level lock
+        stmt = select(OptimizationJob).where(
+            OptimizationJob.id == job_id
+        ).with_for_update(nowait=False)
+
+        result_set = await db.execute(stmt)
+        job = result_set.scalar_one_or_none()
+
+        if job:
+            # Check for state transition validity
+            valid_transitions = {
+                "pending": ["running", "failed"],
+                "running": ["completed", "failed"],
+                "completed": [],  # Terminal state
+                "failed": [],  # Terminal state
+            }
+
+            current_status = job.status
+            if status not in valid_transitions.get(current_status, [status]):
+                logger.warning(
+                    "Invalid job status transition",
+                    job_id=job_id,
+                    current=current_status,
+                    requested=status,
+                )
+                # Allow the transition but log warning
+                if current_status in ("completed", "failed"):
+                    # Don't update terminal states
+                    return
+
+            job.status = status
+            job.progress = progress
+            if status == "running" and not job.started_at:
+                job.started_at = datetime.now()
+            if status in ("completed", "failed"):
+                job.completed_at = datetime.now()
+            if result:
+                job.result = json.dumps(result)
+            if error:
+                job.error = error
+
+            await db.commit()
+        else:
+            logger.warning("Job not found for status update", job_id=job_id)
+
+    except Exception as e:
+        logger.error(
+            "Failed to update job status",
+            job_id=job_id,
+            status=status,
+            error=str(e),
+        )
+        await db.rollback()
+        raise
 
 
 async def _fetch_portfolio(db: AsyncSession, portfolio_id: str, user_id: str):
@@ -235,29 +299,89 @@ async def _fetch_prices(db: AsyncSession, symbols: list[str], lookback_days: int
     return result.scalars().all()
 
 
+class InsufficientDataError(ValueError):
+    """Raised when there is insufficient price data for optimization."""
+    pass
+
+
 def _calculate_returns(prices, symbols: list[str]) -> np.ndarray:
-    """Calculate daily returns from prices."""
+    """
+    Calculate daily returns from prices.
+
+    Args:
+        prices: List of Price objects
+        symbols: List of symbols to include
+
+    Returns:
+        numpy array of shape (n_days, n_symbols) with daily returns
+
+    Raises:
+        InsufficientDataError: If price data is missing or insufficient
+    """
     import pandas as pd
-    
+
+    MIN_TRADING_DAYS = 60  # Minimum days required for meaningful optimization
+
     # Build price DataFrame
     df = pd.DataFrame([
         {"date": p.date, "symbol": p.symbol, "close": float(p.close)}
         for p in prices
     ])
-    
+
     if df.empty:
-        # Return random sample for testing
-        return np.random.randn(252, len(symbols)) * 0.02
-    
+        raise InsufficientDataError(
+            f"No price data available for symbols: {symbols}. "
+            "Cannot perform optimization without historical data."
+        )
+
     pivot = df.pivot(index="date", columns="symbol", values="close")
     returns = pivot.pct_change().dropna()
-    
-    # Ensure all symbols are present
-    for s in symbols:
-        if s not in returns.columns:
-            returns[s] = np.random.randn(len(returns)) * 0.02
-    
-    return returns[symbols].values
+
+    # Check for missing symbols
+    missing_symbols = [s for s in symbols if s not in returns.columns]
+    if missing_symbols:
+        raise InsufficientDataError(
+            f"Missing price data for symbols: {missing_symbols}. "
+            f"Available symbols: {list(returns.columns)}"
+        )
+
+    # Check for sufficient data
+    if len(returns) < MIN_TRADING_DAYS:
+        raise InsufficientDataError(
+            f"Insufficient price data: only {len(returns)} days available, "
+            f"minimum {MIN_TRADING_DAYS} required for reliable optimization."
+        )
+
+    # Check for data quality issues
+    returns_subset = returns[symbols]
+
+    # Check for excessive NaN values
+    nan_pct = returns_subset.isna().sum().sum() / returns_subset.size
+    if nan_pct > 0.1:  # More than 10% NaN
+        raise InsufficientDataError(
+            f"Too many missing values in price data ({nan_pct:.1%}). "
+            "Please ensure continuous price history for all symbols."
+        )
+
+    # Fill remaining NaN with 0 (assumes no change on missing days)
+    returns_subset = returns_subset.fillna(0)
+
+    # Check for extreme values that might indicate data errors
+    max_return = returns_subset.abs().max().max()
+    if max_return > 0.5:  # 50% daily return is suspicious
+        logger.warning(
+            "Extreme daily returns detected in data",
+            max_return=float(max_return),
+            message="This may indicate data quality issues"
+        )
+
+    logger.info(
+        "Returns calculated successfully",
+        n_days=len(returns_subset),
+        n_symbols=len(symbols),
+    )
+
+    return returns_subset.values
 
 
 def _build_constraints(constraints: dict, n_assets: int):
@@ -295,20 +419,27 @@ async def _run_mps_optimization(
         bond_dim=bond_dim,
     )
     mps.fit(returns)
-    
+
     await progress_callback(0.2)
-    
-    # Build constraints as MPOs
-    mpos = [
-        MatrixProductOperator.budget_constraint(n_assets),
-        MatrixProductOperator.long_only(n_assets),
-        MatrixProductOperator.position_limit(n_assets, constraints["max_weight"]),
-    ]
-    
-    # Run DMRG optimization
+
+    # Create weight discretization for MPOs
+    # Weight values should span 0 to max_weight
+    max_weight = constraints.get("max_weight", 0.10)
+    weight_values = np.linspace(0, min(max_weight * 1.5, 1.0), physical_dim)
+
+    # Build constraint configuration for DMRG optimizer
+    from tensor_portfolio.core.mpo import ConstraintConfig
+    constraint_config = ConstraintConfig(
+        max_single_stock=max_weight,
+        min_stocks=constraints.get("min_positions", 5),
+        long_only=True,
+        budget_tolerance=0.01,
+    )
+
+    # Run DMRG optimization with constraint config (not MPOs)
     optimizer = DMRGOptimizer(
         mps=mps,
-        constraints=mpos,
+        constraints=constraint_config,
         risk_aversion=risk_aversion,
     )
     
@@ -319,15 +450,18 @@ async def _run_mps_optimization(
         initial_weights=initial_weights,
         max_sweeps=max_sweeps,
     )
-    
+
     await progress_callback(1.0)
-    
+
     return {
-        "weights": result.optimal_weights,
+        "weights": result.weights,
         "convergence_info": {
-            "sweeps": result.sweeps,
+            "sweeps": result.num_sweeps,
             "final_energy": float(result.objective_value),
-            "converged": result.converged,
+            "converged": result.convergence_achieved,
+            "sharpe_ratio": float(result.sharpe_ratio),
+            "expected_return": float(result.expected_return),
+            "volatility": float(result.volatility),
         },
     }
 

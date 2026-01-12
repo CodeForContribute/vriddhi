@@ -585,16 +585,46 @@ class MatrixProductState:
             weights: Portfolio weights
 
         Returns:
-            Portfolio variance
+            Portfolio variance (guaranteed non-negative)
         """
         weights = np.asarray(weights, dtype=self.dtype)
+
+        # Validate inputs
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("Weights contain NaN or Inf values")
+        if len(weights) != self.num_assets:
+            raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
 
         # Sample from distribution and compute empirical variance
         num_samples = 10000
         samples = self.sample(num_samples)
 
+        # Validate samples
+        if not np.all(np.isfinite(samples)):
+            logger.warning("MPS sampling produced NaN/Inf values, using fallback")
+            # Fallback: compute variance from marginals (assumes independence)
+            var = 0.0
+            for i in range(self.num_assets):
+                marginal = self.marginal(i)
+                bin_centers = self.discretizer.bin_centers
+                mean_i = np.sum(marginal * bin_centers)
+                var_i = np.sum(marginal * (bin_centers - mean_i) ** 2)
+                var += (weights[i] ** 2) * var_i
+            return max(0.0, float(var))
+
         portfolio_returns = samples @ weights
-        return float(np.var(portfolio_returns))
+
+        # Use numerically stable variance computation
+        # var = E[X^2] - E[X]^2, but compute directly to avoid negative values
+        variance = float(np.var(portfolio_returns, ddof=0))
+
+        # Ensure non-negative (floating point can cause tiny negative values)
+        if variance < 0:
+            logger.warning("Variance computation returned negative value, clamping to 0",
+                          raw_variance=variance)
+            variance = 0.0
+
+        return variance
 
     def cvar(self, weights: np.ndarray, confidence: float = 0.95) -> float:
         """
@@ -602,24 +632,52 @@ class MatrixProductState:
 
         Args:
             weights: Portfolio weights
-            confidence: Confidence level
+            confidence: Confidence level (must be between 0.5 and 0.999)
 
         Returns:
-            CVaR (expected loss in tail)
+            CVaR (expected loss in tail, positive value indicates loss)
         """
+        # Validate confidence level
+        if not 0.5 <= confidence <= 0.999:
+            raise ValueError(f"Confidence must be between 0.5 and 0.999, got {confidence}")
+
         weights = np.asarray(weights, dtype=self.dtype)
+
+        # Validate inputs
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("Weights contain NaN or Inf values")
+        if len(weights) != self.num_assets:
+            raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
 
         # Sample portfolio returns
         num_samples = 10000
         samples = self.sample(num_samples)
+
+        # Validate samples
+        if not np.all(np.isfinite(samples)):
+            logger.warning("MPS sampling produced NaN/Inf values for CVaR")
+            # Return a conservative estimate based on worst-case
+            return 0.05  # 5% loss as fallback
+
         portfolio_returns = samples @ weights
 
-        # Compute CVaR
+        # Sort returns for tail computation
+        sorted_returns = np.sort(portfolio_returns)
+
+        # Compute number of samples in the tail
         percentile = 1 - confidence
-        threshold = np.percentile(portfolio_returns, percentile * 100)
-        tail_returns = portfolio_returns[portfolio_returns <= threshold]
+        tail_count = max(1, int(np.ceil(percentile * num_samples)))
 
-        if len(tail_returns) == 0:
-            return float(-threshold)
+        # Get tail returns (worst returns)
+        tail_returns = sorted_returns[:tail_count]
 
-        return float(-np.mean(tail_returns))
+        # CVaR is negative of expected tail return
+        # (positive CVaR means expected loss)
+        cvar_value = -float(np.mean(tail_returns))
+
+        # Validate result
+        if not np.isfinite(cvar_value):
+            logger.warning("CVaR computation returned non-finite value")
+            return 0.05  # Conservative fallback
+
+        return cvar_value

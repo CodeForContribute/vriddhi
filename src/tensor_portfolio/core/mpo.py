@@ -111,15 +111,42 @@ class MatrixProductOperator:
 
         Returns:
             MPO encoding the budget constraint
+
+        Raises:
+            ValueError: If weight_values is invalid
         """
-        mpo = cls(num_assets, physical_dim, bond_dim=physical_dim + 1)
+        # Validate inputs
+        weight_values = np.asarray(weight_values)
+        if len(weight_values) == 0:
+            raise ValueError("weight_values cannot be empty")
+        if not np.all(np.isfinite(weight_values)):
+            raise ValueError("weight_values contains NaN or Inf")
 
-        # The MPO tracks cumulative sum of weights
-        # Bond indices represent discretized cumulative sums
+        # Compute actual bounds based on weight values
+        min_weight = float(np.min(weight_values))
+        max_weight = float(np.max(weight_values))
 
-        # Discretize cumulative sum range
-        max_sum = num_assets  # Maximum possible sum if all weights = 1
-        sum_bins = np.linspace(0, max_sum, mpo.bond_dim)
+        # Compute range of possible sums
+        min_possible_sum = num_assets * min_weight
+        max_possible_sum = num_assets * max_weight
+
+        # Check feasibility
+        if target < min_possible_sum - tolerance or target > max_possible_sum + tolerance:
+            logger.warning(
+                "Budget constraint may be infeasible",
+                target=target,
+                min_possible=min_possible_sum,
+                max_possible=max_possible_sum,
+            )
+
+        # Use finer discretization for better accuracy
+        bond_dim = max(physical_dim * 2, 32)
+        mpo = cls(num_assets, physical_dim, bond_dim=bond_dim)
+
+        # Discretize cumulative sum range with proper bounds
+        sum_range_min = min(0, min_possible_sum)
+        sum_range_max = max_possible_sum + tolerance
+        sum_bins = np.linspace(sum_range_min, sum_range_max, mpo.bond_dim)
 
         for i in range(num_assets):
             tensor = np.zeros(
@@ -146,12 +173,18 @@ class MatrixProductOperator:
                     else:
                         # Find bin for new sum
                         b_right = np.searchsorted(sum_bins, new_sum)
-                        b_right = min(b_right, mpo.bond_dim - 1)
+                        b_right = np.clip(b_right, 0, mpo.bond_dim - 1)
                         tensor[b_left, d_in, d_in, b_right] = 1.0
 
             mpo.tensors[i] = tensor
 
-        logger.debug("budget_constraint_mpo_created", num_assets=num_assets)
+        logger.debug(
+            "budget_constraint_mpo_created",
+            num_assets=num_assets,
+            target=target,
+            tolerance=tolerance,
+            bond_dim=bond_dim,
+        )
         return mpo
 
     @classmethod

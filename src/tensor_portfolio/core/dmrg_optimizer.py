@@ -159,24 +159,82 @@ class DMRGOptimizer:
         """
         Project weights onto constraint set.
 
-        Uses iterative projection for feasibility.
+        Uses iterative projection for feasibility with constraint verification.
+
+        Raises:
+            ValueError: If constraints are infeasible
         """
         weights = weights.copy()
+        n_assets = len(weights)
+        max_weight = self.constraints.max_single_stock
+
+        # Validate inputs
+        if not np.all(np.isfinite(weights)):
+            logger.warning("Non-finite weights detected, resetting to equal weight")
+            weights = np.ones(n_assets) / n_assets
 
         # Long-only projection
         if self.constraints.long_only:
             weights = np.maximum(weights, 0)
 
         # Position limit projection
-        max_weight = self.constraints.max_single_stock
-        weights = np.clip(weights, -max_weight, max_weight)
+        weights = np.clip(weights, 0 if self.constraints.long_only else -max_weight, max_weight)
 
         # Budget projection (normalize)
         total = np.sum(weights)
         if total > 0:
             weights = weights / total
         else:
-            weights = np.ones_like(weights) / len(weights)
+            # All weights were clipped to zero - need feasible fallback
+            # Check if equal weight is feasible
+            equal_weight = 1.0 / n_assets
+            if equal_weight <= max_weight:
+                weights = np.ones(n_assets) / n_assets
+            else:
+                # Equal weight violates position limit - use max feasible positions
+                # Need at least ceil(1/max_weight) positions to sum to 1
+                min_positions = int(np.ceil(1.0 / max_weight))
+                if min_positions > n_assets:
+                    raise ValueError(
+                        f"Infeasible constraints: max_weight={max_weight} requires "
+                        f"at least {min_positions} assets, but only {n_assets} available"
+                    )
+                # Distribute weight across minimum required positions
+                weights = np.zeros(n_assets)
+                weights[:min_positions] = 1.0 / min_positions
+                logger.warning(
+                    "Equal weight infeasible, using minimum positions",
+                    min_positions=min_positions,
+                    weight_per_position=1.0/min_positions,
+                )
+
+        # Post-normalization constraint verification
+        # Normalization can cause weights to exceed max_weight
+        iterations = 0
+        max_iterations = 10
+        while np.max(weights) > max_weight + 1e-9 and iterations < max_iterations:
+            # Clip and renormalize iteratively
+            weights = np.clip(weights, 0, max_weight)
+            total = np.sum(weights)
+            if total > 0:
+                weights = weights / total
+            iterations += 1
+
+        if iterations >= max_iterations:
+            logger.warning(
+                "Constraint projection did not converge",
+                max_weight_after=float(np.max(weights)),
+                target_max=max_weight,
+            )
+
+        # Final validation
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("Constraint projection produced non-finite weights")
+
+        if abs(np.sum(weights) - 1.0) > self.constraints.budget_tolerance:
+            raise ValueError(
+                f"Budget constraint violated: sum={np.sum(weights):.6f}, expected=1.0"
+            )
 
         return weights
 
@@ -297,6 +355,7 @@ class DMRGOptimizer:
         this site using gradient-based optimization.
         """
         n_assets = self.mps.num_assets
+        max_weight = self.constraints.max_single_stock
 
         # Define local objective
         def local_objective(w_site: np.ndarray) -> float:
@@ -306,20 +365,28 @@ class DMRGOptimizer:
 
             # Renormalize other weights to maintain budget
             other_sum = np.sum(weights) - w_site[0]
-            if other_sum > 0:
+            if other_sum > 1e-10:
                 scale = (1 - w_site[0]) / other_sum
                 for i in range(n_assets):
                     if i != site:
                         weights[i] *= scale
-            else:
-                # All weight on this site
+            elif w_site[0] >= 1.0 - 1e-10:
+                # All weight on this site (valid if max_weight >= 1.0)
                 weights = np.zeros(n_assets)
                 weights[site] = 1.0
+            else:
+                # Invalid state - other weights sum to ~0 but this site < 1
+                # Return high objective to penalize this configuration
+                return 1e10
+
+            # Validate before computing objective
+            if not np.all(np.isfinite(weights)) or abs(np.sum(weights) - 1.0) > 0.01:
+                return 1e10
 
             return self.objective(weights, include_cvar)
 
         # Bounds for this site
-        bounds = [(0, self.constraints.max_single_stock)]
+        bounds = [(0, min(max_weight, 1.0))]
 
         # Current value
         x0 = np.array([self.weights[site]])
@@ -337,16 +404,40 @@ class DMRGOptimizer:
             new_weight = result.x[0]
 
             # Update weights
-            old_weight = self.weights[site]
             self.weights[site] = new_weight
 
-            # Renormalize
+            # Renormalize other weights
             other_sum = np.sum(self.weights) - new_weight
-            if other_sum > 0:
+            if other_sum > 1e-10:
                 scale = (1 - new_weight) / other_sum
                 for i in range(n_assets):
                     if i != site:
                         self.weights[i] *= scale
+            elif new_weight >= 1.0 - 1e-10:
+                # All weight on this site
+                for i in range(n_assets):
+                    if i != site:
+                        self.weights[i] = 0.0
+                self.weights[site] = 1.0
+            else:
+                # Renormalization failed - revert to constraint projection
+                logger.warning(
+                    "Site optimization renormalization failed, applying constraint projection",
+                    site=site,
+                    new_weight=new_weight,
+                    other_sum=other_sum,
+                )
+                self.weights = self._project_constraints(self.weights)
+
+            # Validate post-optimization constraints
+            satisfied, violations = self.check_constraints(self.weights)
+            if not satisfied:
+                logger.debug(
+                    "Constraints violated after site optimization, projecting",
+                    site=site,
+                    violations=violations,
+                )
+                self.weights = self._project_constraints(self.weights)
 
     def sensitivity_analysis(
         self,
