@@ -137,15 +137,22 @@ const nextConfig = {
     ];
   },
 
-  // API rewrites
+  // API rewrites - exclude /api/proxy which is handled by Next.js API routes
   async rewrites() {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-    return [
-      {
-        source: '/api/:path*',
-        destination: `${apiUrl}/api/:path*`,
-      },
-    ];
+    return {
+      beforeFiles: [
+        // Don't rewrite /api/proxy/* - let Next.js API routes handle it
+      ],
+      afterFiles: [
+        // Rewrite other API calls directly to backend (fallback)
+        {
+          source: '/api/v1/:path*',
+          destination: `${apiUrl}/api/v1/:path*`,
+        },
+      ],
+      fallback: [],
+    };
   },
 
   // Redirects
