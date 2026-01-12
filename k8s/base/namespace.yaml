@@ -1,0 +1,70 @@
+---
+# Tensor Portfolio - Kubernetes Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tensor-portfolio
+  labels:
+    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/component: namespace
+    environment: production
+---
+# Resource Quota
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tensor-portfolio-quota
+  namespace: tensor-portfolio
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "16"
+    limits.memory: 32Gi
+    persistentvolumeclaims: "10"
+    services: "20"
+    secrets: "50"
+    configmaps: "50"
+---
+# Limit Range for default container limits
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tensor-portfolio-limits
+  namespace: tensor-portfolio
+spec:
+  limits:
+    - default:
+        cpu: "500m"
+        memory: 512Mi
+      defaultRequest:
+        cpu: "100m"
+        memory: 128Mi
+      type: Container
+---
+# Network Policy - Default deny all ingress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: tensor-portfolio
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# Network Policy - Allow internal communication
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internal
+  namespace: tensor-portfolio
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tensor-portfolio

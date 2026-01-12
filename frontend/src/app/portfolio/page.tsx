@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Upload, RefreshCw, Download, Filter } from 'lucide-react';
+import { Plus, Upload, RefreshCw, Download, Filter, X, Loader2, Check, AlertCircle, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { HoldingsTable } from '@/components/portfolio/holdings-table';
@@ -11,8 +11,125 @@ import { PerformanceChart } from '@/components/charts/performance-chart';
 import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
+// Modal Component
+function Modal({ isOpen, onClose, title, children }: { isOpen: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="fixed inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative bg-card rounded-lg shadow-lg border w-full max-w-md mx-4 p-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// Mock holdings data (same as in HoldingsTable)
+const mockHoldings = [
+  {
+    id: '1',
+    symbol: 'RELIANCE',
+    name: 'Reliance Industries Ltd',
+    quantity: 50,
+    average_price: 2400,
+    current_price: 2875,
+    invested_value: 120000,
+    current_value: 143750,
+    unrealized_pnl: 23750,
+    unrealized_pnl_percent: 19.79,
+    weight: 0.056,
+    day_change: 1250,
+    day_change_percent: 0.88,
+    is_ltcg_eligible: true,
+    holding_days: 456,
+  },
+  {
+    id: '2',
+    symbol: 'TCS',
+    name: 'Tata Consultancy Services Ltd',
+    quantity: 30,
+    average_price: 3200,
+    current_price: 3950,
+    invested_value: 96000,
+    current_value: 118500,
+    unrealized_pnl: 22500,
+    unrealized_pnl_percent: 23.44,
+    weight: 0.047,
+    day_change: -890,
+    day_change_percent: -0.75,
+    is_ltcg_eligible: true,
+    holding_days: 380,
+  },
+  {
+    id: '3',
+    symbol: 'HDFCBANK',
+    name: 'HDFC Bank Ltd',
+    quantity: 100,
+    average_price: 1580,
+    current_price: 1720,
+    invested_value: 158000,
+    current_value: 172000,
+    unrealized_pnl: 14000,
+    unrealized_pnl_percent: 8.86,
+    weight: 0.068,
+    day_change: 2100,
+    day_change_percent: 1.24,
+    is_ltcg_eligible: true,
+    holding_days: 520,
+  },
+  {
+    id: '4',
+    symbol: 'INFY',
+    name: 'Infosys Ltd',
+    quantity: 80,
+    average_price: 1450,
+    current_price: 1620,
+    invested_value: 116000,
+    current_value: 129600,
+    unrealized_pnl: 13600,
+    unrealized_pnl_percent: 11.72,
+    weight: 0.051,
+    day_change: 640,
+    day_change_percent: 0.50,
+    is_ltcg_eligible: false,
+    holding_days: 180,
+  },
+  {
+    id: '5',
+    symbol: 'ICICIBANK',
+    name: 'ICICI Bank Ltd',
+    quantity: 120,
+    average_price: 920,
+    current_price: 1085,
+    invested_value: 110400,
+    current_value: 130200,
+    unrealized_pnl: 19800,
+    unrealized_pnl_percent: 17.93,
+    weight: 0.051,
+    day_change: -360,
+    day_change_percent: -0.28,
+    is_ltcg_eligible: true,
+    holding_days: 400,
+  },
+];
+
+type TaxFilter = 'all' | 'ltcg' | 'stcg';
+type PnlFilter = 'all' | 'profit' | 'loss';
+
 export default function PortfolioPage() {
   const [selectedPeriod, setSelectedPeriod] = useState('1Y');
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const [taxFilter, setTaxFilter] = useState<TaxFilter>('all');
+  const [pnlFilter, setPnlFilter] = useState<PnlFilter>('all');
+  const filterRef = useRef<HTMLDivElement>(null);
+
   const periods = ['1M', '3M', '6M', '1Y', '3Y', '5Y', 'ALL'];
 
   const { data: portfolio, isLoading } = useQuery({
@@ -24,6 +141,94 @@ export default function PortfolioPage() {
     queryKey: ['portfolio-performance', 'primary', selectedPeriod],
     queryFn: () => api.getPortfolioPerformance('primary', selectedPeriod),
   });
+
+  // Close filter menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setShowFilterMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Check if trades were executed and load from localStorage
+  const [localHoldings, setLocalHoldings] = useState<any[] | null>(null);
+  const [tradesExecuted, setTradesExecuted] = useState(false);
+  const [executionDate, setExecutionDate] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const savedHoldings = localStorage.getItem('portfolio_holdings');
+      const executed = localStorage.getItem('trades_executed');
+      const execDate = localStorage.getItem('last_execution_date');
+      if (savedHoldings) {
+        setLocalHoldings(JSON.parse(savedHoldings));
+      }
+      if (executed === 'true') {
+        setTradesExecuted(true);
+        setExecutionDate(execDate);
+      }
+    }
+  }, []);
+
+  const resetToOriginal = () => {
+    localStorage.removeItem('portfolio_holdings');
+    localStorage.removeItem('trades_executed');
+    localStorage.removeItem('last_execution_date');
+    setLocalHoldings(null);
+    setTradesExecuted(false);
+  };
+
+  // Use localStorage holdings if available, then API data, then mock data
+  const holdings = localHoldings || (portfolio?.holdings?.length > 0 ? portfolio.holdings : mockHoldings);
+
+  // Apply filters
+  const filteredHoldings = holdings.filter((holding: any) => {
+    if (taxFilter === 'ltcg' && !holding.is_ltcg_eligible) return false;
+    if (taxFilter === 'stcg' && holding.is_ltcg_eligible) return false;
+    if (pnlFilter === 'profit' && holding.unrealized_pnl < 0) return false;
+    if (pnlFilter === 'loss' && holding.unrealized_pnl >= 0) return false;
+    return true;
+  });
+
+  const hasActiveFilters = taxFilter !== 'all' || pnlFilter !== 'all';
+
+  const clearFilters = () => {
+    setTaxFilter('all');
+    setPnlFilter('all');
+  };
+
+  // Export to CSV
+  const handleExport = () => {
+    const headers = ['Symbol', 'Name', 'Quantity', 'Avg Price', 'Current Price', 'Current Value', 'P&L', 'P&L %', 'Weight', 'Tax Status'];
+    const rows = filteredHoldings.map((h: any) => [
+      h.symbol,
+      h.name || '',
+      h.quantity,
+      h.average_price,
+      h.current_price,
+      h.current_value,
+      h.unrealized_pnl,
+      h.unrealized_pnl_percent,
+      (h.weight * 100).toFixed(2) + '%',
+      h.is_ltcg_eligible ? 'LTCG' : 'STCG',
+    ]);
+
+    const csvContent = [
+      headers.join(','),
+      ...rows.map(row => row.map((cell: any) =>
+        typeof cell === 'string' && cell.includes(',') ? `"${cell}"` : cell
+      ).join(','))
+    ].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `portfolio_holdings_${new Date().toISOString().split('T')[0]}.csv`;
+    link.click();
+  };
 
   // Mock summary data
   const summary = portfolio?.summary || {
@@ -39,6 +244,24 @@ export default function PortfolioPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Trades Executed Banner */}
+      {tradesExecuted && (
+        <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Check className="h-5 w-5 text-green-600" />
+            <div>
+              <p className="font-medium text-green-800 dark:text-green-400">Trades Executed Successfully</p>
+              <p className="text-sm text-muted-foreground">
+                Portfolio rebalanced on {executionDate ? new Date(executionDate).toLocaleString() : 'recently'}
+              </p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={resetToOriginal}>
+            Reset to Demo Data
+          </Button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -178,20 +401,90 @@ export default function PortfolioPage() {
       {/* Holdings Table */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Holdings ({portfolio?.holdings?.length || 0})</CardTitle>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm">
-              <Filter className="h-4 w-4 mr-2" />
-              Filter
-            </Button>
-            <Button variant="outline" size="sm">
+            <CardTitle>Holdings ({filteredHoldings.length})</CardTitle>
+            {hasActiveFilters && (
+              <button
+                onClick={clearFilters}
+                className="flex items-center gap-1 text-xs bg-primary/10 text-primary px-2 py-1 rounded-full hover:bg-primary/20"
+              >
+                Clear filters
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Filter Button with Dropdown */}
+            <div className="relative" ref={filterRef}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowFilterMenu(!showFilterMenu)}
+                className={hasActiveFilters ? 'border-primary' : ''}
+              >
+                <Filter className="h-4 w-4 mr-2" />
+                Filter
+                {hasActiveFilters && (
+                  <span className="ml-1 bg-primary text-primary-foreground rounded-full h-4 w-4 text-xs flex items-center justify-center">
+                    {(taxFilter !== 'all' ? 1 : 0) + (pnlFilter !== 'all' ? 1 : 0)}
+                  </span>
+                )}
+              </Button>
+
+              {showFilterMenu && (
+                <div className="absolute right-0 mt-2 w-56 rounded-lg border bg-card shadow-lg z-50 p-3 space-y-4">
+                  <div>
+                    <p className="text-sm font-medium mb-2">Tax Status</p>
+                    <div className="flex gap-1">
+                      {(['all', 'ltcg', 'stcg'] as TaxFilter[]).map((filter) => (
+                        <button
+                          key={filter}
+                          onClick={() => setTaxFilter(filter)}
+                          className={cn(
+                            'px-3 py-1 text-xs rounded-full border transition-colors',
+                            taxFilter === filter
+                              ? 'bg-primary text-primary-foreground border-primary'
+                              : 'hover:bg-muted'
+                          )}
+                        >
+                          {filter === 'all' ? 'All' : filter.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-sm font-medium mb-2">P&L Status</p>
+                    <div className="flex gap-1">
+                      {(['all', 'profit', 'loss'] as PnlFilter[]).map((filter) => (
+                        <button
+                          key={filter}
+                          onClick={() => setPnlFilter(filter)}
+                          className={cn(
+                            'px-3 py-1 text-xs rounded-full border transition-colors capitalize',
+                            pnlFilter === filter
+                              ? 'bg-primary text-primary-foreground border-primary'
+                              : 'hover:bg-muted'
+                          )}
+                        >
+                          {filter}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Export Button */}
+            <Button variant="outline" size="sm" onClick={handleExport}>
               <Download className="h-4 w-4 mr-2" />
               Export
             </Button>
           </div>
         </CardHeader>
         <CardContent>
-          <HoldingsTable holdings={portfolio?.holdings || []} isLoading={isLoading} />
+          <HoldingsTable holdings={filteredHoldings} isLoading={isLoading} />
         </CardContent>
       </Card>
     </div>

@@ -2,19 +2,88 @@
 Request Logging Middleware.
 
 Provides structured logging for all API requests with timing,
-correlation IDs, and error tracking.
+correlation IDs, and error tracking. Supports JSON format for
+production environments with Loki/ELK integration.
 """
 
+import json
+import logging
+import sys
 import time
 import uuid
-from typing import Callable
+from datetime import datetime, timezone
+from typing import Callable, Dict, Any, Optional
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 import structlog
 
+from tensor_portfolio.config import settings
+
 logger = structlog.get_logger(__name__)
+
+
+class JSONFormatter(logging.Formatter):
+    """Custom JSON formatter for structured logging in production."""
+
+    def __init__(self, service_name: str = "tensor-portfolio-api"):
+        super().__init__()
+        self.service_name = service_name
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format log record as JSON."""
+        log_data = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "message": record.getMessage(),
+            "service": self.service_name,
+            "environment": getattr(settings, "ENVIRONMENT", "development"),
+        }
+
+        # Add exception info if present
+        if record.exc_info:
+            log_data["exception"] = self.formatException(record.exc_info)
+
+        # Add extra fields from structlog
+        for key in ["request_id", "user_id", "endpoint", "method",
+                    "status_code", "duration_ms", "correlation_id"]:
+            if hasattr(record, key):
+                log_data[key] = getattr(record, key)
+
+        return json.dumps(log_data, default=str)
+
+
+def setup_production_logging(
+    log_level: str = "INFO",
+    json_format: bool = True,
+    service_name: str = "tensor-portfolio-api",
+) -> None:
+    """Configure logging for production environment."""
+    root_logger = logging.getLogger()
+    root_logger.setLevel(getattr(logging, log_level.upper()))
+
+    # Remove existing handlers
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
+
+    # Create console handler
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setLevel(getattr(logging, log_level.upper()))
+
+    if json_format and getattr(settings, "ENVIRONMENT", "development") != "development":
+        console_handler.setFormatter(JSONFormatter(service_name))
+    else:
+        console_handler.setFormatter(logging.Formatter(
+            "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+        ))
+
+    root_logger.addHandler(console_handler)
+
+    # Reduce noise from third-party libraries
+    for lib in ["uvicorn.access", "uvicorn.error", "httpx", "httpcore", "sqlalchemy.engine"]:
+        logging.getLogger(lib).setLevel(logging.WARNING)
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):

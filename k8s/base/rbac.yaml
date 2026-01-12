@@ -1,0 +1,46 @@
+---
+# Tensor Portfolio - Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tensor-portfolio
+  namespace: tensor-portfolio
+  labels:
+    app.kubernetes.io/name: tensor-portfolio
+---
+# Role for application pods
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tensor-portfolio-role
+  namespace: tensor-portfolio
+rules:
+  # Allow reading configmaps and secrets
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+
+  # Allow reading pods for health checks
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+
+  # Allow reading events for debugging
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+# Bind role to service account
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tensor-portfolio-rolebinding
+  namespace: tensor-portfolio
+subjects:
+  - kind: ServiceAccount
+    name: tensor-portfolio
+    namespace: tensor-portfolio
+roleRef:
+  kind: Role
+  name: tensor-portfolio-role
+  apiGroup: rbac.authorization.k8s.io

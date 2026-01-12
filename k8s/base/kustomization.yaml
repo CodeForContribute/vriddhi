@@ -1,0 +1,33 @@
+# Tensor Portfolio - Kustomize Base
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+metadata:
+  name: tensor-portfolio-base
+
+namespace: tensor-portfolio
+
+# Common labels
+commonLabels:
+  app.kubernetes.io/name: tensor-portfolio
+  app.kubernetes.io/managed-by: kustomize
+
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - configmap.yaml
+  - secrets.yaml
+  - api-deployment.yaml
+  - worker-deployment.yaml
+  - frontend-deployment.yaml
+  - ingress.yaml
+  - hpa.yaml
+
+# Images (to be overridden in overlays)
+images:
+  - name: tensor-portfolio/api
+    newName: your-registry/tensor-portfolio-api
+    newTag: latest
+  - name: tensor-portfolio/frontend
+    newName: your-registry/tensor-portfolio-frontend
+    newTag: latest

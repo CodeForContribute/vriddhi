@@ -1,0 +1,84 @@
+{
+  "environments": {
+    "local": {
+      "baseUrl": "http://localhost:8000",
+      "testUser": {
+        "email": "loadtest@example.com",
+        "password": "LoadTest123!"
+      }
+    },
+    "staging": {
+      "baseUrl": "https://staging-api.tensor-portfolio.com",
+      "testUser": {
+        "email": "loadtest@tensor-portfolio.com",
+        "password": "${STAGING_TEST_PASSWORD}"
+      }
+    },
+    "production": {
+      "baseUrl": "https://api.tensor-portfolio.com",
+      "testUser": {
+        "email": "loadtest@tensor-portfolio.com",
+        "password": "${PROD_TEST_PASSWORD}"
+      }
+    }
+  },
+  "scenarios": {
+    "quick": {
+      "description": "Quick smoke test",
+      "vus": 5,
+      "duration": "1m",
+      "thresholds": {
+        "http_req_duration": ["p(95)<500"],
+        "http_req_failed": ["rate<0.05"]
+      }
+    },
+    "normal": {
+      "description": "Normal load simulation",
+      "vus": 50,
+      "duration": "10m",
+      "thresholds": {
+        "http_req_duration": ["p(95)<500", "p(99)<1000"],
+        "http_req_failed": ["rate<0.01"]
+      }
+    },
+    "stress": {
+      "description": "Stress test to find breaking points",
+      "vus": 200,
+      "duration": "15m",
+      "thresholds": {
+        "http_req_duration": ["p(95)<2000"],
+        "http_req_failed": ["rate<0.05"]
+      }
+    },
+    "soak": {
+      "description": "Long-running test for memory leaks",
+      "vus": 30,
+      "duration": "2h",
+      "thresholds": {
+        "http_req_duration": ["p(95)<500"],
+        "http_req_failed": ["rate<0.01"]
+      }
+    }
+  },
+  "baselines": {
+    "api_response": {
+      "p50": 50,
+      "p95": 200,
+      "p99": 500
+    },
+    "portfolio_load": {
+      "p50": 100,
+      "p95": 400,
+      "p99": 800
+    },
+    "optimization": {
+      "p50": 1000,
+      "p95": 3000,
+      "p99": 5000
+    },
+    "throughput": {
+      "min_rps": 100,
+      "target_rps": 500
+    }
+  }
+}

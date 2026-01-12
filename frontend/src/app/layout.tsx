@@ -4,6 +4,7 @@ import './globals.css';
 import { Providers } from './providers';
 import { Sidebar } from '@/components/ui/sidebar';
 import { Header } from '@/components/ui/header';
+import { AuthGuard } from '@/components/auth-guard';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -21,15 +22,12 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <Providers>
-          <div className="flex h-screen overflow-hidden">
-            <Sidebar />
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <Header />
-              <main className="flex-1 overflow-y-auto bg-muted/30 p-6">
-                {children}
-              </main>
-            </div>
-          </div>
+          <AuthGuard
+            sidebar={<Sidebar />}
+            header={<Header />}
+          >
+            {children}
+          </AuthGuard>
         </Providers>
       </body>
     </html>

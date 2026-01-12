@@ -1,0 +1,284 @@
+# Tensor Portfolio - Prometheus Alerting Rules
+
+groups:
+  # ==========================================================================
+  # API Alerts
+  # ==========================================================================
+  - name: api_alerts
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[5m])) /
+          sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: tensor-portfolio-api
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }} (threshold: 5%)"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, endpoint))
+          > 2
+        for: 5m
+        labels:
+          severity: warning
+          service: tensor-portfolio-api
+        annotations:
+          summary: "High API latency detected"
+          description: "95th percentile latency for {{ $labels.endpoint }} is {{ $value | humanizeDuration }}"
+
+      - alert: APIDown
+        expr: up{job="tensor-portfolio-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: tensor-portfolio-api
+        annotations:
+          summary: "API instance is down"
+          description: "API instance {{ $labels.instance }} has been down for more than 1 minute"
+
+      - alert: TooManyOpenConnections
+        expr: http_requests_in_progress > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: tensor-portfolio-api
+        annotations:
+          summary: "Too many open connections"
+          description: "{{ $value }} requests currently in progress"
+
+  # ==========================================================================
+  # Optimization Alerts
+  # ==========================================================================
+  - name: optimization_alerts
+    rules:
+      - alert: OptimizationFailureRate
+        expr: |
+          sum(rate(optimizations_total{status="failed"}[1h])) /
+          sum(rate(optimizations_total[1h])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          service: tensor-portfolio-optimizer
+        annotations:
+          summary: "High optimization failure rate"
+          description: "{{ $value | humanizePercentage }} of optimizations are failing"
+
+      - alert: SlowOptimization
+        expr: |
+          histogram_quantile(0.95, sum(rate(optimization_duration_seconds_bucket[1h])) by (le, method))
+          > 300
+        for: 30m
+        labels:
+          severity: warning
+          service: tensor-portfolio-optimizer
+        annotations:
+          summary: "Slow optimization detected"
+          description: "95th percentile optimization time is {{ $value | humanizeDuration }}"
+
+  # ==========================================================================
+  # Database Alerts
+  # ==========================================================================
+  - name: database_alerts
+    rules:
+      - alert: PostgreSQLDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "PostgreSQL database is not responding"
+
+      - alert: PostgreSQLHighConnections
+        expr: |
+          pg_stat_activity_count / pg_settings_max_connections > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "PostgreSQL connection pool nearly exhausted"
+          description: "{{ $value | humanizePercentage }} of max connections in use"
+
+      - alert: PostgreSQLSlowQueries
+        expr: |
+          rate(pg_stat_activity_max_tx_duration{state="active"}[5m]) > 60
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Long-running PostgreSQL queries detected"
+          description: "Queries running for more than 60 seconds"
+
+      - alert: PostgreSQLReplicationLag
+        expr: pg_replication_lag > 30
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "PostgreSQL replication lag"
+          description: "Replication lag is {{ $value }} seconds"
+
+  # ==========================================================================
+  # Redis Alerts
+  # ==========================================================================
+  - name: redis_alerts
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: redis
+        annotations:
+          summary: "Redis is down"
+          description: "Redis instance is not responding"
+
+      - alert: RedisHighMemory
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: redis
+        annotations:
+          summary: "Redis memory nearly exhausted"
+          description: "Redis is using {{ $value | humanizePercentage }} of max memory"
+
+      - alert: RedisKeyEviction
+        expr: rate(redis_evicted_keys_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: redis
+        annotations:
+          summary: "Redis key eviction rate high"
+          description: "{{ $value }} keys/second being evicted"
+
+  # ==========================================================================
+  # Celery Worker Alerts
+  # ==========================================================================
+  - name: celery_alerts
+    rules:
+      - alert: CeleryWorkerDown
+        expr: celery_workers == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: celery
+        annotations:
+          summary: "No Celery workers available"
+          description: "All Celery workers are down"
+
+      - alert: CeleryTaskBacklog
+        expr: celery_task_queue_length > 1000
+        for: 15m
+        labels:
+          severity: warning
+          service: celery
+        annotations:
+          summary: "Celery task backlog growing"
+          description: "{{ $value }} tasks waiting in queue"
+
+      - alert: CeleryTaskFailures
+        expr: |
+          sum(rate(celery_tasks_total{status="failed"}[1h])) /
+          sum(rate(celery_tasks_total[1h])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          service: celery
+        annotations:
+          summary: "High Celery task failure rate"
+          description: "{{ $value | humanizePercentage }} of tasks are failing"
+
+  # ==========================================================================
+  # Infrastructure Alerts
+  # ==========================================================================
+  - name: infrastructure_alerts
+    rules:
+      - alert: HighCPUUsage
+        expr: |
+          100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage"
+          description: "CPU usage is {{ $value }}% on {{ $labels.instance }}"
+
+      - alert: HighMemoryUsage
+        expr: |
+          (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value }}% on {{ $labels.instance }}"
+
+      - alert: DiskSpaceLow
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes) * 100 > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space"
+          description: "Disk usage is {{ $value }}% on {{ $labels.mountpoint }}"
+
+      - alert: ContainerRestarting
+        expr: |
+          rate(container_restart_count[15m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container restarting frequently"
+          description: "Container {{ $labels.name }} is restarting"
+
+  # ==========================================================================
+  # Business Alerts
+  # ==========================================================================
+  - name: business_alerts
+    rules:
+      - alert: NoTradesToday
+        expr: |
+          increase(trades_executed_total[24h]) == 0
+        for: 1h
+        labels:
+          severity: info
+          service: trading
+        annotations:
+          summary: "No trades executed today"
+          description: "No trades have been executed in the last 24 hours"
+
+      - alert: BrokerAPIErrors
+        expr: |
+          sum(rate(broker_api_calls_total{status="error"}[1h])) /
+          sum(rate(broker_api_calls_total[1h])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          service: broker-integration
+        annotations:
+          summary: "High broker API error rate"
+          description: "{{ $value | humanizePercentage }} of broker API calls are failing"
+
+      - alert: MarketDataStale
+        expr: |
+          time() - market_data_last_update_timestamp > 3600
+        for: 30m
+        labels:
+          severity: warning
+          service: market-data
+        annotations:
+          summary: "Market data is stale"
+          description: "Market data hasn't been updated in over 1 hour"

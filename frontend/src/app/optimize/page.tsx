@@ -89,57 +89,47 @@ export default function OptimizePage() {
         setProgress(i);
       }
 
-      // Generate mock optimization result
+      // Generate mock optimization result matching OptimizationResults component interface
       const mockOptimizationResult = {
         status: 'completed',
         job_id: 'mock-' + Date.now(),
         method: selectedMethod,
+        // Metrics for EfficientFrontierChart (as decimals, will be multiplied by 100)
         current_metrics: {
-          expected_return: 12.5,
-          volatility: 18.2,
+          expected_return: 0.125,  // 12.5%
+          volatility: 0.182,       // 18.2%
           sharpe_ratio: 0.68,
         },
         optimized_metrics: {
-          expected_return: 15.8,
-          volatility: 16.5,
+          expected_return: 0.158,  // 15.8%
+          volatility: 0.165,       // 16.5%
           sharpe_ratio: 0.96,
         },
-        current_weights: [
-          { symbol: 'RELIANCE', name: 'Reliance Industries', weight: 15.2 },
-          { symbol: 'TCS', name: 'Tata Consultancy', weight: 12.8 },
-          { symbol: 'HDFCBANK', name: 'HDFC Bank', weight: 11.5 },
-          { symbol: 'INFY', name: 'Infosys', weight: 9.8 },
-          { symbol: 'ICICIBANK', name: 'ICICI Bank', weight: 8.5 },
-          { symbol: 'HINDUNILVR', name: 'Hindustan Unilever', weight: 7.2 },
-          { symbol: 'ITC', name: 'ITC Ltd', weight: 6.5 },
-          { symbol: 'BHARTIARTL', name: 'Bharti Airtel', weight: 5.8 },
-          { symbol: 'KOTAKBANK', name: 'Kotak Bank', weight: 5.5 },
-          { symbol: 'Others', name: 'Other Holdings', weight: 17.2 },
+        // Comparison array for the Performance Comparison section (values as decimals)
+        comparison: [
+          { metric: 'expected_return', current: 0.125, optimized: 0.158, change: 0.033 },
+          { metric: 'volatility', current: 0.182, optimized: 0.165, change: -0.017 },
+          { metric: 'sharpe_ratio', current: 0.68, optimized: 0.96, change: 0.28 },
+          { metric: 'var_95', current: 0.028, optimized: 0.024, change: -0.004 },
         ],
-        optimized_weights: [
-          { symbol: 'RELIANCE', name: 'Reliance Industries', weight: 10.0 },
-          { symbol: 'TCS', name: 'Tata Consultancy', weight: 10.0 },
-          { symbol: 'HDFCBANK', name: 'HDFC Bank', weight: 10.0 },
-          { symbol: 'INFY', name: 'Infosys', weight: 10.0 },
-          { symbol: 'ICICIBANK', name: 'ICICI Bank', weight: 10.0 },
-          { symbol: 'HINDUNILVR', name: 'Hindustan Unilever', weight: 10.0 },
-          { symbol: 'ITC', name: 'ITC Ltd', weight: 10.0 },
-          { symbol: 'BHARTIARTL', name: 'Bharti Airtel', weight: 10.0 },
-          { symbol: 'KOTAKBANK', name: 'Kotak Bank', weight: 10.0 },
-          { symbol: 'BAJFINANCE', name: 'Bajaj Finance', weight: 10.0 },
+        // Combined weights array matching component interface (weights as decimals)
+        weights: [
+          { symbol: 'RELIANCE', name: 'Reliance Industries', current_weight: 0.152, target_weight: 0.10, weight_change: -0.052, trade_direction: 'sell' as const, trade_value: 132600 },
+          { symbol: 'TCS', name: 'Tata Consultancy', current_weight: 0.128, target_weight: 0.10, weight_change: -0.028, trade_direction: 'sell' as const, trade_value: 71400 },
+          { symbol: 'HDFCBANK', name: 'HDFC Bank', current_weight: 0.115, target_weight: 0.10, weight_change: -0.015, trade_direction: 'sell' as const, trade_value: 38250 },
+          { symbol: 'INFY', name: 'Infosys', current_weight: 0.098, target_weight: 0.10, weight_change: 0.002, trade_direction: 'buy' as const, trade_value: 5100 },
+          { symbol: 'ICICIBANK', name: 'ICICI Bank', current_weight: 0.085, target_weight: 0.10, weight_change: 0.015, trade_direction: 'buy' as const, trade_value: 38250 },
+          { symbol: 'HINDUNILVR', name: 'Hindustan Unilever', current_weight: 0.072, target_weight: 0.10, weight_change: 0.028, trade_direction: 'buy' as const, trade_value: 71400 },
+          { symbol: 'ITC', name: 'ITC Ltd', current_weight: 0.065, target_weight: 0.10, weight_change: 0.035, trade_direction: 'buy' as const, trade_value: 89250 },
+          { symbol: 'BHARTIARTL', name: 'Bharti Airtel', current_weight: 0.058, target_weight: 0.10, weight_change: 0.042, trade_direction: 'buy' as const, trade_value: 107100 },
+          { symbol: 'KOTAKBANK', name: 'Kotak Bank', current_weight: 0.055, target_weight: 0.10, weight_change: 0.045, trade_direction: 'buy' as const, trade_value: 114750 },
+          { symbol: 'BAJFINANCE', name: 'Bajaj Finance', current_weight: 0, target_weight: 0.10, weight_change: 0.10, trade_direction: 'buy' as const, trade_value: 255000 },
         ],
-        trades: [
-          { symbol: 'RELIANCE', action: 'SELL', quantity: 5, value: 14375, tax_impact: 450 },
-          { symbol: 'BAJFINANCE', action: 'BUY', quantity: 2, value: 15200, tax_impact: 0 },
-          { symbol: 'HINDUNILVR', action: 'BUY', quantity: 3, value: 7500, tax_impact: 0 },
-        ],
-        summary: {
-          expected_return_improvement: 3.3,
-          volatility_reduction: 1.7,
-          sharpe_improvement: 0.28,
-          estimated_tax_impact: 450,
-          turnover: 12.5,
-        },
+        // Financial summary
+        total_buy_value: 680850,
+        total_sell_value: 242250,
+        estimated_fees: 1200,
+        estimated_tax: 4500,
       };
 
       setMockResult(mockOptimizationResult);

@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { Link2, Check, AlertCircle, ExternalLink, RefreshCw } from 'lucide-react';
+import { useState, useRef, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { Link2, Check, AlertCircle, ExternalLink, RefreshCw, Upload, FileText, X, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -53,8 +54,14 @@ const brokers: BrokerConfig[] = [
 ];
 
 export default function BrokersPage() {
+  const router = useRouter();
   const [brokerList, setBrokerList] = useState(brokers);
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<'idle' | 'processing' | 'success' | 'error'>('idle');
+  const [uploadMessage, setUploadMessage] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleConnect = async (brokerId: string) => {
     setConnecting(brokerId);
@@ -96,6 +103,129 @@ export default function BrokersPage() {
       )
     );
     setConnecting(null);
+  };
+
+  // File upload handlers
+  const parseCSV = (text: string) => {
+    const lines = text.trim().split('\n');
+    const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/['"]/g, ''));
+
+    const holdings = [];
+    for (let i = 1; i < lines.length; i++) {
+      const values = lines[i].split(',').map(v => v.trim().replace(/['"]/g, ''));
+      if (values.length < 2) continue;
+
+      const row: Record<string, string> = {};
+      headers.forEach((header, idx) => {
+        row[header] = values[idx] || '';
+      });
+
+      // Map common CSV formats to our holding structure
+      const symbol = row['symbol'] || row['trading symbol'] || row['scrip'] || row['stock symbol'] || values[0];
+      const quantity = parseFloat(row['quantity'] || row['qty'] || row['shares'] || values[1]) || 0;
+      const avgPrice = parseFloat(row['average price'] || row['avg price'] || row['avg. price'] || row['buy avg'] || row['average'] || values[2]) || 0;
+      const currentPrice = parseFloat(row['current price'] || row['ltp'] || row['last price'] || row['market price'] || values[3]) || avgPrice * 1.1;
+
+      if (symbol && quantity > 0) {
+        const investedValue = quantity * avgPrice;
+        const currentValue = quantity * currentPrice;
+        holdings.push({
+          id: `imported_${i}`,
+          symbol: symbol.toUpperCase(),
+          name: row['name'] || row['company name'] || row['scrip name'] || symbol,
+          quantity,
+          average_price: avgPrice,
+          current_price: currentPrice,
+          invested_value: investedValue,
+          current_value: currentValue,
+          unrealized_pnl: currentValue - investedValue,
+          unrealized_pnl_percent: investedValue > 0 ? ((currentValue - investedValue) / investedValue) * 100 : 0,
+          weight: 0.05, // Will be recalculated
+          day_change: 0,
+          day_change_percent: 0,
+          is_ltcg_eligible: true,
+          holding_days: 365,
+        });
+      }
+    }
+    return holdings;
+  };
+
+  const processFile = async (file: File) => {
+    setUploadedFile(file);
+    setUploadStatus('processing');
+    setUploadMessage('Processing file...');
+
+    try {
+      const text = await file.text();
+      const holdings = parseCSV(text);
+
+      if (holdings.length === 0) {
+        setUploadStatus('error');
+        setUploadMessage('No valid holdings found in the file. Please check the format.');
+        return;
+      }
+
+      // Calculate weights
+      const totalValue = holdings.reduce((sum, h) => sum + h.current_value, 0);
+      holdings.forEach(h => {
+        h.weight = totalValue > 0 ? h.current_value / totalValue : 0;
+      });
+
+      // Save to localStorage
+      localStorage.setItem('portfolio_holdings', JSON.stringify(holdings));
+      localStorage.setItem('trades_executed', 'true');
+      localStorage.setItem('last_execution_date', new Date().toISOString());
+
+      setUploadStatus('success');
+      setUploadMessage(`Successfully imported ${holdings.length} holdings!`);
+
+      // Redirect to portfolio after 2 seconds
+      setTimeout(() => {
+        router.push('/portfolio');
+      }, 2000);
+    } catch (error) {
+      setUploadStatus('error');
+      setUploadMessage('Error processing file. Please ensure it is a valid CSV.');
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && (file.name.endsWith('.csv') || file.name.endsWith('.xlsx'))) {
+      processFile(file);
+    } else {
+      setUploadStatus('error');
+      setUploadMessage('Please upload a CSV or Excel file.');
+    }
+  }, []);
+
+  const resetUpload = () => {
+    setUploadedFile(null);
+    setUploadStatus('idle');
+    setUploadMessage('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   return (
@@ -233,27 +363,70 @@ export default function BrokersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="border-2 border-dashed rounded-lg p-8 text-center">
-            <input
-              type="file"
-              accept=".csv,.xlsx"
-              className="hidden"
-              id="file-upload"
-            />
-            <label
-              htmlFor="file-upload"
-              className="cursor-pointer"
+          {uploadStatus === 'success' ? (
+            <div className="border-2 border-green-500 bg-green-50 dark:bg-green-900/20 rounded-lg p-8 text-center">
+              <CheckCircle className="h-12 w-12 mx-auto text-green-500 mb-4" />
+              <p className="font-medium text-green-800 dark:text-green-400">{uploadMessage}</p>
+              <p className="text-sm text-muted-foreground mt-2">Redirecting to portfolio...</p>
+            </div>
+          ) : uploadStatus === 'processing' ? (
+            <div className="border-2 border-dashed rounded-lg p-8 text-center">
+              <RefreshCw className="h-12 w-12 mx-auto text-primary animate-spin mb-4" />
+              <p className="font-medium">{uploadMessage}</p>
+            </div>
+          ) : uploadedFile && uploadStatus === 'error' ? (
+            <div className="border-2 border-red-500 bg-red-50 dark:bg-red-900/20 rounded-lg p-8 text-center">
+              <AlertCircle className="h-12 w-12 mx-auto text-red-500 mb-4" />
+              <p className="font-medium text-red-800 dark:text-red-400">{uploadMessage}</p>
+              <Button variant="outline" className="mt-4" onClick={resetUpload}>
+                Try Again
+              </Button>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer",
+                isDragging ? "border-primary bg-primary/5" : "hover:border-muted-foreground/50"
+              )}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
             >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,.xlsx"
+                className="hidden"
+                onChange={handleFileSelect}
+              />
+              <Upload className={cn(
+                "h-12 w-12 mx-auto mb-4",
+                isDragging ? "text-primary" : "text-muted-foreground"
+              )} />
               <div className="text-muted-foreground">
-                <p>Drag and drop your CSV/Excel file here, or click to browse</p>
+                <p className={isDragging ? "text-primary font-medium" : ""}>
+                  {isDragging ? "Drop your file here" : "Drag and drop your CSV/Excel file here, or click to browse"}
+                </p>
                 <p className="text-xs mt-2">
                   Supported formats: Zerodha Console export, Groww export, Generic CSV
                 </p>
               </div>
-              <Button variant="outline" className="mt-4">
-                Upload File
+              <Button variant="outline" className="mt-4" type="button">
+                <FileText className="h-4 w-4 mr-2" />
+                Select File
               </Button>
-            </label>
+            </div>
+          )}
+
+          {/* CSV Format Help */}
+          <div className="mt-4 p-4 bg-muted/50 rounded-lg">
+            <p className="text-sm font-medium mb-2">Expected CSV Format:</p>
+            <code className="text-xs block bg-background p-2 rounded border">
+              Symbol,Quantity,Average Price,Current Price<br />
+              RELIANCE,50,2400,2875<br />
+              TCS,30,3200,3950
+            </code>
           </div>
         </CardContent>
       </Card>

@@ -1,0 +1,17 @@
+# Tensor Portfolio - Grafana Dashboard Provisioning
+# Auto-provision dashboards from JSON files
+
+apiVersion: 1
+
+providers:
+  - name: 'Tensor Portfolio Dashboards'
+    orgId: 1
+    folder: 'Tensor Portfolio'
+    folderUid: 'tensor-portfolio'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false

@@ -1,7 +1,6 @@
 'use client';
 
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
-import { formatPercent } from '@/lib/utils';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
 const COLORS = [
   'hsl(221, 83%, 53%)',  // Primary blue
@@ -42,7 +41,7 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
       <div className="bg-popover border rounded-lg shadow-lg p-3">
         <p className="text-sm font-medium">{data.name}</p>
         <p className="text-sm text-muted-foreground">
-          {formatPercent(data.value)}
+          {Math.round(data.value)}%
         </p>
       </div>
     );
@@ -60,42 +59,49 @@ export function AllocationPieChart({ data, type = 'sector' }: AllocationPieChart
     : defaultData;
 
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      <PieChart>
-        <Pie
-          data={chartData}
-          cx="50%"
-          cy="50%"
-          innerRadius={60}
-          outerRadius={100}
-          paddingAngle={2}
-          dataKey="value"
-          label={({ name, percent }) => 
-            percent > 0.05 ? name : ''
-          }
-          labelLine={false}
-        >
-          {chartData.map((entry, index) => (
-            <Cell
-              key={entry.name}
-              fill={COLORS[index % COLORS.length]}
-              className="stroke-background"
-              strokeWidth={2}
+    <div className="flex items-center h-full">
+      {/* Pie Chart */}
+      <div className="w-1/2 h-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie
+              data={chartData}
+              cx="50%"
+              cy="50%"
+              innerRadius={45}
+              outerRadius={75}
+              paddingAngle={2}
+              dataKey="value"
+            >
+              {chartData.map((entry, index) => (
+                <Cell
+                  key={entry.name}
+                  fill={COLORS[index % COLORS.length]}
+                  className="stroke-background"
+                  strokeWidth={2}
+                />
+              ))}
+            </Pie>
+            <Tooltip content={<CustomTooltip />} />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Custom Legend */}
+      <div className="w-1/2 flex flex-col gap-2 pl-4">
+        {chartData.map((entry, index) => (
+          <div key={entry.name} className="flex items-center gap-2">
+            <div
+              className="w-3 h-3 rounded-full flex-shrink-0"
+              style={{ backgroundColor: COLORS[index % COLORS.length] }}
             />
-          ))}
-        </Pie>
-        <Tooltip content={<CustomTooltip />} />
-        <Legend
-          layout="vertical"
-          align="right"
-          verticalAlign="middle"
-          iconType="circle"
-          iconSize={8}
-          formatter={(value) => (
-            <span className="text-xs text-muted-foreground">{value}</span>
-          )}
-        />
-      </PieChart>
-    </ResponsiveContainer>
+            <span className="text-sm text-foreground truncate">{entry.name}</span>
+            <span className="text-sm text-muted-foreground ml-auto">
+              {Math.round(entry.value)}%
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -1,0 +1,213 @@
+---
+# Tensor Portfolio - Celery Worker Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: tensor-portfolio
+  labels:
+    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/component: worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tensor-portfolio
+        app.kubernetes.io/component: worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9808"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: tensor-portfolio
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: worker
+                topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: worker
+          image: tensor-portfolio/api:latest
+          imagePullPolicy: Always
+          command: ["celery"]
+          args:
+            - "-A"
+            - "tensor_portfolio.tasks"
+            - "worker"
+            - "--loglevel=info"
+            - "--concurrency=4"
+            - "-Q"
+            - "default,optimization,market_data"
+
+          ports:
+            - name: metrics
+              containerPort: 9808
+              protocol: TCP
+
+          envFrom:
+            - configMapRef:
+                name: tensor-portfolio-config
+            - secretRef:
+                name: tensor-portfolio-secrets
+
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-connection
+                  key: DATABASE_URL
+            - name: C_FORCE_ROOT
+              value: "false"
+
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "4Gi"
+
+          livenessProbe:
+            exec:
+              command:
+                - celery
+                - "-A"
+                - "tensor_portfolio.tasks"
+                - "inspect"
+                - "ping"
+                - "-d"
+                - "celery@$(hostname)"
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 3
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+      terminationGracePeriodSeconds: 300  # Allow time for task completion
+---
+# Celery Beat (Scheduler) Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-beat
+  namespace: tensor-portfolio
+  labels:
+    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/component: celery-beat
+spec:
+  replicas: 1  # Only one beat instance allowed
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/component: celery-beat
+  strategy:
+    type: Recreate  # Ensure only one instance at a time
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tensor-portfolio
+        app.kubernetes.io/component: celery-beat
+    spec:
+      serviceAccountName: tensor-portfolio
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      containers:
+        - name: beat
+          image: tensor-portfolio/api:latest
+          imagePullPolicy: Always
+          command: ["celery"]
+          args:
+            - "-A"
+            - "tensor_portfolio.tasks"
+            - "beat"
+            - "--loglevel=info"
+
+          envFrom:
+            - configMapRef:
+                name: tensor-portfolio-config
+            - secretRef:
+                name: tensor-portfolio-secrets
+
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-connection
+                  key: DATABASE_URL
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: schedule
+              mountPath: /app/celerybeat-schedule
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: schedule
+          emptyDir: {}
+---
+# Worker Pod Disruption Budget
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-pdb
+  namespace: tensor-portfolio
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/component: worker

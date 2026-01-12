@@ -1,0 +1,189 @@
+# Tensor Portfolio - Alertmanager Configuration
+# Routes alerts to appropriate channels based on severity and service
+
+global:
+  # SMTP settings for email alerts
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_from: 'alerts@tensor-portfolio.com'
+  smtp_auth_username: '${SMTP_USERNAME}'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+  # Slack webhook
+  slack_api_url: '${SLACK_WEBHOOK_URL}'
+
+  # PagerDuty
+  pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+
+  # Default resolve timeout
+  resolve_timeout: 5m
+
+# Templates for notifications
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Routing tree
+route:
+  # Default receiver
+  receiver: 'slack-notifications'
+
+  # Group alerts by alertname and service
+  group_by: ['alertname', 'service', 'severity']
+
+  # Wait before sending initial notification
+  group_wait: 30s
+
+  # Wait before sending updates
+  group_interval: 5m
+
+  # Wait before resending
+  repeat_interval: 4h
+
+  # Child routes
+  routes:
+    # Critical alerts -> PagerDuty + Slack
+    - match:
+        severity: critical
+      receiver: 'pagerduty-critical'
+      continue: true
+
+    - match:
+        severity: critical
+      receiver: 'slack-critical'
+
+    # Warning alerts -> Slack
+    - match:
+        severity: warning
+      receiver: 'slack-warnings'
+
+    # Info alerts -> Slack (low priority channel)
+    - match:
+        severity: info
+      receiver: 'slack-info'
+      group_wait: 5m
+      repeat_interval: 24h
+
+    # Database alerts -> DBA team
+    - match:
+        service: postgres
+      receiver: 'slack-dba'
+      continue: true
+
+    # Trading alerts -> Trading team
+    - match_re:
+        service: (trading|broker-integration)
+      receiver: 'slack-trading'
+
+# Inhibition rules
+inhibit_rules:
+  # If critical is firing, suppress warnings for same alertname
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'service']
+
+  # If API is down, suppress other API alerts
+  - source_match:
+      alertname: 'APIDown'
+    target_match_re:
+      alertname: '.+'
+    equal: ['service']
+
+# Receivers
+receivers:
+  # Slack - General notifications
+  - name: 'slack-notifications'
+    slack_configs:
+      - channel: '#tensor-alerts'
+        send_resolved: true
+        title: '{{ .Status | toUpper }}: {{ .CommonLabels.alertname }}'
+        text: |
+          *Alert:* {{ .CommonLabels.alertname }}
+          *Severity:* {{ .CommonLabels.severity }}
+          *Service:* {{ .CommonLabels.service }}
+          *Description:* {{ .CommonAnnotations.description }}
+          {{ if .CommonAnnotations.runbook_url }}*Runbook:* {{ .CommonAnnotations.runbook_url }}{{ end }}
+        actions:
+          - type: button
+            text: 'View in Grafana'
+            url: 'https://grafana.tensor-portfolio.com/d/tensor-portfolio-api'
+
+  # Slack - Critical alerts
+  - name: 'slack-critical'
+    slack_configs:
+      - channel: '#tensor-critical'
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: '🚨 CRITICAL: {{ .CommonLabels.alertname }}'
+        text: |
+          *Environment:* Production
+          *Service:* {{ .CommonLabels.service }}
+          *Description:* {{ .CommonAnnotations.description }}
+
+          {{ range .Alerts }}
+          • Instance: {{ .Labels.instance }}
+          {{ end }}
+
+  # Slack - Warning alerts
+  - name: 'slack-warnings'
+    slack_configs:
+      - channel: '#tensor-alerts'
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}warning{{ else }}good{{ end }}'
+        title: '⚠️ Warning: {{ .CommonLabels.alertname }}'
+        text: |
+          *Service:* {{ .CommonLabels.service }}
+          *Description:* {{ .CommonAnnotations.description }}
+
+  # Slack - Info alerts
+  - name: 'slack-info'
+    slack_configs:
+      - channel: '#tensor-info'
+        send_resolved: false
+        title: 'ℹ️ {{ .CommonLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+
+  # Slack - DBA team
+  - name: 'slack-dba'
+    slack_configs:
+      - channel: '#tensor-dba'
+        send_resolved: true
+        title: '🗄️ Database Alert: {{ .CommonLabels.alertname }}'
+        text: |
+          *Database:* {{ .CommonLabels.instance }}
+          *Description:* {{ .CommonAnnotations.description }}
+
+  # Slack - Trading team
+  - name: 'slack-trading'
+    slack_configs:
+      - channel: '#tensor-trading'
+        send_resolved: true
+        title: '📈 Trading Alert: {{ .CommonLabels.alertname }}'
+        text: |
+          *Service:* {{ .CommonLabels.service }}
+          *Description:* {{ .CommonAnnotations.description }}
+
+  # PagerDuty - Critical
+  - name: 'pagerduty-critical'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SERVICE_KEY}'
+        severity: critical
+        description: '{{ .CommonLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+        details:
+          firing: '{{ .Alerts.Firing | len }}'
+          resolved: '{{ .Alerts.Resolved | len }}'
+          service: '{{ .CommonLabels.service }}'
+
+  # Email - Weekly summary
+  - name: 'email-summary'
+    email_configs:
+      - to: 'team@tensor-portfolio.com'
+        send_resolved: true
+        headers:
+          Subject: '[Tensor Portfolio] Alert: {{ .CommonLabels.alertname }}'
+        html: |
+          <h2>Alert: {{ .CommonLabels.alertname }}</h2>
+          <p><strong>Severity:</strong> {{ .CommonLabels.severity }}</p>
+          <p><strong>Service:</strong> {{ .CommonLabels.service }}</p>
+          <p>{{ .CommonAnnotations.description }}</p>

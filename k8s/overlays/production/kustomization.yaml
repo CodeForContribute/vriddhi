@@ -1,0 +1,98 @@
+# Tensor Portfolio - Production Overlay
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+metadata:
+  name: tensor-portfolio-production
+
+namespace: tensor-portfolio
+
+# Base resources
+resources:
+  - ../../base
+
+# Production-specific labels
+commonLabels:
+  environment: production
+
+# Production images with specific tags
+images:
+  - name: tensor-portfolio/api
+    newName: your-registry.azurecr.io/tensor-portfolio-api
+    newTag: v1.0.0
+  - name: tensor-portfolio/frontend
+    newName: your-registry.azurecr.io/tensor-portfolio-frontend
+    newTag: v1.0.0
+
+# Production patches
+patches:
+  # Increase API replicas
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 5
+    target:
+      kind: Deployment
+      name: api
+
+  # Increase worker replicas
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 4
+    target:
+      kind: Deployment
+      name: worker
+
+  # Increase frontend replicas
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: frontend
+
+  # Higher resource limits for production
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "2000m"
+            memory: "2Gi"
+    target:
+      kind: Deployment
+      name: api
+
+  # Update HPA for production
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 5
+      - op: replace
+        path: /spec/maxReplicas
+        value: 20
+    target:
+      kind: HorizontalPodAutoscaler
+      name: api-hpa
+
+# ConfigMap overrides for production
+configMapGenerator:
+  - name: tensor-portfolio-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=WARNING
+      - API_WORKERS=8
+      - POSTGRES_POOL_SIZE=30
+
+# Secret patches (use external secrets in real production)
+secretGenerator:
+  - name: tensor-portfolio-secrets
+    behavior: merge
+    literals:
+      - ENVIRONMENT=production

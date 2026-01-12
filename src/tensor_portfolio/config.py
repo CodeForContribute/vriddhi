@@ -21,26 +21,69 @@ class DatabaseSettings(BaseSettings):
     user: str = "tensor_user"
     password: SecretStr = SecretStr("tensor_secret")
     name: str = "tensor_portfolio"
-    pool_size: int = 5
-    max_overflow: int = 10
+    pool_size: int = 10
+    max_overflow: int = 20
     pool_timeout: int = 30
+    pool_recycle: int = 1800  # Recycle connections after 30 minutes
+    pool_pre_ping: bool = True  # Verify connection health before use
     echo: bool = False
+
+    # SSL settings
+    ssl_mode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] = "prefer"
+    ssl_ca_cert: str | None = None  # Path to CA certificate
+
+    # Query settings
+    statement_timeout: int = 30000  # 30 seconds in milliseconds
+    connect_timeout: int = 10  # Connection timeout in seconds
 
     @property
     def url(self) -> str:
         """Synchronous database URL."""
-        return (
+        base_url = (
             f"postgresql://{self.user}:{self.password.get_secret_value()}"
             f"@{self.host}:{self.port}/{self.name}"
         )
+        params = []
+        if self.ssl_mode != "disable":
+            params.append(f"sslmode={self.ssl_mode}")
+        if self.ssl_ca_cert:
+            params.append(f"sslrootcert={self.ssl_ca_cert}")
+        if self.connect_timeout:
+            params.append(f"connect_timeout={self.connect_timeout}")
+
+        if params:
+            base_url += "?" + "&".join(params)
+        return base_url
 
     @property
     def async_url(self) -> str:
         """Asynchronous database URL for asyncpg."""
-        return (
+        base_url = (
             f"postgresql+asyncpg://{self.user}:{self.password.get_secret_value()}"
             f"@{self.host}:{self.port}/{self.name}"
         )
+        # asyncpg uses different SSL parameter format
+        params = []
+        if self.ssl_mode in ["require", "verify-ca", "verify-full"]:
+            params.append("ssl=true")
+        if params:
+            base_url += "?" + "&".join(params)
+        return base_url
+
+    @property
+    def engine_options(self) -> dict:
+        """SQLAlchemy engine options for production."""
+        return {
+            "pool_size": self.pool_size,
+            "max_overflow": self.max_overflow,
+            "pool_timeout": self.pool_timeout,
+            "pool_recycle": self.pool_recycle,
+            "pool_pre_ping": self.pool_pre_ping,
+            "echo": self.echo,
+            "connect_args": {
+                "command_timeout": self.statement_timeout / 1000,  # Convert to seconds
+            }
+        }
 
 
 class RedisSettings(BaseSettings):
