@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { TrendingDown, ArrowRight, Loader2, Check, AlertCircle } from 'lucide-react';
+import { TrendingDown, ArrowRight, Loader2, Check, AlertCircle, PartyPopper } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
+import { useToast } from '@/components/ui/toast';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Dialog,
   DialogContent,
@@ -12,16 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-// Simple toast replacement using browser notifications
-const toast = {
-  success: (title: string, options?: { description?: string }) => {
-    console.log(`✅ ${title}: ${options?.description || ''}`);
-  },
-  error: (title: string, options?: { description?: string }) => {
-    console.error(`❌ ${title}: ${options?.description || ''}`);
-    alert(`${title}\n${options?.description || ''}`);
-  },
-};
 
 interface HarvestingOpportunity {
   symbol: string;
@@ -100,6 +92,12 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
   const [confirmAction, setConfirmAction] = useState<'single' | 'all'>('single');
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [harvestedSymbols, setHarvestedSymbols] = useState<Set<string>>(new Set());
+  const [totalRealizedSavings, setTotalRealizedSavings] = useState(0);
+  const [showResultsDialog, setShowResultsDialog] = useState(false);
+  const [harvestResults, setHarvestResults] = useState<HarvestAllResult | null>(null);
+
+  const { success, error } = useToast();
+  const queryClient = useQueryClient();
 
   if (data.length === 0) {
     return (
@@ -136,18 +134,25 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
 
       const result: HarvestResult = await response.json();
 
-      // Mark as harvested
+      // Mark as harvested and accumulate savings
       setHarvestedSymbols(prev => new Set([...prev, symbol]));
+      setTotalRealizedSavings(prev => prev + result.tax_savings);
 
-      toast.success('Harvest Executed', {
-        description: `Sold ${result.quantity} ${result.symbol}. Tax savings: ${formatCurrency(result.tax_savings)}`,
-      });
+      // Invalidate queries to refresh portfolio data
+      queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['tax-harvest'] });
 
-    } catch (error) {
-      console.error('Harvest error:', error);
-      toast.error('Harvest Failed', {
-        description: 'Could not execute the harvest. Please try again.',
-      });
+      success(
+        'Harvest Executed',
+        `Sold ${result.quantity} ${result.symbol}. Tax savings: ${formatCurrency(result.tax_savings)}`
+      );
+
+    } catch (err) {
+      console.error('Harvest error:', err);
+      error(
+        'Harvest Failed',
+        'Could not execute the harvest. Please try again.'
+      );
     } finally {
       setHarvestingSymbol(null);
     }
@@ -170,19 +175,30 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
 
       const result: HarvestAllResult = await response.json();
 
-      // Mark all as harvested
+      // Mark all as harvested and accumulate savings
       const allSymbols = result.results.map(r => r.symbol);
       setHarvestedSymbols(prev => new Set([...prev, ...allSymbols]));
+      setTotalRealizedSavings(prev => prev + result.total_tax_savings);
 
-      toast.success('All Harvests Executed', {
-        description: `Harvested ${result.harvested_count} positions. Total tax savings: ${formatCurrency(result.total_tax_savings)}`,
-      });
+      // Invalidate queries to refresh portfolio data
+      queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['tax-harvest'] });
 
-    } catch (error) {
-      console.error('Harvest all error:', error);
-      toast.error('Harvest All Failed', {
-        description: 'Could not execute all harvests. Please try again.',
-      });
+      // Store results and show summary dialog
+      setHarvestResults(result);
+      setShowResultsDialog(true);
+
+      success(
+        'All Harvests Executed',
+        `Harvested ${result.harvested_count} positions. Total tax savings: ${formatCurrency(result.total_tax_savings)}`
+      );
+
+    } catch (err) {
+      console.error('Harvest all error:', err);
+      error(
+        'Harvest All Failed',
+        'Could not execute all harvests. Please try again.'
+      );
     } finally {
       setHarvestingAll(false);
       setShowConfirmDialog(false);
@@ -211,15 +227,28 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
     <div className="space-y-4">
       {/* Summary */}
       <div className="flex items-center justify-between p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
-        <div>
-          <p className="text-sm text-muted-foreground">Potential Tax Savings</p>
-          <p className="text-2xl font-bold text-green-600">
-            {formatCurrency(remainingSavings)}
-          </p>
-          {harvestedSymbols.size > 0 && (
-            <p className="text-xs text-muted-foreground mt-1">
-              {harvestedSymbols.size} of {data.length} positions harvested
+        <div className="flex gap-6">
+          <div>
+            <p className="text-sm text-muted-foreground">Potential Tax Savings</p>
+            <p className="text-2xl font-bold text-green-600">
+              {formatCurrency(remainingSavings)}
             </p>
+            {harvestedSymbols.size > 0 && (
+              <p className="text-xs text-muted-foreground mt-1">
+                {harvestedSymbols.size} of {data.length} positions harvested
+              </p>
+            )}
+          </div>
+          {totalRealizedSavings > 0 && (
+            <div className="pl-6 border-l border-green-200 dark:border-green-700">
+              <p className="text-sm text-muted-foreground">Total Realized Savings</p>
+              <p className="text-2xl font-bold text-green-600">
+                {formatCurrency(totalRealizedSavings)}
+              </p>
+              <p className="text-xs text-green-600 mt-1 flex items-center gap-1">
+                <Check className="h-3 w-3" /> Harvested this session
+              </p>
+            </div>
           )}
         </div>
         <Button
@@ -391,6 +420,85 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
               ) : (
                 'Confirm Harvest'
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Harvest Results Summary Dialog */}
+      <Dialog open={showResultsDialog} onOpenChange={setShowResultsDialog}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <PartyPopper className="h-5 w-5 text-green-500" />
+              Harvest Complete!
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-4 pt-2">
+                {harvestResults && (
+                  <>
+                    {/* Summary Stats */}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="p-3 rounded-lg bg-muted">
+                        <p className="text-xs text-muted-foreground">Positions Harvested</p>
+                        <p className="text-xl font-bold">{harvestResults.harvested_count}</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-green-50 dark:bg-green-900/20">
+                        <p className="text-xs text-muted-foreground">Total Tax Savings</p>
+                        <p className="text-xl font-bold text-green-600">
+                          {formatCurrency(harvestResults.total_tax_savings)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Total Realized Loss */}
+                    <div className="p-3 rounded-lg bg-muted">
+                      <p className="text-xs text-muted-foreground">Total Realized Loss</p>
+                      <p className="text-lg font-semibold text-negative">
+                        {formatCurrency(harvestResults.total_realized_loss)}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        These losses can offset capital gains and reduce your tax liability
+                      </p>
+                    </div>
+
+                    {/* Harvested Positions List */}
+                    <div>
+                      <p className="text-sm font-medium mb-2">Harvested Positions</p>
+                      <div className="max-h-40 overflow-y-auto space-y-2">
+                        {harvestResults.results.map((result) => (
+                          <div
+                            key={result.lot_id}
+                            className="flex items-center justify-between p-2 rounded bg-muted/50 text-sm"
+                          >
+                            <div className="flex items-center gap-2">
+                              <Check className="h-4 w-4 text-green-500" />
+                              <span className="font-medium">{result.symbol}</span>
+                              <span className="text-muted-foreground">
+                                x{result.quantity}
+                              </span>
+                              {result.replacement_symbol && (
+                                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <ArrowRight className="h-3 w-3" />
+                                  {result.replacement_symbol}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-green-600 font-medium">
+                              +{formatCurrency(result.tax_savings)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={() => setShowResultsDialog(false)} className="w-full">
+              Done
             </Button>
           </DialogFooter>
         </DialogContent>
