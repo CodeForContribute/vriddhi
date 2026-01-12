@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_VERSION = process.env.NEXT_PUBLIC_API_VERSION || 'v1';
 
 // Methods that may have a body
 const METHODS_WITH_BODY = ['POST', 'PUT', 'PATCH'];
@@ -19,7 +20,7 @@ async function proxyRequest(
   try {
     // Build the target URL
     const path = params.path.join('/');
-    const targetUrl = new URL(`/api/${path}`, API_URL);
+    const targetUrl = new URL(`/api/${API_VERSION}/${path}`, API_URL);
 
     // Copy search params
     request.nextUrl.searchParams.forEach((value, key) => {
