@@ -10,13 +10,13 @@ import pytest
 from datetime import date
 from unittest.mock import Mock, patch
 
-from tensor_portfolio.risk.tail_risk import TailRiskAnalyzer, RiskMetrics
+from tensor_portfolio.risk.tail_risk import TailRiskCalculator, RiskMetrics
 from tensor_portfolio.risk.regime_detector import RegimeDetector, MarketRegime
 from tensor_portfolio.risk.covariance import CovarianceEstimator, CovarianceResult
 
 
-class TestTailRiskAnalyzer:
-    """Test TailRiskAnalyzer class."""
+class TestTailRiskCalculator:
+    """Test TailRiskCalculator class."""
 
     @pytest.fixture
     def sample_returns(self):
@@ -34,7 +34,7 @@ class TestTailRiskAnalyzer:
     @pytest.fixture
     def analyzer(self, sample_returns):
         """Create analyzer with sample data."""
-        return TailRiskAnalyzer(returns=sample_returns)
+        return TailRiskCalculator(returns=sample_returns)
 
     def test_var_historical(self, analyzer):
         """Test Historical VaR calculation."""
@@ -117,7 +117,7 @@ class TestRiskMetrics:
 
     def test_risk_metrics_dataclass(self, portfolio_returns):
         """Test RiskMetrics dataclass creation."""
-        analyzer = TailRiskAnalyzer(returns=portfolio_returns)
+        analyzer = TailRiskCalculator(returns=portfolio_returns)
 
         metrics = RiskMetrics(
             var_95=analyzer.var_historical(0.95),
@@ -348,7 +348,7 @@ class TestPortfolioRisk:
         returns, weights = portfolio_data
         portfolio_returns = returns @ weights
 
-        analyzer = TailRiskAnalyzer(returns=portfolio_returns)
+        analyzer = TailRiskCalculator(returns=portfolio_returns)
         var_95 = analyzer.var_historical(0.95)
 
         assert var_95 < 0

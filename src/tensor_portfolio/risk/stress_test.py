@@ -35,17 +35,20 @@ class ScenarioType(Enum):
 class HistoricalScenario:
     """Historical stress scenario with actual market returns."""
 
+    # Required fields (no defaults) must come first
     name: str
     description: str
     start_date: date
     end_date: date
-    scenario_type: ScenarioType = ScenarioType.HISTORICAL
 
-    # Market returns during the scenario
+    # Market returns during the scenario (required)
     nifty_return: float  # Nifty 50 total return
     nifty_bank_return: float  # Bank Nifty return
     midcap_return: float  # Nifty Midcap 100
     smallcap_return: float  # Nifty Smallcap 100
+
+    # Fields with defaults
+    scenario_type: ScenarioType = ScenarioType.HISTORICAL
 
     # Sector returns
     sector_returns: dict[str, float] = field(default_factory=dict)
