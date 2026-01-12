@@ -127,6 +127,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
     Validate JWT token and return current user.
 
     This is a dependency that can be used in other routes.
+    In development mode, allows mock tokens for easier testing.
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -148,6 +149,28 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
             raise credentials_exception
 
     except JWTError as e:
+        # In development mode, allow mock tokens from frontend
+        if settings.is_development:
+            try:
+                # Try to decode without verification for mock tokens
+                import base64
+                parts = token.split('.')
+                if len(parts) == 3:
+                    # Decode payload (add padding if needed)
+                    payload_b64 = parts[1] + '=' * (4 - len(parts[1]) % 4)
+                    payload_str = base64.b64decode(payload_b64).decode('utf-8')
+                    import json
+                    payload = json.loads(payload_str)
+                    user_id = payload.get("sub")
+                    if user_id:
+                        logger.info("dev_mode_mock_token_accepted", user_id=user_id)
+                        return {
+                            "sub": user_id,
+                            "email": f"{user_id}@demo.tensorportfolio.com",
+                            "name": "Demo User",
+                        }
+            except Exception:
+                pass
         logger.warning("jwt_validation_failed", error=str(e))
         raise credentials_exception
 
