@@ -127,11 +127,11 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Handle auth routes (redirect to dashboard if already authenticated)
+  // Handle auth routes (redirect to home if already authenticated)
   if (matchesRoute(pathname, AUTH_ROUTES)) {
     if (isAuthenticated) {
-      const dashboardUrl = new URL('/dashboard', request.url);
-      return withSecurityHeaders(NextResponse.redirect(dashboardUrl));
+      const homeUrl = new URL('/', request.url);
+      return withSecurityHeaders(NextResponse.redirect(homeUrl));
     }
   }
 
