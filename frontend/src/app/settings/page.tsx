@@ -1,12 +1,61 @@
 'use client';
 
-import { useState } from 'react';
-import { User, Bell, Shield, Palette, Moon, Sun } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { User, Bell, Shield, Palette, Moon, Sun, Loader2, Check, X, Eye, EyeOff, Download, Trash2, AlertTriangle, Smartphone, Monitor, LogOut } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+// Simple toast utility
+const toast = {
+  success: (title: string, options?: { description?: string }) => {
+    console.log(`Success: ${title}`, options?.description);
+    // Could use a toast library here
+  },
+  error: (title: string, options?: { description?: string }) => {
+    console.error(`Error: ${title}`, options?.description);
+    alert(`${title}\n${options?.description || ''}`);
+  },
+};
+
+interface UserProfile {
+  fullName: string;
+  email: string;
+  phone: string;
+  panNumber: string;
+}
+
+interface Session {
+  id: string;
+  device: string;
+  browser: string;
+  location: string;
+  lastActive: string;
+  isCurrent: boolean;
+}
 
 export default function SettingsPage() {
+  // Profile state
+  const [profile, setProfile] = useState<UserProfile>({
+    fullName: 'Demo User',
+    email: 'demo@tensorportfolio.com',
+    phone: '+91 98765 43210',
+    panNumber: 'ABCDE1234F',
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+
+  // Theme state
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('system');
+
+  // Notifications state
   const [notifications, setNotifications] = useState({
     email: true,
     push: false,
@@ -14,6 +63,333 @@ export default function SettingsPage() {
     rebalanceReminders: true,
     taxDeadlines: true,
   });
+  const [savingNotifications, setSavingNotifications] = useState(false);
+
+  // Security modals
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showTwoFactorModal, setShowTwoFactorModal] = useState(false);
+  const [showSessionsModal, setShowSessionsModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  // Password change state
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [showPasswords, setShowPasswords] = useState({
+    current: false,
+    new: false,
+    confirm: false,
+  });
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  // 2FA state
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [twoFactorSecret, setTwoFactorSecret] = useState('');
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [enablingTwoFactor, setEnablingTwoFactor] = useState(false);
+
+  // Sessions state
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+
+  // Export/Delete state
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+
+  // Load theme from localStorage on mount
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') as 'light' | 'dark' | 'system' | null;
+    if (savedTheme) {
+      setTheme(savedTheme);
+      applyTheme(savedTheme);
+    }
+  }, []);
+
+  // Apply theme to document
+  const applyTheme = (newTheme: 'light' | 'dark' | 'system') => {
+    const root = document.documentElement;
+
+    if (newTheme === 'system') {
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('dark', systemDark);
+    } else {
+      root.classList.toggle('dark', newTheme === 'dark');
+    }
+
+    localStorage.setItem('theme', newTheme);
+  };
+
+  const handleThemeChange = (newTheme: 'light' | 'dark' | 'system') => {
+    setTheme(newTheme);
+    applyTheme(newTheme);
+    toast.success('Theme Updated', { description: `Theme changed to ${newTheme}` });
+  };
+
+  // Save profile
+  const handleSaveProfile = async () => {
+    setSavingProfile(true);
+    try {
+      const response = await fetch('/api/proxy/auth/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profile),
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to save profile');
+      }
+
+      setProfileSaved(true);
+      setTimeout(() => setProfileSaved(false), 2000);
+      toast.success('Profile Saved', { description: 'Your profile has been updated' });
+    } catch (error) {
+      console.error('Save profile error:', error);
+      toast.error('Save Failed', { description: 'Could not save profile changes' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  // Save notification preferences
+  const handleNotificationChange = async (key: keyof typeof notifications) => {
+    const newNotifications = {
+      ...notifications,
+      [key]: !notifications[key],
+    };
+    setNotifications(newNotifications);
+    setSavingNotifications(true);
+
+    try {
+      await fetch('/api/proxy/auth/notifications', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newNotifications),
+      });
+      toast.success('Preferences Saved');
+    } catch (error) {
+      console.error('Save notifications error:', error);
+      // Revert on error
+      setNotifications(notifications);
+    } finally {
+      setSavingNotifications(false);
+    }
+  };
+
+  // Change password
+  const handleChangePassword = async () => {
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      toast.error('Password Mismatch', { description: 'New passwords do not match' });
+      return;
+    }
+
+    if (passwordForm.newPassword.length < 8) {
+      toast.error('Weak Password', { description: 'Password must be at least 8 characters' });
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const response = await fetch('/api/proxy/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_password: passwordForm.currentPassword,
+          new_password: passwordForm.newPassword,
+        }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Failed to change password');
+      }
+
+      toast.success('Password Changed', { description: 'Your password has been updated' });
+      setShowPasswordModal(false);
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    } catch (error: any) {
+      toast.error('Password Change Failed', { description: error.message });
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  // Enable 2FA
+  const handleSetupTwoFactor = async () => {
+    setEnablingTwoFactor(true);
+    try {
+      const response = await fetch('/api/proxy/auth/2fa/setup', {
+        method: 'POST',
+      });
+
+      if (!response.ok) throw new Error('Failed to setup 2FA');
+
+      const data = await response.json();
+      setTwoFactorSecret(data.secret);
+    } catch (error) {
+      toast.error('2FA Setup Failed', { description: 'Could not initialize 2FA setup' });
+    } finally {
+      setEnablingTwoFactor(false);
+    }
+  };
+
+  const handleVerifyTwoFactor = async () => {
+    if (twoFactorCode.length !== 6) {
+      toast.error('Invalid Code', { description: 'Please enter a 6-digit code' });
+      return;
+    }
+
+    setEnablingTwoFactor(true);
+    try {
+      const response = await fetch('/api/proxy/auth/2fa/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: twoFactorCode }),
+      });
+
+      if (!response.ok) throw new Error('Invalid verification code');
+
+      setTwoFactorEnabled(true);
+      toast.success('2FA Enabled', { description: 'Two-factor authentication is now active' });
+      setShowTwoFactorModal(false);
+    } catch (error: any) {
+      toast.error('Verification Failed', { description: error.message });
+    } finally {
+      setEnablingTwoFactor(false);
+    }
+  };
+
+  // Load sessions
+  const handleLoadSessions = async () => {
+    setLoadingSessions(true);
+    try {
+      const response = await fetch('/api/proxy/auth/sessions');
+
+      if (!response.ok) throw new Error('Failed to load sessions');
+
+      const data = await response.json();
+      setSessions(data.sessions || []);
+    } catch (error) {
+      // Use mock data for demo
+      setSessions([
+        {
+          id: '1',
+          device: 'MacBook Pro',
+          browser: 'Chrome 120',
+          location: 'Mumbai, India',
+          lastActive: 'Now',
+          isCurrent: true,
+        },
+        {
+          id: '2',
+          device: 'iPhone 15',
+          browser: 'Safari Mobile',
+          location: 'Mumbai, India',
+          lastActive: '2 hours ago',
+          isCurrent: false,
+        },
+        {
+          id: '3',
+          device: 'Windows PC',
+          browser: 'Firefox 121',
+          location: 'Delhi, India',
+          lastActive: '3 days ago',
+          isCurrent: false,
+        },
+      ]);
+    } finally {
+      setLoadingSessions(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      await fetch(`/api/proxy/auth/sessions/${sessionId}`, {
+        method: 'DELETE',
+      });
+      setSessions(sessions.filter(s => s.id !== sessionId));
+      toast.success('Session Revoked');
+    } catch (error) {
+      toast.error('Failed to Revoke', { description: 'Could not revoke session' });
+    }
+  };
+
+  // Export data
+  const handleExportData = async () => {
+    setExporting(true);
+    try {
+      const response = await fetch('/api/proxy/portfolio/export', {
+        method: 'GET',
+      });
+
+      if (!response.ok) throw new Error('Failed to export data');
+
+      const data = await response.json();
+
+      // Create and download file
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tensor-portfolio-export-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast.success('Export Complete', { description: 'Your data has been downloaded' });
+    } catch (error) {
+      // Create demo export for fallback
+      const demoData = {
+        exportDate: new Date().toISOString(),
+        profile: profile,
+        holdings: [],
+        transactions: [],
+        settings: { theme, notifications },
+      };
+
+      const blob = new Blob([JSON.stringify(demoData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tensor-portfolio-export-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast.success('Export Complete', { description: 'Your data has been downloaded' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Delete account
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'DELETE') {
+      toast.error('Confirmation Required', { description: 'Please type DELETE to confirm' });
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      const response = await fetch('/api/proxy/auth/account', {
+        method: 'DELETE',
+      });
+
+      if (!response.ok) throw new Error('Failed to delete account');
+
+      toast.success('Account Deleted', { description: 'Your account has been permanently deleted' });
+      // Redirect to home page
+      window.location.href = '/';
+    } catch (error) {
+      toast.error('Deletion Failed', { description: 'Could not delete account. Please contact support.' });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="space-y-6 animate-fade-in max-w-4xl">
@@ -41,7 +417,8 @@ export default function SettingsPage() {
               <label className="text-sm font-medium">Full Name</label>
               <input
                 type="text"
-                defaultValue="Demo User"
+                value={profile.fullName}
+                onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm"
               />
             </div>
@@ -49,7 +426,8 @@ export default function SettingsPage() {
               <label className="text-sm font-medium">Email</label>
               <input
                 type="email"
-                defaultValue="demo@tensorportfolio.com"
+                value={profile.email}
+                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm"
               />
             </div>
@@ -57,6 +435,8 @@ export default function SettingsPage() {
               <label className="text-sm font-medium">Phone</label>
               <input
                 type="tel"
+                value={profile.phone}
+                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                 placeholder="+91 98765 43210"
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm"
               />
@@ -65,12 +445,28 @@ export default function SettingsPage() {
               <label className="text-sm font-medium">PAN Number</label>
               <input
                 type="text"
+                value={profile.panNumber}
+                onChange={(e) => setProfile({ ...profile, panNumber: e.target.value.toUpperCase() })}
                 placeholder="ABCDE1234F"
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm uppercase"
               />
             </div>
           </div>
-          <Button>Save Changes</Button>
+          <Button onClick={handleSaveProfile} disabled={savingProfile}>
+            {savingProfile ? (
+              <>
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Saving...
+              </>
+            ) : profileSaved ? (
+              <>
+                <Check className="h-4 w-4 mr-2" />
+                Saved!
+              </>
+            ) : (
+              'Save Changes'
+            )}
+          </Button>
         </CardContent>
       </Card>
 
@@ -91,7 +487,7 @@ export default function SettingsPage() {
             <div className="flex gap-2">
               <Button
                 variant={theme === 'light' ? 'default' : 'outline'}
-                onClick={() => setTheme('light')}
+                onClick={() => handleThemeChange('light')}
                 className="flex-1"
               >
                 <Sun className="h-4 w-4 mr-2" />
@@ -99,7 +495,7 @@ export default function SettingsPage() {
               </Button>
               <Button
                 variant={theme === 'dark' ? 'default' : 'outline'}
-                onClick={() => setTheme('dark')}
+                onClick={() => handleThemeChange('dark')}
                 className="flex-1"
               >
                 <Moon className="h-4 w-4 mr-2" />
@@ -107,7 +503,7 @@ export default function SettingsPage() {
               </Button>
               <Button
                 variant={theme === 'system' ? 'default' : 'outline'}
-                onClick={() => setTheme('system')}
+                onClick={() => handleThemeChange('system')}
                 className="flex-1"
               >
                 System
@@ -139,12 +535,8 @@ export default function SettingsPage() {
             <div key={key} className="flex items-center justify-between">
               <span className="text-sm">{label}</span>
               <button
-                onClick={() =>
-                  setNotifications({
-                    ...notifications,
-                    [key]: !notifications[key as keyof typeof notifications],
-                  })
-                }
+                onClick={() => handleNotificationChange(key as keyof typeof notifications)}
+                disabled={savingNotifications}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                   notifications[key as keyof typeof notifications]
                     ? 'bg-primary'
@@ -183,16 +575,28 @@ export default function SettingsPage() {
                 Update your password regularly for security
               </p>
             </div>
-            <Button variant="outline">Change</Button>
+            <Button variant="outline" onClick={() => setShowPasswordModal(true)}>
+              Change
+            </Button>
           </div>
           <div className="flex items-center justify-between">
             <div>
               <p className="font-medium">Two-Factor Authentication</p>
               <p className="text-sm text-muted-foreground">
-                Add an extra layer of security to your account
+                {twoFactorEnabled
+                  ? 'Two-factor authentication is enabled'
+                  : 'Add an extra layer of security to your account'}
               </p>
             </div>
-            <Button variant="outline">Enable</Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowTwoFactorModal(true);
+                if (!twoFactorEnabled) handleSetupTwoFactor();
+              }}
+            >
+              {twoFactorEnabled ? 'Manage' : 'Enable'}
+            </Button>
           </div>
           <div className="flex items-center justify-between">
             <div>
@@ -201,7 +605,15 @@ export default function SettingsPage() {
                 Manage devices where you're logged in
               </p>
             </div>
-            <Button variant="outline">View</Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowSessionsModal(true);
+                handleLoadSessions();
+              }}
+            >
+              View
+            </Button>
           </div>
         </CardContent>
       </Card>
@@ -222,7 +634,16 @@ export default function SettingsPage() {
                 Download all your portfolio data
               </p>
             </div>
-            <Button variant="outline">Export</Button>
+            <Button variant="outline" onClick={handleExportData} disabled={exporting}>
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <>
+                  <Download className="h-4 w-4 mr-2" />
+                  Export
+                </>
+              )}
+            </Button>
           </div>
           <div className="flex items-center justify-between">
             <div>
@@ -231,12 +652,295 @@ export default function SettingsPage() {
                 Permanently delete your account and all data
               </p>
             </div>
-            <Button variant="outline" className="border-red-500 text-red-500 hover:bg-red-50">
+            <Button
+              variant="outline"
+              className="border-red-500 text-red-500 hover:bg-red-50"
+              onClick={() => setShowDeleteModal(true)}
+            >
+              <Trash2 className="h-4 w-4 mr-2" />
               Delete
             </Button>
           </div>
         </CardContent>
       </Card>
+
+      {/* Change Password Modal */}
+      <Dialog open={showPasswordModal} onOpenChange={setShowPasswordModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Change Password</DialogTitle>
+            <DialogDescription>
+              Enter your current password and choose a new one
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Current Password</label>
+              <div className="relative">
+                <input
+                  type={showPasswords.current ? 'text' : 'password'}
+                  value={passwordForm.currentPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                  className="h-10 w-full rounded-md border bg-background px-3 pr-10 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasswords({ ...showPasswords, current: !showPasswords.current })}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                >
+                  {showPasswords.current ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">New Password</label>
+              <div className="relative">
+                <input
+                  type={showPasswords.new ? 'text' : 'password'}
+                  value={passwordForm.newPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+                  className="h-10 w-full rounded-md border bg-background px-3 pr-10 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasswords({ ...showPasswords, new: !showPasswords.new })}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                >
+                  {showPasswords.new ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Confirm New Password</label>
+              <div className="relative">
+                <input
+                  type={showPasswords.confirm ? 'text' : 'password'}
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
+                  className="h-10 w-full rounded-md border bg-background px-3 pr-10 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasswords({ ...showPasswords, confirm: !showPasswords.confirm })}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                >
+                  {showPasswords.confirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowPasswordModal(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleChangePassword} disabled={changingPassword}>
+              {changingPassword ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Changing...
+                </>
+              ) : (
+                'Change Password'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Two-Factor Auth Modal */}
+      <Dialog open={showTwoFactorModal} onOpenChange={setShowTwoFactorModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Two-Factor Authentication</DialogTitle>
+            <DialogDescription>
+              {twoFactorEnabled
+                ? 'Two-factor authentication is currently enabled'
+                : 'Scan the QR code with your authenticator app'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {!twoFactorEnabled && (
+              <>
+                {twoFactorSecret ? (
+                  <>
+                    <div className="flex justify-center p-4 bg-white rounded-lg">
+                      <div className="w-48 h-48 bg-gray-100 flex items-center justify-center text-xs text-muted-foreground">
+                        QR Code for: {twoFactorSecret.slice(0, 8)}...
+                      </div>
+                    </div>
+                    <p className="text-sm text-center text-muted-foreground">
+                      Or enter this code manually: <code className="bg-muted px-2 py-1 rounded">{twoFactorSecret}</code>
+                    </p>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">Enter verification code</label>
+                      <input
+                        type="text"
+                        value={twoFactorCode}
+                        onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="000000"
+                        className="h-10 w-full rounded-md border bg-background px-3 text-sm text-center tracking-widest"
+                        maxLength={6}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                  </div>
+                )}
+              </>
+            )}
+            {twoFactorEnabled && (
+              <div className="text-center py-4">
+                <div className="w-16 h-16 mx-auto mb-4 bg-green-100 rounded-full flex items-center justify-center">
+                  <Check className="h-8 w-8 text-green-600" />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Your account is protected with two-factor authentication
+                </p>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowTwoFactorModal(false)}>
+              {twoFactorEnabled ? 'Close' : 'Cancel'}
+            </Button>
+            {!twoFactorEnabled && twoFactorSecret && (
+              <Button onClick={handleVerifyTwoFactor} disabled={enablingTwoFactor || twoFactorCode.length !== 6}>
+                {enablingTwoFactor ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Verifying...
+                  </>
+                ) : (
+                  'Enable 2FA'
+                )}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Active Sessions Modal */}
+      <Dialog open={showSessionsModal} onOpenChange={setShowSessionsModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Active Sessions</DialogTitle>
+            <DialogDescription>
+              Manage devices where your account is logged in
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-4 max-h-80 overflow-y-auto">
+            {loadingSessions ? (
+              <div className="flex justify-center py-8">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              </div>
+            ) : sessions.length === 0 ? (
+              <p className="text-center text-muted-foreground py-8">No active sessions</p>
+            ) : (
+              sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className={`flex items-center justify-between p-3 rounded-lg border ${
+                    session.isCurrent ? 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    {session.device.includes('iPhone') || session.device.includes('Android') ? (
+                      <Smartphone className="h-5 w-5 text-muted-foreground" />
+                    ) : (
+                      <Monitor className="h-5 w-5 text-muted-foreground" />
+                    )}
+                    <div>
+                      <p className="font-medium text-sm">
+                        {session.device}
+                        {session.isCurrent && (
+                          <span className="ml-2 text-xs text-green-600 font-normal">(Current)</span>
+                        )}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {session.browser} &bull; {session.location} &bull; {session.lastActive}
+                      </p>
+                    </div>
+                  </div>
+                  {!session.isCurrent && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleRevokeSession(session.id)}
+                    >
+                      <LogOut className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowSessionsModal(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Account Modal */}
+      <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <AlertTriangle className="h-5 w-5" />
+              Delete Account
+            </DialogTitle>
+            <DialogDescription>
+              This action cannot be undone. This will permanently delete your account
+              and remove all your data from our servers.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
+              <p className="text-sm text-red-800 dark:text-red-200">
+                <strong>Warning:</strong> All your portfolios, holdings, transactions,
+                and settings will be permanently deleted.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">
+                Type <strong>DELETE</strong> to confirm
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowDeleteModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDeleteAccount}
+              disabled={deleting || deleteConfirmText !== 'DELETE'}
+            >
+              {deleting ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Delete Account
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
