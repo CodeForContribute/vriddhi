@@ -1,14 +1,15 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock, Activity, Zap } from 'lucide-react';
 import { Button } from './button';
 import { useUIStore } from '@/lib/store';
 import { SyncPanel } from '@/components/portfolio/sync-panel';
 
 interface Notification {
   id: string;
-  type: 'alert' | 'success' | 'info';
+  type: 'alert' | 'success' | 'info' | 'risk';
   title: string;
   message: string;
   time: string;
@@ -28,7 +29,7 @@ const mockNotifications: Notification[] = [
     id: '2',
     type: 'success',
     title: 'Tax Loss Harvesting Opportunity',
-    message: 'Potential savings of ₹15,000 identified',
+    message: 'Potential savings of Rs 15,000 identified',
     time: '5 hours ago',
     read: false,
   },
@@ -40,6 +41,14 @@ const mockNotifications: Notification[] = [
     time: '1 day ago',
     read: true,
   },
+  {
+    id: '4',
+    type: 'risk',
+    title: 'Portfolio Risk Elevated',
+    message: 'VaR increased by 15% due to market volatility',
+    time: '3 days ago',
+    read: false,
+  },
 ];
 
 export function Header() {
@@ -47,6 +56,7 @@ export function Header() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [notifications, setNotifications] = useState(mockNotifications);
+  const router = useRouter();
 
   const notificationRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -103,9 +113,22 @@ export function Header() {
         return <AlertTriangle className="h-4 w-4 text-yellow-500" />;
       case 'success':
         return <TrendingUp className="h-4 w-4 text-green-500" />;
+      case 'risk':
+        return <Zap className="h-4 w-4 text-red-500" />;
       default:
         return <CheckCircle className="h-4 w-4 text-blue-500" />;
     }
+  };
+
+  const handleViewAllNotifications = () => {
+    setShowNotifications(false);
+    router.push('/notifications');
+  };
+
+  const handleMarkNotificationRead = (notificationId: string) => {
+    setNotifications(notifications.map(n =>
+      n.id === notificationId ? { ...n, read: true } : n
+    ));
   };
 
   return (
@@ -157,7 +180,9 @@ export function Header() {
           >
             <Bell className="h-5 w-5" />
             {unreadCount > 0 && (
-              <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500" />
+              <span className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-medium text-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
             )}
           </Button>
 
@@ -181,19 +206,25 @@ export function Header() {
                     No notifications
                   </div>
                 ) : (
-                  notifications.map((notification) => (
+                  notifications.slice(0, 3).map((notification) => (
                     <div
                       key={notification.id}
                       className={`p-3 border-b last:border-0 hover:bg-muted/50 cursor-pointer ${
                         !notification.read ? 'bg-primary/5' : ''
                       }`}
+                      onClick={() => handleMarkNotificationRead(notification.id)}
                     >
                       <div className="flex gap-3">
                         <div className="mt-0.5">
                           {getNotificationIcon(notification.type)}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium">{notification.title}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-medium">{notification.title}</p>
+                            {!notification.read && (
+                              <span className="h-2 w-2 rounded-full bg-primary flex-shrink-0" />
+                            )}
+                          </div>
                           <p className="text-xs text-muted-foreground mt-0.5">
                             {notification.message}
                           </p>
@@ -207,8 +238,12 @@ export function Header() {
                 )}
               </div>
               <div className="p-2 border-t">
-                <button className="w-full text-center text-sm text-primary hover:underline py-1">
+                <button
+                  onClick={handleViewAllNotifications}
+                  className="w-full flex items-center justify-center gap-2 text-sm text-primary hover:bg-primary/5 py-2 rounded-md transition-colors"
+                >
                   View all notifications
+                  <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
             </div>

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from tensor_portfolio import __version__
 from tensor_portfolio.config import settings
-from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports
+from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports, notifications
 from tensor_portfolio.api.middleware.rate_limit import RateLimitMiddleware
 
 logger = structlog.get_logger(__name__)
@@ -177,6 +177,11 @@ def create_app() -> FastAPI:
         imports.router,
         prefix=f"/api/{settings.api_version}/import",
         tags=["Import"],
+    )
+    app.include_router(
+        notifications.router,
+        prefix=f"/api/{settings.api_version}/notifications",
+        tags=["Notifications"],
     )
 
     return app
