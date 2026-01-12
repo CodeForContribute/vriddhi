@@ -96,8 +96,14 @@ export function Header() {
   };
 
   const handleLogout = () => {
+    // Clear localStorage
     localStorage.removeItem('user');
     localStorage.removeItem('isAuthenticated');
+
+    // Clear auth cookies
+    document.cookie = 'tensor_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    document.cookie = 'tensor_refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+
     window.location.href = '/login';
   };
 
