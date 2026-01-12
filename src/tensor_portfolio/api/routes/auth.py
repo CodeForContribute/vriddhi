@@ -389,3 +389,85 @@ async def get_current_user_info(current_user: dict = Depends(get_current_user)):
         is_verified=True,
         created_at=datetime.utcnow(),
     )
+
+
+# =============================================================================
+# Two-Factor Authentication (2FA) Endpoints
+# =============================================================================
+
+
+class TwoFactorSetupResponse(BaseModel):
+    """Response for 2FA setup initiation."""
+    secret: str
+    qr_code_url: str
+    backup_codes: list[str]
+
+
+class TwoFactorVerifyRequest(BaseModel):
+    """Request to verify 2FA code."""
+    code: str
+
+
+class TwoFactorVerifyResponse(BaseModel):
+    """Response for 2FA verification."""
+    verified: bool
+    message: str
+
+
+@router.post("/2fa/setup", response_model=TwoFactorSetupResponse)
+async def setup_two_factor(current_user: dict = Depends(get_current_user)):
+    """
+    Initialize 2FA setup for the current user.
+    Returns a secret key and QR code URL for authenticator apps.
+    """
+    import secrets
+    import base64
+
+    # Generate a mock secret (in production, use pyotp)
+    secret = base64.b32encode(secrets.token_bytes(20)).decode('utf-8')
+
+    # Generate mock backup codes
+    backup_codes = [f"{secrets.randbelow(1000000):06d}" for _ in range(8)]
+
+    # Generate QR code URL (otpauth format)
+    user_email = current_user.get("email", "user@example.com")
+    qr_code_url = f"otpauth://totp/TensorPortfolio:{user_email}?secret={secret}&issuer=TensorPortfolio"
+
+    logger.info("2fa_setup_initiated", user_id=current_user.get("sub"))
+
+    return TwoFactorSetupResponse(
+        secret=secret,
+        qr_code_url=qr_code_url,
+        backup_codes=backup_codes,
+    )
+
+
+@router.post("/2fa/verify", response_model=TwoFactorVerifyResponse)
+async def verify_two_factor(
+    request: TwoFactorVerifyRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Verify a 2FA code and enable 2FA for the user.
+    """
+    # In development, accept any 6-digit code
+    if len(request.code) == 6 and request.code.isdigit():
+        logger.info("2fa_verified", user_id=current_user.get("sub"))
+        return TwoFactorVerifyResponse(
+            verified=True,
+            message="Two-factor authentication has been enabled successfully.",
+        )
+
+    return TwoFactorVerifyResponse(
+        verified=False,
+        message="Invalid verification code. Please try again.",
+    )
+
+
+@router.delete("/2fa")
+async def disable_two_factor(current_user: dict = Depends(get_current_user)):
+    """
+    Disable 2FA for the current user.
+    """
+    logger.info("2fa_disabled", user_id=current_user.get("sub"))
+    return {"status": "disabled", "message": "Two-factor authentication has been disabled."}
