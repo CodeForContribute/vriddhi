@@ -4,13 +4,77 @@ Push Notification Worker Tasks.
 Handles sending push notifications to mobile devices via Firebase Cloud Messaging (FCM).
 """
 
+from datetime import datetime, timedelta
 from typing import Optional
+import json
+import os
 
 import structlog
 
 from tensor_portfolio.workers.celery_app import celery_app
+from tensor_portfolio.config import get_settings
 
 logger = structlog.get_logger(__name__)
+
+# Firebase Admin SDK initialization
+_firebase_initialized = False
+
+
+def _init_firebase():
+    """Initialize Firebase Admin SDK if not already initialized."""
+    global _firebase_initialized
+
+    if _firebase_initialized:
+        return True
+
+    settings = get_settings()
+
+    if not settings.firebase.is_configured:
+        logger.warning("firebase_not_configured", message="Firebase credentials not provided")
+        return False
+
+    try:
+        import firebase_admin
+        from firebase_admin import credentials
+
+        if firebase_admin._apps:
+            _firebase_initialized = True
+            return True
+
+        # Load credentials from path or JSON string
+        if settings.firebase.credentials_path and os.path.exists(settings.firebase.credentials_path):
+            cred = credentials.Certificate(settings.firebase.credentials_path)
+        elif settings.firebase.credentials_json:
+            cred_dict = json.loads(settings.firebase.credentials_json.get_secret_value())
+            cred = credentials.Certificate(cred_dict)
+        else:
+            logger.error("firebase_credentials_missing")
+            return False
+
+        firebase_admin.initialize_app(cred)
+        _firebase_initialized = True
+        logger.info("firebase_initialized_successfully")
+        return True
+
+    except Exception as e:
+        logger.error("firebase_initialization_failed", error=str(e))
+        return False
+
+
+def _get_sync_db_session():
+    """Get a synchronous database session for Celery workers."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    settings = get_settings()
+    engine = create_engine(
+        settings.database.url,  # Sync URL
+        pool_size=5,
+        max_overflow=10,
+        pool_pre_ping=True,
+    )
+    Session = sessionmaker(bind=engine)
+    return Session()
 
 
 @celery_app.task(
@@ -49,50 +113,84 @@ def send_push_notification(
         logger.warning("no_device_tokens_provided")
         return {"success": 0, "failure": 0, "error": "No device tokens provided"}
 
+    settings = get_settings()
+
+    # Check if Firebase is configured
+    if not _init_firebase():
+        if settings.firebase.fcm_dry_run or settings.is_development:
+            # In dev/dry-run mode, simulate success
+            logger.info(
+                "push_notification_dry_run",
+                title=title,
+                body=body,
+                notification_type=notification_type,
+                token_count=len(device_tokens),
+            )
+            return {
+                "success": len(device_tokens),
+                "failure": 0,
+                "total": len(device_tokens),
+                "dry_run": True,
+            }
+        return {"success": 0, "failure": 0, "error": "Firebase not configured"}
+
     try:
-        # TODO: Initialize Firebase Admin SDK
-        # import firebase_admin
-        # from firebase_admin import credentials, messaging
-        #
-        # if not firebase_admin._apps:
-        #     cred = credentials.Certificate("path/to/serviceAccountKey.json")
-        #     firebase_admin.initialize_app(cred)
+        from firebase_admin import messaging
 
-        # Build the message
-        # message = messaging.MulticastMessage(
-        #     notification=messaging.Notification(
-        #         title=title,
-        #         body=body,
-        #     ),
-        #     data={
-        #         "notification_type": notification_type,
-        #         **(data or {}),
-        #     },
-        #     android=messaging.AndroidConfig(
-        #         priority="high" if priority == "high" else "normal",
-        #         notification=messaging.AndroidNotification(
-        #             channel_id="tensor_portfolio_default",
-        #             icon="ic_notification",
-        #             color="#1E88E5",
-        #         ),
-        #     ),
-        #     apns=messaging.APNSConfig(
-        #         payload=messaging.APNSPayload(
-        #             aps=messaging.Aps(
-        #                 badge=1,
-        #                 sound="default",
-        #             ),
-        #         ),
-        #     ),
-        #     tokens=device_tokens,
-        # )
+        # Prepare data payload (must be string values)
+        data_payload = {"notification_type": notification_type}
+        if data:
+            data_payload.update({k: str(v) for k, v in data.items()})
 
-        # Send the notification
-        # response = messaging.send_multicast(message)
+        # Build the multicast message
+        message = messaging.MulticastMessage(
+            notification=messaging.Notification(
+                title=title,
+                body=body,
+            ),
+            data=data_payload,
+            android=messaging.AndroidConfig(
+                priority="high" if priority == "high" else "normal",
+                notification=messaging.AndroidNotification(
+                    channel_id="tensor_portfolio_default",
+                    icon="ic_notification",
+                    color="#1E88E5",
+                ),
+                ttl=timedelta(seconds=settings.firebase.default_ttl_seconds),
+            ),
+            apns=messaging.APNSConfig(
+                headers={
+                    "apns-priority": settings.firebase.ios_priority,
+                },
+                payload=messaging.APNSPayload(
+                    aps=messaging.Aps(
+                        badge=1,
+                        sound="default",
+                        content_available=True,
+                    ),
+                ),
+            ),
+            tokens=device_tokens,
+        )
 
-        # Mock response for development
-        success_count = len(device_tokens)
-        failure_count = 0
+        # Send the notification (dry_run for testing)
+        response = messaging.send_each_for_multicast(
+            message,
+            dry_run=settings.firebase.fcm_dry_run,
+        )
+
+        success_count = response.success_count
+        failure_count = response.failure_count
+
+        # Log failed tokens for debugging
+        if failure_count > 0:
+            for idx, send_response in enumerate(response.responses):
+                if not send_response.success:
+                    logger.warning(
+                        "fcm_token_failed",
+                        token_index=idx,
+                        error=str(send_response.exception) if send_response.exception else "Unknown",
+                    )
 
         logger.info(
             "push_notification_sent",
@@ -148,20 +246,21 @@ def send_notification_to_user(
         priority: Notification priority
     """
     try:
-        # TODO: Fetch device tokens from database
-        # from tensor_portfolio.data.models import DeviceToken
-        # from sqlalchemy import select
-        #
-        # async with get_db_session() as session:
-        #     result = await session.execute(
-        #         select(DeviceToken.device_token)
-        #         .where(DeviceToken.user_id == user_id)
-        #         .where(DeviceToken.is_active == True)
-        #     )
-        #     tokens = [row[0] for row in result.fetchall()]
+        from uuid import UUID
+        from sqlalchemy import select
+        from tensor_portfolio.data.models import DeviceToken
 
-        # Mock tokens for development
-        tokens = []
+        # Fetch device tokens from database using sync session
+        session = _get_sync_db_session()
+        try:
+            result = session.execute(
+                select(DeviceToken.device_token)
+                .where(DeviceToken.user_id == UUID(user_id))
+                .where(DeviceToken.is_active == True)
+            )
+            tokens = [row[0] for row in result.fetchall()]
+        finally:
+            session.close()
 
         if not tokens:
             logger.info(
@@ -348,18 +447,30 @@ def cleanup_inactive_tokens():
 
     Runs as a scheduled task to keep the device token table clean.
     """
-    # TODO: Implement cleanup logic
-    # from datetime import datetime, timedelta
-    # from tensor_portfolio.data.models import DeviceToken
-    # from sqlalchemy import delete
-    #
-    # async with get_db_session() as session:
-    #     cutoff = datetime.utcnow() - timedelta(days=30)
-    #     result = await session.execute(
-    #         delete(DeviceToken).where(DeviceToken.updated_at < cutoff)
-    #     )
-    #     await session.commit()
-    #     logger.info("inactive_tokens_cleaned", count=result.rowcount)
+    try:
+        from sqlalchemy import delete
+        from tensor_portfolio.data.models import DeviceToken
 
-    logger.info("cleanup_inactive_tokens_completed")
-    return {"cleaned": 0}
+        # Get sync database session
+        session = _get_sync_db_session()
+        try:
+            cutoff = datetime.utcnow() - timedelta(days=30)
+            result = session.execute(
+                delete(DeviceToken).where(DeviceToken.updated_at < cutoff)
+            )
+            session.commit()
+            cleaned_count = result.rowcount
+
+            logger.info(
+                "inactive_tokens_cleaned",
+                count=cleaned_count,
+                cutoff_date=cutoff.isoformat(),
+            )
+            return {"cleaned": cleaned_count}
+
+        finally:
+            session.close()
+
+    except Exception as e:
+        logger.error("cleanup_inactive_tokens_failed", error=str(e))
+        return {"cleaned": 0, "error": str(e)}

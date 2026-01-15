@@ -13,11 +13,17 @@ import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, delete, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.data.models import DeviceToken as DeviceTokenModel
 from tensor_portfolio.api.schemas.mobile import (
     DeviceListResponse,
     DeviceRegistration,
@@ -61,6 +67,7 @@ router = APIRouter()
 async def register_device(
     request: DeviceRegistration,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Register a device for push notifications.
@@ -70,20 +77,29 @@ async def register_device(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Store device token in database
-    # await db.execute(
-    #     insert(DeviceToken).values(
-    #         user_id=user_id,
-    #         device_token=request.device_token,
-    #         platform=request.platform,
-    #         device_id=request.device_id,
-    #         app_version=request.app_version,
-    #         os_version=request.os_version,
-    #     ).on_conflict_do_update(
-    #         index_elements=["device_id"],
-    #         set_={"device_token": request.device_token, "updated_at": func.now()},
-    #     )
-    # )
+    # Upsert device token (insert or update if device_id exists)
+    stmt = insert(DeviceTokenModel).values(
+        id=uuid4(),
+        user_id=UUID(user_id),
+        device_token=request.device_token,
+        platform=request.platform,
+        device_id=request.device_id,
+        app_version=request.app_version,
+        os_version=request.os_version,
+        is_active=True,
+    ).on_conflict_do_update(
+        index_elements=["device_id"],
+        set_={
+            "device_token": request.device_token,
+            "app_version": request.app_version,
+            "os_version": request.os_version,
+            "is_active": True,
+            "updated_at": func.now(),
+        },
+    )
+
+    await db.execute(stmt)
+    await db.flush()
 
     logger.info(
         "device_registered",
@@ -103,6 +119,7 @@ async def register_device(
 async def unregister_device(
     device_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Unregister a device from push notifications.
@@ -111,13 +128,18 @@ async def unregister_device(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Delete device token from database
-    # await db.execute(
-    #     delete(DeviceToken).where(
-    #         DeviceToken.user_id == user_id,
-    #         DeviceToken.device_id == device_id,
-    #     )
-    # )
+    # Soft delete by setting is_active to False
+    result = await db.execute(
+        select(DeviceTokenModel).where(
+            DeviceTokenModel.user_id == UUID(user_id),
+            DeviceTokenModel.device_id == device_id,
+        )
+    )
+    device = result.scalar_one_or_none()
+
+    if device:
+        device.is_active = False
+        await db.flush()
 
     logger.info("device_unregistered", user_id=user_id, device_id=device_id[:10] + "...")
 
@@ -127,16 +149,34 @@ async def unregister_device(
 @router.get("/device/list", response_model=DeviceListResponse)
 async def list_devices(
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     List all registered devices for the current user.
     """
-    # TODO: Fetch from database
-    # devices = await db.execute(
-    #     select(DeviceToken).where(DeviceToken.user_id == user_id)
-    # )
+    user_id = current_user.get("user_id") or current_user.get("sub")
 
-    return DeviceListResponse(devices=[], total=0)
+    result = await db.execute(
+        select(DeviceTokenModel)
+        .where(DeviceTokenModel.user_id == UUID(user_id))
+        .where(DeviceTokenModel.is_active == True)
+        .order_by(DeviceTokenModel.updated_at.desc())
+    )
+    devices = result.scalars().all()
+
+    device_list = [
+        {
+            "device_id": d.device_id,
+            "platform": d.platform,
+            "app_version": d.app_version,
+            "os_version": d.os_version,
+            "registered_at": d.created_at,
+            "last_active": d.updated_at,
+        }
+        for d in devices
+    ]
+
+    return DeviceListResponse(devices=device_list, total=len(device_list))
 
 
 # =============================================================================

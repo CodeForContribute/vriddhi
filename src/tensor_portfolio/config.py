@@ -226,6 +226,108 @@ class TaxSettings(BaseSettings):
     exchange_fee_rate: float = 0.0000345  # NSE transaction charges
 
 
+class FirebaseSettings(BaseSettings):
+    """Firebase settings for push notifications."""
+
+    model_config = SettingsConfigDict(env_prefix="FIREBASE_")
+
+    # Service account credentials (JSON file path or JSON string)
+    credentials_path: str | None = None
+    credentials_json: SecretStr | None = None
+    project_id: str | None = None
+
+    # FCM settings
+    fcm_enabled: bool = True
+    fcm_dry_run: bool = False  # For testing without actually sending
+
+    # Notification defaults
+    default_ttl_seconds: int = 86400  # 24 hours
+    android_priority: Literal["normal", "high"] = "high"
+    ios_priority: Literal["5", "10"] = "10"  # APNs priority
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if Firebase is properly configured."""
+        return bool(self.credentials_path or self.credentials_json)
+
+
+class SMSSettings(BaseSettings):
+    """SMS provider settings for OTP verification."""
+
+    model_config = SettingsConfigDict(env_prefix="SMS_")
+
+    provider: Literal["msg91", "twilio", "disabled"] = "disabled"
+
+    # MSG91 settings
+    msg91_auth_key: SecretStr | None = None
+    msg91_sender_id: str = "TENSOR"
+    msg91_template_id: str | None = None
+    msg91_route: str = "4"  # Transactional route
+
+    # Twilio settings
+    twilio_account_sid: str | None = None
+    twilio_auth_token: SecretStr | None = None
+    twilio_phone_number: str | None = None
+    twilio_verify_service_sid: str | None = None
+
+    # OTP settings
+    otp_length: int = 6
+    otp_expiry_seconds: int = 300  # 5 minutes
+    otp_max_attempts: int = 3
+    otp_resend_cooldown_seconds: int = 60
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if SMS provider is properly configured."""
+        if self.provider == "msg91":
+            return bool(self.msg91_auth_key)
+        elif self.provider == "twilio":
+            return bool(self.twilio_account_sid and self.twilio_auth_token)
+        return False
+
+
+class EmailSettings(BaseSettings):
+    """Email settings for OTP and notifications."""
+
+    model_config = SettingsConfigDict(env_prefix="EMAIL_")
+
+    provider: Literal["smtp", "sendgrid", "ses", "disabled"] = "disabled"
+
+    # SMTP settings
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_use_tls: bool = True
+
+    # SendGrid settings
+    sendgrid_api_key: SecretStr | None = None
+
+    # AWS SES settings
+    ses_region: str = "ap-south-1"
+    ses_access_key_id: str | None = None
+    ses_secret_access_key: SecretStr | None = None
+
+    # Email defaults
+    from_email: str = "noreply@tensorportfolio.com"
+    from_name: str = "Tensor Portfolio"
+
+    # OTP settings (same as SMS for consistency)
+    otp_expiry_seconds: int = 300
+    otp_max_attempts: int = 3
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if email provider is properly configured."""
+        if self.provider == "smtp":
+            return bool(self.smtp_username and self.smtp_password)
+        elif self.provider == "sendgrid":
+            return bool(self.sendgrid_api_key)
+        elif self.provider == "ses":
+            return bool(self.ses_access_key_id and self.ses_secret_access_key)
+        return False
+
+
 class IndianMarketSettings(BaseSettings):
     """Indian market-specific settings."""
 
@@ -276,6 +378,9 @@ class Settings(BaseSettings):
     tensor: TensorNetworkSettings = Field(default_factory=TensorNetworkSettings)
     tax: TaxSettings = Field(default_factory=TaxSettings)
     market: IndianMarketSettings = Field(default_factory=IndianMarketSettings)
+    firebase: FirebaseSettings = Field(default_factory=FirebaseSettings)
+    sms: SMSSettings = Field(default_factory=SMSSettings)
+    email: EmailSettings = Field(default_factory=EmailSettings)
 
     @field_validator("log_level")
     @classmethod

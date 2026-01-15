@@ -12,14 +12,25 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
 from tensor_portfolio.api.schemas.portfolio import (
     AddHoldingRequest,
     AddHoldingResponse,
     CalculateChargesRequest,
     CalculateChargesResponse,
     SecurityLookupResponse,
+)
+from tensor_portfolio.data.models import (
+    Portfolio as PortfolioModel,
+    Holding as HoldingModel,
+    TaxLot as TaxLotModel,
+    Security as SecurityModel,
+    Price as PriceModel,
 )
 from tensor_portfolio.tax.lot_tracker import TaxLot, TaxLotTracker, LotSource
 
@@ -128,20 +139,46 @@ class PerformanceResponse(BaseModel):
 async def list_portfolios(
     current_user: dict = Depends(get_current_user),
     include_inactive: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     List all portfolios for the current user.
     """
-    # TODO: Fetch from database
     logger.info("listing_portfolios", user_id=current_user["user_id"])
 
-    return []
+    # Build query
+    query = select(PortfolioModel).where(
+        PortfolioModel.user_id == UUID(current_user["user_id"])
+    )
+
+    if not include_inactive:
+        query = query.where(PortfolioModel.is_active == True)
+
+    query = query.order_by(PortfolioModel.created_at.desc())
+
+    result = await db.execute(query)
+    portfolios = result.scalars().all()
+
+    return [
+        PortfolioResponse(
+            id=str(p.id),
+            name=p.name,
+            description=p.description,
+            risk_tolerance=p.risk_tolerance,
+            constraints=p.constraints or {},
+            is_active=p.is_active,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+        )
+        for p in portfolios
+    ]
 
 
 @router.post("/", response_model=PortfolioResponse, status_code=status.HTTP_201_CREATED)
 async def create_portfolio(
     portfolio: PortfolioCreate,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Create a new portfolio.
@@ -152,16 +189,36 @@ async def create_portfolio(
         name=portfolio.name,
     )
 
-    # TODO: Create in database
-    return PortfolioResponse(
-        id="new-portfolio-id",
+    # Create new portfolio in database
+    new_portfolio = PortfolioModel(
+        id=uuid4(),
+        user_id=UUID(current_user["user_id"]),
         name=portfolio.name,
         description=portfolio.description,
         risk_tolerance=portfolio.risk_tolerance,
         constraints=portfolio.constraints or {},
         is_active=True,
-        created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow(),
+    )
+
+    db.add(new_portfolio)
+    await db.flush()
+    await db.refresh(new_portfolio)
+
+    logger.info(
+        "portfolio_created",
+        portfolio_id=str(new_portfolio.id),
+        user_id=current_user["user_id"],
+    )
+
+    return PortfolioResponse(
+        id=str(new_portfolio.id),
+        name=new_portfolio.name,
+        description=new_portfolio.description,
+        risk_tolerance=new_portfolio.risk_tolerance,
+        constraints=new_portfolio.constraints or {},
+        is_active=new_portfolio.is_active,
+        created_at=new_portfolio.created_at,
+        updated_at=new_portfolio.updated_at,
     )
 
 
@@ -169,15 +226,42 @@ async def create_portfolio(
 async def get_portfolio(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get portfolio details.
     """
-    # TODO: Fetch from database
-    # TODO: Verify ownership
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Portfolio not found",
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    return PortfolioResponse(
+        id=str(portfolio.id),
+        name=portfolio.name,
+        description=portfolio.description,
+        risk_tolerance=portfolio.risk_tolerance,
+        constraints=portfolio.constraints or {},
+        is_active=portfolio.is_active,
+        created_at=portfolio.created_at,
+        updated_at=portfolio.updated_at,
     )
 
 
@@ -186,6 +270,7 @@ async def update_portfolio(
     portfolio_id: str,
     portfolio: PortfolioUpdate,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Update portfolio details.
@@ -196,10 +281,57 @@ async def update_portfolio(
         user_id=current_user["user_id"],
     )
 
-    # TODO: Update in database
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Portfolio not found",
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Fetch existing portfolio
+    result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    existing = result.scalar_one_or_none()
+
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Update fields if provided
+    if portfolio.name is not None:
+        existing.name = portfolio.name
+    if portfolio.description is not None:
+        existing.description = portfolio.description
+    if portfolio.risk_tolerance is not None:
+        existing.risk_tolerance = portfolio.risk_tolerance
+    if portfolio.constraints is not None:
+        existing.constraints = portfolio.constraints
+
+    await db.flush()
+    await db.refresh(existing)
+
+    logger.info(
+        "portfolio_updated",
+        portfolio_id=portfolio_id,
+        user_id=current_user["user_id"],
+    )
+
+    return PortfolioResponse(
+        id=str(existing.id),
+        name=existing.name,
+        description=existing.description,
+        risk_tolerance=existing.risk_tolerance,
+        constraints=existing.constraints or {},
+        is_active=existing.is_active,
+        created_at=existing.created_at,
+        updated_at=existing.updated_at,
     )
 
 
@@ -207,6 +339,7 @@ async def update_portfolio(
 async def delete_portfolio(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Delete a portfolio (soft delete).
@@ -217,7 +350,39 @@ async def delete_portfolio(
         user_id=current_user["user_id"],
     )
 
-    # TODO: Soft delete in database
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Fetch existing portfolio
+    result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    existing = result.scalar_one_or_none()
+
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Soft delete by setting is_active to False
+    existing.is_active = False
+    await db.flush()
+
+    logger.info(
+        "portfolio_deleted",
+        portfolio_id=portfolio_id,
+        user_id=current_user["user_id"],
+    )
+
     return None
 
 
@@ -225,12 +390,82 @@ async def delete_portfolio(
 async def get_holdings(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get all holdings in a portfolio with current values.
     """
-    # TODO: Fetch holdings with current prices
-    return []
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Verify portfolio ownership
+    portfolio_result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    portfolio = portfolio_result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Fetch holdings with security info
+    holdings_result = await db.execute(
+        select(HoldingModel, SecurityModel)
+        .join(SecurityModel, HoldingModel.security_id == SecurityModel.id)
+        .where(HoldingModel.portfolio_id == portfolio_uuid)
+        .order_by(HoldingModel.current_weight.desc().nulls_last())
+    )
+    holdings_with_securities = holdings_result.all()
+
+    response = []
+    for holding, security in holdings_with_securities:
+        # Get latest price
+        price_result = await db.execute(
+            select(PriceModel)
+            .where(PriceModel.security_id == security.id)
+            .order_by(PriceModel.date.desc())
+            .limit(1)
+        )
+        latest_price = price_result.scalar_one_or_none()
+
+        current_price = Decimal(str(latest_price.close)) if latest_price else None
+        current_value = None
+        unrealized_gain = None
+        unrealized_gain_pct = None
+
+        if current_price and holding.quantity:
+            current_value = holding.quantity * current_price
+            unrealized_gain = current_value - holding.total_cost_basis
+            if holding.total_cost_basis > 0:
+                unrealized_gain_pct = (unrealized_gain / holding.total_cost_basis) * 100
+
+        response.append(
+            HoldingResponse(
+                security_id=str(security.id),
+                symbol=security.symbol,
+                name=security.name,
+                quantity=holding.quantity,
+                average_cost=holding.average_cost,
+                current_price=current_price,
+                current_value=current_value,
+                unrealized_gain=unrealized_gain,
+                unrealized_gain_pct=unrealized_gain_pct,
+                current_weight=holding.current_weight,
+                target_weight=holding.target_weight,
+            )
+        )
+
+    return response
 
 
 @router.post("/{portfolio_id}/holdings", response_model=list[HoldingResponse])
@@ -292,14 +527,83 @@ async def import_holdings_csv(
 async def get_portfolio_summary(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get portfolio summary with key metrics.
     """
-    # TODO: Calculate summary
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Portfolio not found",
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Verify portfolio ownership
+    portfolio_result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    portfolio = portfolio_result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Fetch holdings with current prices
+    holdings_result = await db.execute(
+        select(HoldingModel, SecurityModel)
+        .join(SecurityModel, HoldingModel.security_id == SecurityModel.id)
+        .where(HoldingModel.portfolio_id == portfolio_uuid)
+    )
+    holdings_with_securities = holdings_result.all()
+
+    total_value = Decimal("0")
+    total_cost = Decimal("0")
+    day_change = Decimal("0")
+    holding_count = 0
+
+    for holding, security in holdings_with_securities:
+        holding_count += 1
+        total_cost += holding.total_cost_basis
+
+        # Get latest two prices for day change calculation
+        price_result = await db.execute(
+            select(PriceModel)
+            .where(PriceModel.security_id == security.id)
+            .order_by(PriceModel.date.desc())
+            .limit(2)
+        )
+        prices = price_result.scalars().all()
+
+        if prices:
+            current_price = Decimal(str(prices[0].close))
+            current_value = holding.quantity * current_price
+            total_value += current_value
+
+            if len(prices) > 1:
+                prev_price = Decimal(str(prices[1].close))
+                day_change += holding.quantity * (current_price - prev_price)
+
+    total_gain = total_value - total_cost
+    total_gain_pct = (total_gain / total_cost * 100) if total_cost > 0 else Decimal("0")
+    day_change_pct = (day_change / (total_value - day_change) * 100) if (total_value - day_change) > 0 else Decimal("0")
+
+    return PortfolioSummary(
+        portfolio_id=portfolio_id,
+        total_value=total_value,
+        total_cost=total_cost,
+        total_gain=total_gain,
+        total_gain_pct=total_gain_pct.quantize(Decimal("0.01")),
+        day_change=day_change,
+        day_change_pct=day_change_pct.quantize(Decimal("0.01")),
+        holding_count=holding_count,
+        last_updated=datetime.utcnow(),
     )
 
 
@@ -307,14 +611,47 @@ async def get_portfolio_summary(
 async def get_portfolio_performance(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get portfolio performance metrics.
     """
-    # TODO: Calculate performance
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Portfolio not found",
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Verify portfolio ownership
+    portfolio_result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    portfolio = portfolio_result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Performance calculation would require historical portfolio values
+    # For now, return empty metrics that can be calculated when price history is available
+    return PerformanceResponse(
+        returns_1d=None,
+        returns_1w=None,
+        returns_1m=None,
+        returns_3m=None,
+        returns_6m=None,
+        returns_1y=None,
+        returns_ytd=None,
+        sharpe_ratio=None,
+        volatility=None,
+        max_drawdown=None,
     )
 
 
@@ -324,11 +661,37 @@ async def get_portfolio_history(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get historical portfolio values.
     """
-    # TODO: Calculate historical values
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    # Verify portfolio ownership
+    portfolio_result = await db.execute(
+        select(PortfolioModel).where(
+            PortfolioModel.id == portfolio_uuid,
+            PortfolioModel.user_id == UUID(current_user["user_id"]),
+        )
+    )
+    portfolio = portfolio_result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Historical portfolio value calculation requires price history for all holdings
+    # This would be a more complex query joining holdings, securities, and prices
+    # For now, return empty data structure
     return {"dates": [], "values": [], "returns": []}
 
 

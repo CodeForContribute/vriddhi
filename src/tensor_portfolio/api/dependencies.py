@@ -57,11 +57,11 @@ def get_engine(settings: Settings = None):
     if _engine is None:
         settings = settings or get_settings()
         _engine = create_async_engine(
-            settings.database_url,
+            settings.database.async_url,
             echo=settings.debug,
-            pool_size=20,
-            max_overflow=10,
-            pool_pre_ping=True,
+            pool_size=settings.database.pool_size,
+            max_overflow=settings.database.max_overflow,
+            pool_pre_ping=settings.database.pool_pre_ping,
         )
     return _engine
 
@@ -112,9 +112,9 @@ async def get_redis() -> redis.Redis:
     if _redis_client is None:
         settings = get_settings()
         _redis_client = redis.from_url(
-            settings.redis_url,
+            settings.redis.url,
             encoding="utf-8",
-            decode_responses=True,
+            decode_responses=settings.redis.decode_responses,
         )
     return _redis_client
 
@@ -136,8 +136,8 @@ def decode_token(token: str, settings: Settings) -> TokenData:
     try:
         payload = jwt.decode(
             token,
-            settings.jwt_secret_key,
-            algorithms=[settings.jwt_algorithm],
+            settings.jwt.secret_key.get_secret_value(),
+            algorithms=[settings.jwt.algorithm],
         )
 
         user_id = payload.get("sub")
@@ -223,7 +223,7 @@ async def get_current_user(
     return CurrentUser(
         id=str(user.id),
         email=user.email,
-        name=user.name,
+        name=user.full_name,
         is_active=user.is_active,
         is_verified=user.is_verified,
         created_at=user.created_at,
@@ -477,10 +477,11 @@ async def get_broker_adapter(
     from tensor_portfolio.execution.brokers.groww import GrowwAdapter
 
     # Fetch broker connection
+    from uuid import UUID as PyUUID
     result = await db.execute(
         select(BrokerConnection).where(
-            BrokerConnection.user_id == current_user.id,
-            BrokerConnection.broker_type == broker_type,
+            BrokerConnection.user_id == PyUUID(current_user.id),
+            BrokerConnection.broker == broker_type,
             BrokerConnection.is_active == True,
         )
     )
@@ -493,14 +494,17 @@ async def get_broker_adapter(
         )
 
     # Create appropriate adapter
+    # Note: Adapters need API credentials from environment/config
+    settings = get_settings()
+
     adapters = {
         "zerodha": lambda: ZerodhaAdapter(
-            api_key=connection.api_key,
-            api_secret=connection.api_secret,
+            api_key="",  # From broker OAuth flow
+            api_secret="",
         ),
         "upstox": lambda: UpstoxAdapter(
-            client_id=connection.api_key,
-            client_secret=connection.api_secret,
+            client_id="",
+            client_secret="",
         ),
         "groww": lambda: GrowwAdapter(paper_trading=False),
     }
@@ -513,16 +517,29 @@ async def get_broker_adapter(
 
     adapter = adapters[broker_type]()
 
-    # Set auth token if available
-    if connection.access_token:
+    # Set auth token if available (decrypt stored tokens)
+    if connection.access_token_encrypted:
         from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+        from tensor_portfolio.utils.encryption import decrypt_value
+
+        # Decrypt stored tokens
+        access_token = decrypt_value(
+            connection.access_token_encrypted,
+            settings.security.encryption_key.get_secret_value()
+        )
+        refresh_token = None
+        if connection.refresh_token_encrypted:
+            refresh_token = decrypt_value(
+                connection.refresh_token_encrypted,
+                settings.security.encryption_key.get_secret_value()
+            )
 
         adapter.auth_token = AuthToken(
-            access_token=connection.access_token,
-            refresh_token=connection.refresh_token,
+            access_token=access_token,
+            refresh_token=refresh_token,
             broker=BrokerType(broker_type.upper()),
             user_id=connection.broker_user_id or "",
-            user_name=connection.broker_user_name or "",
+            user_name="",
             email=current_user.email,
             expires_at=connection.token_expires_at,
             scopes=[],
