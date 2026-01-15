@@ -1,0 +1,16 @@
+What's New in Version 1.0:
+
+- Launch of Tensor Portfolio app
+- Connect your Zerodha, Upstox, or Groww account
+- AI-powered portfolio optimization
+- Comprehensive tax tracking (STCG/LTCG)
+- Risk analytics and factor exposure analysis
+- Tax-loss harvesting recommendations
+- Home screen widgets for quick portfolio view
+- Dark mode support
+- Biometric and PIN authentication
+
+Coming Soon:
+- Real-time price alerts
+- Mutual fund tracking
+- Goal-based portfolio planning

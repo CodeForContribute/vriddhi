@@ -1,0 +1,1 @@
+stocks,portfolio,investment,trading,NSE,BSE,Zerodha,mutual funds,tax,LTCG,STCG,India,analytics

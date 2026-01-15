@@ -1,0 +1,319 @@
+# Tensor Portfolio Android Fastlane Configuration
+# https://docs.fastlane.tools
+
+default_platform(:android)
+
+platform :android do
+  # ==========================================
+  # TESTING
+  # ==========================================
+
+  desc "Run unit tests"
+  lane :test do
+    gradle(
+      task: "test",
+      build_type: "Debug"
+    )
+  end
+
+  desc "Run instrumented tests"
+  lane :instrumented_test do
+    gradle(
+      task: "connectedAndroidTest",
+      build_type: "Debug"
+    )
+  end
+
+  desc "Run lint checks"
+  lane :lint do
+    gradle(
+      task: "lint",
+      build_type: "Debug"
+    )
+  end
+
+  # ==========================================
+  # BUILDING
+  # ==========================================
+
+  desc "Build debug APK"
+  lane :build_debug do
+    gradle(
+      task: "assemble",
+      build_type: "Debug"
+    )
+  end
+
+  desc "Build release APK"
+  lane :build_release do
+    gradle(
+      task: "assemble",
+      build_type: "Release",
+      properties: {
+        "android.injected.signing.store.file" => ENV["KEYSTORE_PATH"],
+        "android.injected.signing.store.password" => ENV["KEYSTORE_PASSWORD"],
+        "android.injected.signing.key.alias" => ENV["KEY_ALIAS"],
+        "android.injected.signing.key.password" => ENV["KEY_PASSWORD"]
+      }
+    )
+  end
+
+  desc "Build release AAB (Android App Bundle)"
+  lane :build_bundle do
+    gradle(
+      task: "bundle",
+      build_type: "Release",
+      properties: {
+        "android.injected.signing.store.file" => ENV["KEYSTORE_PATH"],
+        "android.injected.signing.store.password" => ENV["KEYSTORE_PASSWORD"],
+        "android.injected.signing.key.alias" => ENV["KEY_ALIAS"],
+        "android.injected.signing.key.password" => ENV["KEY_PASSWORD"]
+      }
+    )
+  end
+
+  # ==========================================
+  # VERSION MANAGEMENT
+  # ==========================================
+
+  desc "Increment version code"
+  lane :increment_version do
+    # Read current version code from build.gradle
+    version_code = android_get_version_code(gradle_file: "app/build.gradle.kts")
+    new_version_code = version_code.to_i + 1
+
+    android_set_version_code(
+      gradle_file: "app/build.gradle.kts",
+      version_code: new_version_code
+    )
+
+    UI.success("Version code incremented to #{new_version_code}")
+  end
+
+  desc "Set version name"
+  lane :set_version do |options|
+    version_name = options[:version] || "1.0.0"
+
+    android_set_version_name(
+      gradle_file: "app/build.gradle.kts",
+      version_name: version_name
+    )
+
+    UI.success("Version name set to #{version_name}")
+  end
+
+  # ==========================================
+  # DISTRIBUTION
+  # ==========================================
+
+  desc "Deploy to Firebase App Distribution for internal testing"
+  lane :firebase_internal do
+    build_release
+
+    firebase_app_distribution(
+      app: ENV["FIREBASE_APP_ID"],
+      groups: "internal-testers",
+      release_notes: changelog_from_git_commits(
+        commits_count: 10,
+        pretty: "- %s"
+      ),
+      firebase_cli_token: ENV["FIREBASE_CLI_TOKEN"]
+    )
+
+    UI.success("Successfully distributed to Firebase internal testers!")
+  end
+
+  desc "Deploy to Firebase App Distribution for beta testing"
+  lane :firebase_beta do
+    build_release
+
+    firebase_app_distribution(
+      app: ENV["FIREBASE_APP_ID"],
+      groups: "beta-testers",
+      release_notes: changelog_from_git_commits(
+        commits_count: 10,
+        pretty: "- %s"
+      ),
+      firebase_cli_token: ENV["FIREBASE_CLI_TOKEN"]
+    )
+
+    UI.success("Successfully distributed to Firebase beta testers!")
+  end
+
+  desc "Deploy to Google Play internal testing track"
+  lane :internal do
+    increment_version
+    build_bundle
+
+    upload_to_play_store(
+      track: "internal",
+      aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH],
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+
+    UI.success("Successfully deployed to internal testing track!")
+  end
+
+  desc "Deploy to Google Play alpha track"
+  lane :alpha do
+    increment_version
+    build_bundle
+
+    upload_to_play_store(
+      track: "alpha",
+      aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH],
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+
+    UI.success("Successfully deployed to alpha track!")
+  end
+
+  desc "Deploy to Google Play beta track"
+  lane :beta do
+    increment_version
+    build_bundle
+
+    upload_to_play_store(
+      track: "beta",
+      aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH]
+    )
+
+    UI.success("Successfully deployed to beta track!")
+  end
+
+  desc "Deploy to Google Play production"
+  lane :release do
+    # Run tests first
+    test
+    lint
+
+    increment_version
+    build_bundle
+
+    upload_to_play_store(
+      track: "production",
+      aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH],
+      rollout: "0.1" # 10% staged rollout
+    )
+
+    # Tag the release
+    version_name = android_get_version_name(gradle_file: "app/build.gradle.kts")
+    version_code = android_get_version_code(gradle_file: "app/build.gradle.kts")
+
+    add_git_tag(
+      tag: "android-v#{version_name}-#{version_code}",
+      message: "Android Release #{version_name} (#{version_code})"
+    )
+    push_git_tags
+
+    UI.success("Successfully deployed to production with 10% rollout!")
+  end
+
+  desc "Promote beta to production"
+  lane :promote_to_production do
+    upload_to_play_store(
+      track: "beta",
+      track_promote_to: "production",
+      rollout: "0.2" # 20% staged rollout
+    )
+
+    UI.success("Successfully promoted beta to production!")
+  end
+
+  desc "Complete staged rollout to 100%"
+  lane :complete_rollout do
+    upload_to_play_store(
+      track: "production",
+      rollout: "1.0"
+    )
+
+    UI.success("Rollout complete - now at 100%!")
+  end
+
+  # ==========================================
+  # METADATA
+  # ==========================================
+
+  desc "Upload metadata to Google Play"
+  lane :upload_metadata do
+    upload_to_play_store(
+      skip_upload_apk: true,
+      skip_upload_aab: true
+    )
+
+    UI.success("Metadata uploaded successfully!")
+  end
+
+  desc "Download metadata from Google Play"
+  lane :download_metadata do
+    download_from_play_store
+
+    UI.success("Metadata downloaded successfully!")
+  end
+
+  # ==========================================
+  # CI/CD
+  # ==========================================
+
+  desc "CI: Run all checks"
+  lane :ci do
+    lint
+    test
+    build_debug
+  end
+
+  desc "CD: Deploy to internal track (for CI/CD pipelines)"
+  lane :cd_internal do
+    ci
+    internal
+  end
+
+  # ==========================================
+  # UTILITIES
+  # ==========================================
+
+  desc "Clean build artifacts"
+  lane :clean do
+    gradle(task: "clean")
+    UI.success("Build cleaned!")
+  end
+
+  desc "Generate release notes from git commits"
+  lane :generate_release_notes do
+    changelog = changelog_from_git_commits(
+      commits_count: 20,
+      pretty: "- %s",
+      date_format: "short",
+      match_lightweight_tag: false,
+      merge_commit_filtering: "exclude_merges"
+    )
+
+    File.write("fastlane/metadata/android/en-US/changelogs/default.txt", changelog)
+    UI.success("Release notes generated!")
+  end
+
+  # ==========================================
+  # ERROR HANDLING
+  # ==========================================
+
+  error do |lane, exception|
+    UI.error("Lane #{lane} failed with error: #{exception.message}")
+
+    # Notify on Slack if configured
+    if ENV["SLACK_URL"]
+      slack(
+        message: "Android build failed!",
+        success: false,
+        slack_url: ENV["SLACK_URL"],
+        payload: {
+          "Lane" => lane,
+          "Error" => exception.message
+        }
+      )
+    end
+  end
+end

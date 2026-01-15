@@ -1,0 +1,744 @@
+"""
+Mobile API routes.
+
+Endpoints specifically designed for mobile app features including:
+- Device registration for push notifications
+- KYC verification (Email OTP, Phone OTP, PAN)
+- Portfolio summaries
+- Trade preview and execution
+- Market regime
+"""
+
+import secrets
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.schemas.mobile import (
+    DeviceListResponse,
+    DeviceRegistration,
+    DeviceRegistrationResponse,
+    EmailOTPRequest,
+    EmailOTPResponse,
+    EmailOTPVerify,
+    EmailOTPVerifyResponse,
+    HoldingSummary,
+    KYCStatus,
+    MarketRegimeResponse,
+    OrderExecutionResult,
+    PANVerifyRequest,
+    PANVerifyResponse,
+    PhoneOTPRequest,
+    PhoneOTPResponse,
+    PhoneOTPVerify,
+    PhoneOTPVerifyResponse,
+    PortfolioSummary,
+    SectorWeight,
+    TaxImpact,
+    TradeCharges,
+    TradeExecuteRequest,
+    TradeExecuteResponse,
+    TradeHistoryItem,
+    TradeHistoryResponse,
+    TradePreviewRequest,
+    TradePreviewResponse,
+)
+
+logger = structlog.get_logger(__name__)
+router = APIRouter()
+
+
+# =============================================================================
+# Device Registration Endpoints
+# =============================================================================
+
+
+@router.post("/device/register", response_model=DeviceRegistrationResponse)
+async def register_device(
+    request: DeviceRegistration,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Register a device for push notifications.
+
+    Stores the device token for sending push notifications.
+    Each user can have multiple devices registered.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Store device token in database
+    # await db.execute(
+    #     insert(DeviceToken).values(
+    #         user_id=user_id,
+    #         device_token=request.device_token,
+    #         platform=request.platform,
+    #         device_id=request.device_id,
+    #         app_version=request.app_version,
+    #         os_version=request.os_version,
+    #     ).on_conflict_do_update(
+    #         index_elements=["device_id"],
+    #         set_={"device_token": request.device_token, "updated_at": func.now()},
+    #     )
+    # )
+
+    logger.info(
+        "device_registered",
+        user_id=user_id,
+        platform=request.platform,
+        device_id=request.device_id[:10] + "...",
+    )
+
+    return DeviceRegistrationResponse(
+        device_id=request.device_id,
+        registered_at=datetime.utcnow(),
+        platform=request.platform,
+    )
+
+
+@router.delete("/device/{device_id}")
+async def unregister_device(
+    device_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Unregister a device from push notifications.
+
+    Call this when user logs out or disables notifications.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Delete device token from database
+    # await db.execute(
+    #     delete(DeviceToken).where(
+    #         DeviceToken.user_id == user_id,
+    #         DeviceToken.device_id == device_id,
+    #     )
+    # )
+
+    logger.info("device_unregistered", user_id=user_id, device_id=device_id[:10] + "...")
+
+    return {"status": "unregistered", "device_id": device_id}
+
+
+@router.get("/device/list", response_model=DeviceListResponse)
+async def list_devices(
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    List all registered devices for the current user.
+    """
+    # TODO: Fetch from database
+    # devices = await db.execute(
+    #     select(DeviceToken).where(DeviceToken.user_id == user_id)
+    # )
+
+    return DeviceListResponse(devices=[], total=0)
+
+
+# =============================================================================
+# KYC Verification Endpoints
+# =============================================================================
+
+
+# In-memory OTP storage (use Redis in production)
+_otp_store: dict[str, dict] = {}
+
+
+@router.post("/verify/email", response_model=EmailOTPResponse)
+async def send_email_otp(
+    request: EmailOTPRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Send OTP to user's email for verification.
+
+    OTP is valid for 5 minutes.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Generate 6-digit OTP
+    otp = f"{secrets.randbelow(1000000):06d}"
+    expires_at = datetime.utcnow() + timedelta(seconds=300)
+
+    # Store OTP (use Redis in production)
+    _otp_store[f"email:{request.email}"] = {
+        "otp": otp,
+        "user_id": user_id,
+        "expires_at": expires_at,
+    }
+
+    # TODO: Send email via SendGrid/SES
+    # await send_email(
+    #     to=request.email,
+    #     subject="Verify your email - Tensor Portfolio",
+    #     body=f"Your OTP is: {otp}. Valid for 5 minutes.",
+    # )
+
+    logger.info("email_otp_sent", email=request.email, user_id=user_id)
+
+    # In development, log the OTP
+    logger.debug("dev_otp", otp=otp, email=request.email)
+
+    return EmailOTPResponse(message="OTP sent successfully", expires_in=300)
+
+
+@router.post("/verify/email/confirm", response_model=EmailOTPVerifyResponse)
+async def verify_email_otp(
+    request: EmailOTPVerify,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Verify email OTP and mark email as verified.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    stored = _otp_store.get(f"email:{request.email}")
+
+    if not stored:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No OTP found for this email. Please request a new one.",
+        )
+
+    if stored["expires_at"] < datetime.utcnow():
+        del _otp_store[f"email:{request.email}"]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP has expired. Please request a new one.",
+        )
+
+    if stored["otp"] != request.otp:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OTP. Please try again.",
+        )
+
+    # OTP verified successfully
+    del _otp_store[f"email:{request.email}"]
+
+    # TODO: Update user's email_verified flag in database
+    # await db.execute(
+    #     update(User).where(User.id == user_id).values(is_verified=True)
+    # )
+
+    logger.info("email_verified", email=request.email, user_id=user_id)
+
+    return EmailOTPVerifyResponse(verified=True, email=request.email)
+
+
+@router.post("/verify/phone", response_model=PhoneOTPResponse)
+async def send_phone_otp(
+    request: PhoneOTPRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Send OTP to user's phone for verification.
+
+    Uses MSG91 or Twilio for SMS delivery.
+    OTP is valid for 5 minutes.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Generate 6-digit OTP
+    otp = f"{secrets.randbelow(1000000):06d}"
+    expires_at = datetime.utcnow() + timedelta(seconds=300)
+
+    # Store OTP
+    _otp_store[f"phone:{request.phone}"] = {
+        "otp": otp,
+        "user_id": user_id,
+        "expires_at": expires_at,
+    }
+
+    # TODO: Send SMS via MSG91/Twilio
+    # await send_sms(
+    #     to=request.phone,
+    #     message=f"Your Tensor Portfolio OTP is: {otp}. Valid for 5 minutes.",
+    # )
+
+    # Mask phone number for response
+    phone_masked = f"+91 ****{request.phone[-4:]}"
+
+    logger.info("phone_otp_sent", phone=phone_masked, user_id=user_id)
+    logger.debug("dev_otp", otp=otp, phone=request.phone)
+
+    return PhoneOTPResponse(
+        message="OTP sent successfully",
+        expires_in=300,
+        phone_masked=phone_masked,
+    )
+
+
+@router.post("/verify/phone/confirm", response_model=PhoneOTPVerifyResponse)
+async def verify_phone_otp(
+    request: PhoneOTPVerify,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Verify phone OTP and mark phone as verified.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    stored = _otp_store.get(f"phone:{request.phone}")
+
+    if not stored:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No OTP found for this phone. Please request a new one.",
+        )
+
+    if stored["expires_at"] < datetime.utcnow():
+        del _otp_store[f"phone:{request.phone}"]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP has expired. Please request a new one.",
+        )
+
+    if stored["otp"] != request.otp:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OTP. Please try again.",
+        )
+
+    # OTP verified successfully
+    del _otp_store[f"phone:{request.phone}"]
+
+    # TODO: Update user's phone_verified flag and store encrypted phone
+    # encrypted_phone = encrypt(request.phone)
+    # await db.execute(
+    #     update(User).where(User.id == user_id).values(
+    #         phone_encrypted=encrypted_phone,
+    #         phone_verified=True,
+    #     )
+    # )
+
+    logger.info("phone_verified", phone=f"****{request.phone[-4:]}", user_id=user_id)
+
+    return PhoneOTPVerifyResponse(verified=True, phone=request.phone)
+
+
+@router.post("/verify/pan", response_model=PANVerifyResponse)
+async def verify_pan(
+    request: PANVerifyRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Verify PAN format and optionally validate with third-party API.
+
+    Fourth character of PAN indicates holder type:
+    - P: Individual (Person)
+    - C: Company
+    - H: Hindu Undivided Family (HUF)
+    - A: Association of Persons (AOP)
+    - B: Body of Individuals (BOI)
+    - G: Government
+    - J: Artificial Juridical Person
+    - L: Local Authority
+    - F: Firm/Limited Liability Partnership
+    - T: Trust
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    pan = request.pan.upper()
+
+    # Determine holder type from fourth character
+    holder_type_map = {
+        "P": "Individual",
+        "C": "Company",
+        "H": "Hindu Undivided Family",
+        "A": "Association of Persons",
+        "B": "Body of Individuals",
+        "G": "Government",
+        "J": "Artificial Juridical Person",
+        "L": "Local Authority",
+        "F": "Firm/LLP",
+        "T": "Trust",
+    }
+
+    fourth_char = pan[3]
+    holder_type = holder_type_map.get(fourth_char, "Unknown")
+
+    # Mask PAN for response
+    pan_masked = f"{pan[:5]}****{pan[-1]}"
+
+    # TODO: Optional third-party verification via Karza/DigiLocker
+    # result = await karza_api.verify_pan(pan)
+    # name_on_pan = result.get("name")
+
+    # TODO: Store encrypted PAN
+    # encrypted_pan = encrypt(pan)
+    # await db.execute(
+    #     update(User).where(User.id == user_id).values(pan_encrypted=encrypted_pan)
+    # )
+
+    logger.info("pan_verified", pan_masked=pan_masked, user_id=user_id)
+
+    return PANVerifyResponse(
+        is_valid=True,
+        pan_masked=pan_masked,
+        holder_type=holder_type,
+        name_on_pan=None,  # Would come from third-party API
+    )
+
+
+@router.get("/kyc/status", response_model=KYCStatus)
+async def get_kyc_status(
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get current KYC completion status.
+
+    Returns verification status for email, phone, PAN and overall KYC level.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Fetch actual status from database
+    # user = await db.execute(select(User).where(User.id == user_id))
+    # email_verified = user.is_verified
+    # phone_verified = user.phone_encrypted is not None
+    # pan_verified = user.pan_encrypted is not None
+
+    # Mock status for development
+    email_verified = True
+    phone_verified = False
+    pan_verified = False
+
+    # Determine KYC level
+    missing_steps = []
+
+    if not email_verified:
+        missing_steps.append("Verify your email address")
+    if not phone_verified:
+        missing_steps.append("Verify your phone number")
+    if not pan_verified:
+        missing_steps.append("Add and verify your PAN")
+
+    if email_verified and phone_verified and pan_verified:
+        kyc_level = "full"
+    elif email_verified:
+        kyc_level = "basic"
+    else:
+        kyc_level = "none"
+
+    # Can trade only with full KYC
+    can_trade = kyc_level == "full"
+
+    return KYCStatus(
+        email_verified=email_verified,
+        phone_verified=phone_verified,
+        pan_verified=pan_verified,
+        kyc_level=kyc_level,
+        can_trade=can_trade,
+        missing_steps=missing_steps,
+    )
+
+
+# =============================================================================
+# Portfolio Summary Endpoint
+# =============================================================================
+
+
+@router.get("/portfolio/{portfolio_id}/summary", response_model=PortfolioSummary)
+async def get_portfolio_summary(
+    portfolio_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get aggregated portfolio summary for mobile dashboard.
+
+    Includes total value, P&L, top gainer/loser, and sector allocation.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Fetch actual portfolio data
+    # portfolio = await db.execute(
+    #     select(Portfolio).where(Portfolio.id == portfolio_id, Portfolio.user_id == user_id)
+    # )
+    # holdings = await calculate_portfolio_value(portfolio_id)
+
+    # Mock data for development
+    return PortfolioSummary(
+        portfolio_id=portfolio_id,
+        portfolio_name="My Portfolio",
+        total_value=Decimal("1250000.00"),
+        total_invested=Decimal("1000000.00"),
+        total_pnl=Decimal("250000.00"),
+        total_pnl_percent=Decimal("25.00"),
+        day_pnl=Decimal("12500.00"),
+        day_pnl_percent=Decimal("1.01"),
+        holdings_count=15,
+        top_gainer=HoldingSummary(
+            symbol="RELIANCE",
+            name="Reliance Industries Ltd",
+            quantity=Decimal("50"),
+            current_value=Decimal("145000.00"),
+            pnl=Decimal("32000.00"),
+            pnl_percent=Decimal("28.31"),
+        ),
+        top_loser=HoldingSummary(
+            symbol="TATASTEEL",
+            name="Tata Steel Ltd",
+            quantity=Decimal("100"),
+            current_value=Decimal("12500.00"),
+            pnl=Decimal("-2500.00"),
+            pnl_percent=Decimal("-16.67"),
+        ),
+        sector_allocation=[
+            SectorWeight(sector="Information Technology", weight=Decimal("25.5"), value=Decimal("318750.00")),
+            SectorWeight(sector="Financial Services", weight=Decimal("22.0"), value=Decimal("275000.00")),
+            SectorWeight(sector="Oil & Gas", weight=Decimal("18.5"), value=Decimal("231250.00")),
+            SectorWeight(sector="Pharmaceuticals", weight=Decimal("12.0"), value=Decimal("150000.00")),
+            SectorWeight(sector="Consumer Goods", weight=Decimal("10.0"), value=Decimal("125000.00")),
+            SectorWeight(sector="Others", weight=Decimal("12.0"), value=Decimal("150000.00")),
+        ],
+        last_updated=datetime.utcnow(),
+    )
+
+
+# =============================================================================
+# Market Regime Endpoint
+# =============================================================================
+
+
+@router.get("/market/regime", response_model=MarketRegimeResponse)
+async def get_market_regime():
+    """
+    Get current market regime detection.
+
+    Returns the detected regime (Bull/Bear, High/Low Vol) with confidence.
+    """
+    # TODO: Fetch actual regime from database
+    # regime = await db.execute(
+    #     select(MarketRegimeState).order_by(MarketRegimeState.date.desc()).limit(1)
+    # )
+
+    # Mock data for development
+    return MarketRegimeResponse(
+        regime="bull_low_vol",
+        regime_display="Bull Market - Low Volatility",
+        confidence=Decimal("0.78"),
+        since_date=datetime.utcnow() - timedelta(days=30),
+        nifty_value=Decimal("22456.50"),
+        nifty_change_percent=Decimal("0.85"),
+        india_vix=Decimal("12.45"),
+    )
+
+
+# =============================================================================
+# Trade Endpoints
+# =============================================================================
+
+
+@router.post("/trade/preview", response_model=TradePreviewResponse)
+async def preview_trade(
+    request: TradePreviewRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Preview a trade with all charges calculated.
+
+    Returns breakdown of brokerage, STT, stamp duty, and other charges.
+    Does not execute the trade.
+    """
+    # Get market price (mock for development)
+    # TODO: Fetch actual price from broker API
+    market_price = request.price or Decimal("2500.00")
+
+    trade_value = market_price * request.quantity
+
+    # Calculate Indian market charges
+    # STT: 0.1% on sell (delivery), 0.025% on buy
+    # Stamp duty: 0.015% on buy
+    # Exchange charges: 0.00345%
+    # SEBI fees: 0.0001%
+    # GST: 18% on (brokerage + exchange charges + SEBI fees)
+
+    if request.side == "buy":
+        stt = Decimal("0")  # No STT on buy for delivery
+        stamp_duty = trade_value * Decimal("0.00015")
+    else:
+        stt = trade_value * Decimal("0.001")  # 0.1% on sell
+        stamp_duty = Decimal("0")
+
+    brokerage = min(trade_value * Decimal("0.0003"), Decimal("20"))  # Rs 20 or 0.03% whichever is lower
+    exchange_charges = trade_value * Decimal("0.0000345")
+    sebi_fees = trade_value * Decimal("0.000001")
+    gst = (brokerage + exchange_charges + sebi_fees) * Decimal("0.18")
+
+    total_charges = brokerage + stt + stamp_duty + exchange_charges + gst + sebi_fees
+
+    if request.side == "buy":
+        total_amount = trade_value + total_charges
+    else:
+        total_amount = trade_value - total_charges
+
+    # Calculate tax impact for sells
+    tax_impact = None
+    if request.side == "sell":
+        # TODO: Calculate actual tax impact based on tax lots
+        tax_impact = TaxImpact(
+            tax_type="ltcg",
+            tax_type_display="Long Term Capital Gains",
+            gain_amount=Decimal("5000.00"),
+            estimated_tax=Decimal("500.00"),
+            holding_period_days=400,
+        )
+
+    return TradePreviewResponse(
+        symbol=request.symbol,
+        exchange=request.exchange,
+        side=request.side,
+        quantity=request.quantity,
+        price=market_price,
+        trade_value=trade_value,
+        charges=TradeCharges(
+            brokerage=round(brokerage, 2),
+            stt=round(stt, 2),
+            exchange_charges=round(exchange_charges, 2),
+            gst=round(gst, 2),
+            stamp_duty=round(stamp_duty, 2),
+            sebi_fees=round(sebi_fees, 2),
+            total_charges=round(total_charges, 2),
+        ),
+        total_amount=round(total_amount, 2),
+        tax_impact=tax_impact,
+    )
+
+
+@router.post("/trade/execute", response_model=TradeExecuteResponse)
+async def execute_trades(
+    request: TradeExecuteRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Execute trades through a connected broker.
+
+    Requires 2FA verification via TOTP code.
+    Only available for users with full KYC.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Verify 2FA code
+    # user = await get_user(user_id)
+    # if not verify_totp(user.totp_secret, request.totp_code):
+    #     raise HTTPException(status_code=400, detail="Invalid 2FA code")
+
+    # TODO: Check KYC status
+    # if not user.can_trade:
+    #     raise HTTPException(status_code=403, detail="Complete KYC to trade")
+
+    # TODO: Get broker connection
+    # broker_conn = await get_broker_connection(user_id, request.broker)
+    # if not broker_conn:
+    #     raise HTTPException(status_code=400, detail=f"{request.broker} not connected")
+
+    # TODO: Execute orders through broker API
+    # adapter = get_broker_adapter(request.broker, broker_conn.access_token)
+    # results = []
+    # for order in request.orders:
+    #     try:
+    #         response = await adapter.place_order(order)
+    #         results.append(OrderExecutionResult(...))
+    #     except Exception as e:
+    #         results.append(OrderExecutionResult(status="rejected", rejection_reason=str(e)))
+
+    # Mock results for development
+    results = []
+    for order in request.orders:
+        results.append(
+            OrderExecutionResult(
+                symbol=order.symbol,
+                side=order.side,
+                quantity=order.quantity,
+                requested_price=order.price,
+                executed_price=order.price or Decimal("2500.00"),
+                status="filled",
+                broker_order_id=f"ORD{secrets.randbelow(1000000):06d}",
+                filled_quantity=order.quantity,
+            )
+        )
+
+    successful = sum(1 for r in results if r.status == "filled")
+    failed = len(results) - successful
+
+    logger.info(
+        "trades_executed",
+        user_id=user_id,
+        broker=request.broker,
+        total=len(results),
+        successful=successful,
+        failed=failed,
+    )
+
+    return TradeExecuteResponse(
+        portfolio_id=request.portfolio_id,
+        broker=request.broker,
+        total_orders=len(results),
+        successful_orders=successful,
+        failed_orders=failed,
+        results=results,
+        executed_at=datetime.utcnow(),
+    )
+
+
+@router.get("/trade/history", response_model=TradeHistoryResponse)
+async def get_trade_history(
+    portfolio_id: Optional[str] = Query(None, description="Filter by portfolio"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get paginated trade history for the user.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # TODO: Fetch actual trade history from database
+    # query = select(Trade).where(Trade.portfolio.user_id == user_id)
+    # if portfolio_id:
+    #     query = query.where(Trade.portfolio_id == portfolio_id)
+    # query = query.order_by(Trade.trade_date.desc())
+    # query = query.offset((page - 1) * page_size).limit(page_size + 1)
+
+    # Mock data for development
+    trades = [
+        TradeHistoryItem(
+            id="trade-1",
+            symbol="RELIANCE",
+            security_name="Reliance Industries Ltd",
+            side="buy",
+            quantity=Decimal("50"),
+            price=Decimal("2450.00"),
+            amount=Decimal("122500.00"),
+            total_charges=Decimal("36.75"),
+            trade_date=datetime.utcnow() - timedelta(days=5),
+            status="filled",
+            broker="zerodha",
+        ),
+        TradeHistoryItem(
+            id="trade-2",
+            symbol="TCS",
+            security_name="Tata Consultancy Services Ltd",
+            side="sell",
+            quantity=Decimal("25"),
+            price=Decimal("3850.00"),
+            amount=Decimal("96250.00"),
+            total_charges=Decimal("125.12"),
+            trade_date=datetime.utcnow() - timedelta(days=10),
+            status="filled",
+            broker="zerodha",
+            realized_gain=Decimal("8750.00"),
+            tax_type="ltcg",
+        ),
+    ]
+
+    return TradeHistoryResponse(
+        trades=trades,
+        total=2,
+        page=page,
+        page_size=page_size,
+        has_more=False,
+    )

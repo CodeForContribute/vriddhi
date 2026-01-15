@@ -1,0 +1,6 @@
+# Tensor Portfolio Android Fastlane Appfile
+# https://docs.fastlane.tools/actions/appfile/
+
+# Application identifier
+json_key_file(ENV["GOOGLE_PLAY_JSON_KEY_PATH"] || "fastlane/google-play-key.json")
+package_name("com.tensorportfolio.android")

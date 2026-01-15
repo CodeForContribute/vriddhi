@@ -24,6 +24,7 @@ celery_app = Celery(
     include=[
         "tensor_portfolio.workers.optimization",
         "tensor_portfolio.workers.data_sync",
+        "tensor_portfolio.workers.push_notifications",
     ],
 )
 
@@ -62,6 +63,7 @@ celery_app.conf.update(
     task_routes={
         "tensor_portfolio.workers.optimization.*": {"queue": "optimization"},
         "tensor_portfolio.workers.data_sync.*": {"queue": "data_sync"},
+        "tensor_portfolio.workers.push_notifications.*": {"queue": "notifications"},
     },
     
     # Queue definitions
@@ -69,6 +71,7 @@ celery_app.conf.update(
         Queue("default", Exchange("default"), routing_key="default"),
         Queue("optimization", Exchange("optimization"), routing_key="optimization"),
         Queue("data_sync", Exchange("data_sync"), routing_key="data_sync"),
+        Queue("notifications", Exchange("notifications"), routing_key="notifications"),
     ),
     task_default_queue="default",
     task_default_exchange="default",

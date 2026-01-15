@@ -1,0 +1,241 @@
+package com.tensorportfolio.presentation.screens.trade
+
+import android.content.SharedPreferences
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.tensorportfolio.core.utils.Constants
+import com.tensorportfolio.data.network.ApiService
+import com.tensorportfolio.domain.entities.OrderRequest
+import com.tensorportfolio.domain.entities.TradeExecuteRequest
+import com.tensorportfolio.domain.entities.TradePreviewRequest
+import com.tensorportfolio.domain.entities.Holding
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.math.BigDecimal
+
+data class TradeUiState(
+    val symbol: String = "",
+    val side: TradeSide = TradeSide.BUY,
+    val orderType: OrderType = OrderType.MARKET,
+    val quantity: String = "1",
+    val limitPrice: String = "",
+    val currentPrice: BigDecimal? = null,
+    val dayChange: BigDecimal? = null,
+    val dayChangePercent: BigDecimal? = null,
+    val maxQuantity: BigDecimal? = null,
+    val preview: TradePreviewData? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val isValidOrder: Boolean
+        get() {
+            val qty = quantity.toIntOrNull() ?: return false
+            if (qty <= 0) return false
+
+            if (orderType == OrderType.LIMIT) {
+                val price = limitPrice.toBigDecimalOrNull() ?: return false
+                if (price <= BigDecimal.ZERO) return false
+            }
+
+            maxQuantity?.let { max ->
+                if (BigDecimal(qty) > max) return false
+            }
+
+            return true
+        }
+}
+
+class TradeViewModel(
+    private val apiService: ApiService,
+    private val sharedPreferences: SharedPreferences
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TradeUiState())
+    val uiState: StateFlow<TradeUiState> = _uiState.asStateFlow()
+
+    private var portfolioId: String? = null
+
+    fun initialize(symbol: String, side: TradeSide, holding: Holding?) {
+        portfolioId = sharedPreferences.getString(Constants.SharedPrefs.ACTIVE_PORTFOLIO_ID, null)
+
+        _uiState.update {
+            it.copy(
+                symbol = symbol,
+                side = side,
+                currentPrice = holding?.currentPrice,
+                dayChange = holding?.dayChange,
+                dayChangePercent = holding?.dayChangePercent,
+                maxQuantity = if (side == TradeSide.SELL) holding?.quantity else null
+            )
+        }
+
+        // Load quote if not provided
+        if (holding?.currentPrice == null) {
+            loadQuote(symbol)
+        }
+    }
+
+    private fun loadQuote(symbol: String) {
+        viewModelScope.launch {
+            // API call to get current quote
+            // For now, leave currentPrice as null if not provided
+        }
+    }
+
+    fun setOrderType(type: OrderType) {
+        _uiState.update {
+            it.copy(
+                orderType = type,
+                preview = null // Clear preview when order type changes
+            )
+        }
+    }
+
+    fun setQuantity(quantity: String) {
+        _uiState.update {
+            it.copy(
+                quantity = quantity,
+                preview = null // Clear preview when quantity changes
+            )
+        }
+    }
+
+    fun setLimitPrice(price: String) {
+        _uiState.update {
+            it.copy(
+                limitPrice = price,
+                preview = null // Clear preview when price changes
+            )
+        }
+    }
+
+    fun previewTrade() {
+        val state = _uiState.value
+        if (!state.isValidOrder) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+            try {
+                val request = TradePreviewRequest(
+                    symbol = state.symbol,
+                    side = state.side.name.lowercase(),
+                    quantity = state.quantity.toIntOrNull() ?: 0,
+                    orderType = state.orderType.name.lowercase(),
+                    price = if (state.orderType == OrderType.LIMIT)
+                        state.limitPrice.toBigDecimalOrNull() else null
+                )
+
+                val response = apiService.previewTrade(request)
+                if (response.isSuccessful && response.body() != null) {
+                    val result = response.body()!!
+                    val preview = TradePreviewData(
+                        tradeValue = result.tradeValue,
+                        brokerage = result.charges.brokerage,
+                        stt = result.charges.stt,
+                        exchangeCharges = result.charges.exchangeCharges,
+                        gst = result.charges.gst,
+                        stampDuty = result.charges.stampDuty,
+                        sebiFees = result.charges.sebiFees,
+                        totalCharges = result.charges.totalCharges,
+                        totalAmount = result.totalAmount,
+                        taxImpact = result.taxImpact?.let { tax ->
+                            TaxImpactData(
+                                taxType = tax.taxType,
+                                taxTypeDisplay = tax.taxTypeDisplay,
+                                gainAmount = tax.gainAmount,
+                                estimatedTax = tax.estimatedTax,
+                                holdingPeriodDays = tax.holdingPeriodDays
+                            )
+                        }
+                    )
+                    _uiState.update { it.copy(isLoading = false, preview = preview) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "Failed to preview trade"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Network error"
+                    )
+                }
+            }
+        }
+    }
+
+    fun executeTrade(totpCode: String, onResult: (Boolean) -> Unit) {
+        val state = _uiState.value
+        if (state.preview == null || portfolioId == null) {
+            onResult(false)
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+            try {
+                val order = OrderRequest(
+                    symbol = state.symbol,
+                    side = state.side.name.lowercase(),
+                    quantity = state.quantity.toIntOrNull() ?: 0,
+                    orderType = state.orderType.name.lowercase(),
+                    price = if (state.orderType == OrderType.LIMIT)
+                        state.limitPrice.toBigDecimalOrNull() else null
+                )
+
+                val request = TradeExecuteRequest(
+                    portfolioId = portfolioId!!,
+                    broker = "zerodha", // TODO: Get from connected broker
+                    orders = listOf(order),
+                    totpCode = totpCode
+                )
+
+                val response = apiService.executeTrade(request)
+                if (response.isSuccessful && response.body() != null) {
+                    val result = response.body()!!
+                    if (result.successfulOrders > 0) {
+                        _uiState.update { it.copy(isLoading = false) }
+                        onResult(true)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = "Trade execution failed"
+                            )
+                        }
+                        onResult(false)
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "Trade execution failed"
+                        )
+                    }
+                    onResult(false)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Network error"
+                    )
+                }
+                onResult(false)
+            }
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+}

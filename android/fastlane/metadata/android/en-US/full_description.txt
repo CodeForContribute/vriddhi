@@ -1,0 +1,48 @@
+Tensor Portfolio is an AI-powered investment portfolio optimization app designed specifically for Indian investors. Connect your Zerodha, Upstox, or Groww account and get personalized, tax-efficient recommendations to maximize your returns.
+
+KEY FEATURES:
+
+📊 Smart Portfolio Analysis
+• Real-time portfolio tracking with Indian market data (NSE/BSE)
+• Comprehensive risk metrics and factor exposure analysis
+• Market regime detection for optimal asset allocation
+
+🤖 AI-Powered Optimization
+• Tensor network-based portfolio optimization
+• Personalized recommendations based on your risk tolerance
+• Tax-aware rebalancing suggestions
+
+💰 Tax Intelligence
+• Automatic STCG (15%) and LTCG (10%) calculation
+• Tax-loss harvesting recommendations
+• Capital gains tax preview before executing trades
+
+🔗 Broker Integration
+• Seamless connection with Zerodha (via OAuth)
+• Seamless connection with Upstox (via OAuth)
+• CSV import support for Groww holdings
+
+🔒 Bank-Grade Security
+• Biometric authentication (Fingerprint/Face)
+• 6-digit PIN protection
+• TOTP 2FA for trade execution
+• End-to-end encryption
+
+📱 Modern Experience
+• Clean Material You design
+• Dark mode support
+• Home screen widgets for quick portfolio view
+• Real-time push notifications
+
+WHY TENSOR PORTFOLIO?
+
+Unlike generic portfolio trackers, Tensor Portfolio uses advanced AI to understand your unique financial situation and Indian tax laws. Our optimization engine considers:
+• Your risk tolerance and investment horizon
+• Indian capital gains tax implications (STCG/LTCG)
+• Market regime and factor exposures
+• Transaction costs and brokerage fees
+
+Get started today and take control of your investment portfolio!
+
+DISCLAIMER:
+Tensor Portfolio is not a registered investment advisor. The recommendations provided are for informational purposes only and should not be considered as financial advice. Always consult a qualified financial advisor before making investment decisions.

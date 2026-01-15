@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand Colors -->
+    <color name="tensor_blue">#2563EB</color>
+    <color name="tensor_blue_light">#60A5FA</color>
+    <color name="tensor_blue_dark">#1E40AF</color>
+
+    <!-- Semantic Colors -->
+    <color name="profit_green">#22C55E</color>
+    <color name="profit_green_light">#4ADE80</color>
+    <color name="loss_red">#EF4444</color>
+    <color name="loss_red_light">#F87171</color>
+    <color name="warning_orange">#F59E0B</color>
+    <color name="info_blue">#3B82F6</color>
+
+    <!-- Market Regime Colors -->
+    <color name="bull_low_vol">#22C55E</color>
+    <color name="bull_high_vol">#F59E0B</color>
+    <color name="bear_low_vol">#EAB308</color>
+    <color name="bear_high_vol">#F97316</color>
+    <color name="crisis">#EF4444</color>
+
+    <!-- Notification -->
+    <color name="notification_color">#2563EB</color>
+
+    <!-- Light Theme -->
+    <color name="light_background">#F8FAFC</color>
+    <color name="light_surface">#FFFFFF</color>
+    <color name="light_on_background">#0F172A</color>
+    <color name="light_on_surface">#0F172A</color>
+    <color name="light_surface_variant">#F1F5F9</color>
+    <color name="light_outline">#CBD5E1</color>
+
+    <!-- Dark Theme -->
+    <color name="dark_background">#0F172A</color>
+    <color name="dark_surface">#1E293B</color>
+    <color name="dark_on_background">#F1F5F9</color>
+    <color name="dark_on_surface">#F1F5F9</color>
+    <color name="dark_surface_variant">#334155</color>
+    <color name="dark_outline">#64748B</color>
+</resources>

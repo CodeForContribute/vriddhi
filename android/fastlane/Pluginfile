@@ -1,0 +1,8 @@
+# Tensor Portfolio Android Fastlane Plugins
+# https://docs.fastlane.tools/plugins/available-plugins/
+
+# Firebase App Distribution for internal/beta testing
+gem 'fastlane-plugin-firebase_app_distribution'
+
+# Version management
+gem 'fastlane-plugin-versioning_android'

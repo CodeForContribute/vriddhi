@@ -1,0 +1,252 @@
+# Tensor Portfolio iOS Fastlane Configuration
+# This file contains the fastlane configuration for iOS builds
+
+default_platform(:ios)
+
+platform :ios do
+
+  # ==================== Environment Setup ====================
+
+  before_all do
+    # Ensure the correct version of Xcode is being used
+    xcversion(version: "~> 15.0")
+  end
+
+  # ==================== Testing ====================
+
+  desc "Run unit tests"
+  lane :test do
+    scan(
+      project: "TensorPortfolio.xcodeproj",
+      scheme: "TensorPortfolio",
+      devices: ["iPhone 15 Pro"],
+      clean: true,
+      code_coverage: true,
+      output_directory: "./fastlane/test_output",
+      output_types: "html,junit"
+    )
+  end
+
+  desc "Run UI tests"
+  lane :ui_test do
+    scan(
+      project: "TensorPortfolio.xcodeproj",
+      scheme: "TensorPortfolioUITests",
+      devices: ["iPhone 15 Pro"],
+      clean: true
+    )
+  end
+
+  # ==================== Build ====================
+
+  desc "Build development version"
+  lane :build_dev do
+    gym(
+      project: "TensorPortfolio.xcodeproj",
+      scheme: "TensorPortfolio",
+      configuration: "Debug",
+      export_method: "development",
+      output_directory: "./build",
+      output_name: "TensorPortfolio-Dev"
+    )
+  end
+
+  desc "Build release version"
+  lane :build_release do
+    gym(
+      project: "TensorPortfolio.xcodeproj",
+      scheme: "TensorPortfolio",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "./build",
+      output_name: "TensorPortfolio"
+    )
+  end
+
+  # ==================== Code Signing ====================
+
+  desc "Setup code signing"
+  lane :setup_signing do
+    match(
+      type: "development",
+      readonly: true
+    )
+    match(
+      type: "appstore",
+      readonly: true
+    )
+  end
+
+  desc "Sync certificates and profiles"
+  lane :sync_code_signing do |options|
+    type = options[:type] || "development"
+
+    match(
+      type: type,
+      app_identifier: "com.tensorportfolio.ios",
+      readonly: is_ci
+    )
+  end
+
+  # ==================== Beta Distribution ====================
+
+  desc "Deploy to TestFlight"
+  lane :beta do
+    # Ensure we have the latest certificates
+    sync_code_signing(type: "appstore")
+
+    # Increment build number
+    increment_build_number(
+      build_number: Time.now.strftime("%Y%m%d%H%M")
+    )
+
+    # Build the app
+    build_release
+
+    # Upload to TestFlight
+    pilot(
+      skip_waiting_for_build_processing: true,
+      distribute_external: false,
+      notify_external_testers: false,
+      changelog: "Bug fixes and performance improvements"
+    )
+
+    # Clean up
+    clean_build_artifacts
+  end
+
+  desc "Deploy to TestFlight for external testers"
+  lane :beta_external do
+    # Ensure we have the latest certificates
+    sync_code_signing(type: "appstore")
+
+    # Increment build number
+    increment_build_number(
+      build_number: Time.now.strftime("%Y%m%d%H%M")
+    )
+
+    # Build the app
+    build_release
+
+    # Upload to TestFlight
+    pilot(
+      skip_waiting_for_build_processing: false,
+      distribute_external: true,
+      groups: ["External Testers"],
+      changelog: last_git_commit[:message]
+    )
+
+    # Notify on Slack
+    slack(
+      message: "New TestFlight build available!",
+      success: true,
+      payload: {
+        "Build Number" => get_build_number
+      }
+    ) if ENV["SLACK_URL"]
+
+    clean_build_artifacts
+  end
+
+  # ==================== App Store Release ====================
+
+  desc "Deploy to App Store"
+  lane :release do
+    # Ensure we have the latest certificates
+    sync_code_signing(type: "appstore")
+
+    # Increment version and build number
+    increment_build_number(
+      build_number: Time.now.strftime("%Y%m%d%H%M")
+    )
+
+    # Build the app
+    build_release
+
+    # Upload to App Store Connect
+    deliver(
+      submit_for_review: false,
+      automatic_release: false,
+      force: true,
+      skip_screenshots: true,
+      skip_metadata: false,
+      precheck_include_in_app_purchases: false
+    )
+
+    clean_build_artifacts
+  end
+
+  desc "Submit existing build for review"
+  lane :submit_review do
+    deliver(
+      submit_for_review: true,
+      automatic_release: true,
+      submission_information: {
+        add_id_info_limits_tracking: true,
+        add_id_info_serves_ads: false,
+        add_id_info_tracks_action: false,
+        add_id_info_tracks_install: false,
+        add_id_info_uses_idfa: false,
+        content_rights_has_rights: true,
+        content_rights_contains_third_party_content: false,
+        export_compliance_uses_encryption: false,
+        export_compliance_is_exempt: true
+      }
+    )
+  end
+
+  # ==================== Version Management ====================
+
+  desc "Bump version number"
+  lane :bump_version do |options|
+    bump_type = options[:type] || "patch"
+
+    increment_version_number(
+      bump_type: bump_type
+    )
+
+    # Commit the version bump
+    commit_version_bump(
+      message: "Bump version [skip ci]",
+      xcodeproj: "TensorPortfolio.xcodeproj"
+    )
+  end
+
+  # ==================== Screenshots ====================
+
+  desc "Capture screenshots"
+  lane :screenshots do
+    capture_screenshots(
+      workspace: "TensorPortfolio.xcworkspace",
+      scheme: "TensorPortfolioUITests",
+      devices: [
+        "iPhone 15 Pro Max",
+        "iPhone 15 Pro",
+        "iPhone SE (3rd generation)",
+        "iPad Pro (12.9-inch) (6th generation)"
+      ],
+      languages: ["en-US"],
+      output_directory: "./fastlane/screenshots",
+      clear_previous_screenshots: true
+    )
+  end
+
+  desc "Upload screenshots to App Store Connect"
+  lane :upload_screenshots do
+    deliver(
+      skip_binary_upload: true,
+      skip_metadata: true,
+      overwrite_screenshots: true
+    )
+  end
+
+  # ==================== Error Handling ====================
+
+  error do |lane, exception|
+    slack(
+      message: "Error in lane #{lane}: #{exception.message}",
+      success: false
+    ) if ENV["SLACK_URL"]
+  end
+
+end

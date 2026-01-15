@@ -1,0 +1,134 @@
+package com.tensorportfolio.core.di
+
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.tensorportfolio.core.utils.Constants
+import com.tensorportfolio.data.local.secure.BiometricAuthManager
+import com.tensorportfolio.data.local.secure.SecureStorage
+import com.tensorportfolio.data.network.ApiService
+import com.tensorportfolio.data.network.interceptors.AuthInterceptor
+import com.tensorportfolio.data.network.interceptors.CertificatePinningInterceptor
+import com.tensorportfolio.data.repositories.AuthRepositoryImpl
+import com.tensorportfolio.data.repositories.PortfolioRepositoryImpl
+import com.tensorportfolio.domain.repositories.AuthRepository
+import com.tensorportfolio.domain.repositories.PortfolioRepository
+import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
+import com.tensorportfolio.presentation.screens.dashboard.DashboardViewModel
+import com.tensorportfolio.presentation.screens.portfolio.PortfolioViewModel
+import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailViewModel
+import com.tensorportfolio.presentation.screens.trade.TradeViewModel
+import com.tensorportfolio.presentation.screens.kyc.KYCViewModel
+import com.tensorportfolio.presentation.screens.settings.SettingsViewModel
+import com.tensorportfolio.presentation.screens.optimize.OptimizationViewModel
+import com.tensorportfolio.presentation.screens.analytics.RiskAnalyticsViewModel
+import com.tensorportfolio.presentation.screens.analytics.TaxCenterViewModel
+import com.tensorportfolio.presentation.screens.broker.BrokerConnectionViewModel
+import com.tensorportfolio.presentation.screens.notifications.NotificationCenterViewModel
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import org.koin.android.ext.koin.androidContext
+import org.koin.androidx.viewmodel.dsl.viewModel
+import org.koin.dsl.module
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import java.util.concurrent.TimeUnit
+
+val appModule = module {
+    // Secure Storage
+    single { SecureStorage(androidContext()) }
+
+    // Biometric Manager
+    single { BiometricAuthManager(androidContext()) }
+
+    // SharedPreferences
+    single<android.content.SharedPreferences> {
+        androidContext().getSharedPreferences(
+            "tensor_portfolio_prefs",
+            android.content.Context.MODE_PRIVATE
+        )
+    }
+}
+
+val networkModule = module {
+    // Moshi
+    single {
+        Moshi.Builder()
+            .add(KotlinJsonAdapterFactory())
+            .build()
+    }
+
+    // Logging Interceptor (only in debug)
+    single {
+        HttpLoggingInterceptor().apply {
+            level = if (com.tensorportfolio.BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BODY
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+        }
+    }
+
+    // Auth Interceptor
+    single { AuthInterceptor(get()) }
+
+    // Certificate Pinning Interceptor
+    single { CertificatePinningInterceptor() }
+
+    // OkHttp Client
+    single {
+        OkHttpClient.Builder()
+            .connectTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .addInterceptor(get<HttpLoggingInterceptor>())
+            .addInterceptor(get<AuthInterceptor>())
+            // Certificate pinning disabled in debug for development
+            // .addInterceptor(get<CertificatePinningInterceptor>())
+            .build()
+    }
+
+    // Retrofit
+    single {
+        Retrofit.Builder()
+            .baseUrl(Constants.Api.BASE_URL)
+            .client(get())
+            .addConverterFactory(MoshiConverterFactory.create(get()))
+            .build()
+    }
+
+    // API Service
+    single { get<Retrofit>().create(ApiService::class.java) }
+}
+
+val repositoryModule = module {
+    single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
+    single<PortfolioRepository> { PortfolioRepositoryImpl(get()) }
+}
+
+val viewModelModule = module {
+    // Auth
+    viewModel { AuthViewModel(get(), get(), get()) }
+
+    // Main screens
+    viewModel { DashboardViewModel(get(), get()) }
+    viewModel { PortfolioViewModel(get()) }
+    viewModel { HoldingDetailViewModel(get()) }
+    viewModel { TradeViewModel(get()) }
+
+    // KYC
+    viewModel { KYCViewModel(get()) }
+
+    // Settings
+    viewModel { SettingsViewModel(get(), get()) }
+
+    // Optimization & Analytics
+    viewModel { OptimizationViewModel(get()) }
+    viewModel { RiskAnalyticsViewModel(get()) }
+    viewModel { TaxCenterViewModel(get()) }
+
+    // Broker
+    viewModel { BrokerConnectionViewModel(get()) }
+
+    // Notifications
+    viewModel { NotificationCenterViewModel() }
+}
