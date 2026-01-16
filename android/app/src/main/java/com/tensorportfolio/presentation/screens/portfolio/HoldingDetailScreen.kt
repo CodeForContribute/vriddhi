@@ -249,7 +249,7 @@ private fun HoldingHeaderCard(holding: Holding) {
                 }
             }
 
-            HorizontalDivider()
+            Divider()
 
             // Value Summary
             Row(
@@ -262,7 +262,7 @@ private fun HoldingHeaderCard(holding: Holding) {
                 MetricItem("Current", currentValue.formatIndianCurrency(compact = true))
             }
 
-            HorizontalDivider()
+            Divider()
 
             // P&L
             Row(

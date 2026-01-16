@@ -93,7 +93,7 @@ if [ "$cygwin" = "true" ] ; then
 fi
 
 # Split up the JVM_OPTS And GRADLE_OPTS values into an array
-DEFAULT_JVM_OPTS='"-Xmx64m" "-Xms64m"'
+DEFAULT_JVM_OPTS='-Xmx64m -Xms64m'
 
 exec "$JAVACMD" $DEFAULT_JVM_OPTS $JAVA_OPTS $GRADLE_OPTS \
   -classpath "$CLASSPATH" \

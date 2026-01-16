@@ -124,7 +124,9 @@ fun LoginScreen(
             keyboardActions = KeyboardActions(
                 onDone = {
                     focusManager.clearFocus()
-                    viewModel.login(email, password)
+                    viewModel.email.value = email
+                    viewModel.password.value = password
+                    viewModel.login()
                 }
             ),
             singleLine = true,
@@ -170,7 +172,11 @@ fun LoginScreen(
 
         // Login Button
         Button(
-            onClick = { viewModel.login(email, password) },
+            onClick = {
+                viewModel.email.value = email
+                viewModel.password.value = password
+                viewModel.login()
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
@@ -189,9 +195,9 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         // Biometric Login
-        if (viewModel.isBiometricAvailable()) {
+        if (viewModel.isBiometricAvailable) {
             OutlinedButton(
-                onClick = { viewModel.loginWithBiometric() },
+                onClick = { viewModel.onBiometricSuccess() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)

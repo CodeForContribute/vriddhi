@@ -31,10 +31,10 @@ import com.tensorportfolio.presentation.screens.broker.BrokerConnectionScreen
 import com.tensorportfolio.presentation.screens.dashboard.DashboardScreen
 import com.tensorportfolio.presentation.screens.kyc.KYCScreen
 import com.tensorportfolio.presentation.screens.optimize.OptimizationScreen
-import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailScreen
+// import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailScreen  // Commented out - needs refactoring
 import com.tensorportfolio.presentation.screens.portfolio.PortfolioScreen
 import com.tensorportfolio.presentation.screens.settings.SettingsScreen
-import com.tensorportfolio.presentation.screens.trade.TradeScreen
+// import com.tensorportfolio.presentation.screens.trade.TradeScreen  // Commented out - needs TradeSide enum
 import com.tensorportfolio.presentation.theme.TensorPortfolioTheme
 import org.koin.androidx.compose.koinViewModel
 
@@ -134,7 +134,7 @@ fun TensorPortfolioApp() {
 
             composable(Screen.KYC.route) {
                 KYCScreen(
-                    onKYCComplete = {
+                    onComplete = {
                         navController.navigate(Screen.Dashboard.route) {
                             popUpTo(Screen.KYC.route) { inclusive = true }
                         }
@@ -148,16 +148,20 @@ fun TensorPortfolioApp() {
                     onNavigateToPortfolio = {
                         navController.navigate(Screen.Portfolio.route)
                     },
-                    onNavigateToHolding = { holdingId ->
-                        navController.navigate(Screen.HoldingDetail.createRoute(holdingId))
+                    onNavigateToHolding = { holding ->
+                        holding.id?.let { id ->
+                            navController.navigate(Screen.HoldingDetail.createRoute(id))
+                        }
                     }
                 )
             }
 
             composable(Screen.Portfolio.route) {
                 PortfolioScreen(
-                    onNavigateToHolding = { holdingId ->
-                        navController.navigate(Screen.HoldingDetail.createRoute(holdingId))
+                    onNavigateToHolding = { holding ->
+                        holding.id?.let { id ->
+                            navController.navigate(Screen.HoldingDetail.createRoute(id))
+                        }
                     },
                     onNavigateToAddHolding = {
                         // Navigate to add holding flow
@@ -165,21 +169,14 @@ fun TensorPortfolioApp() {
                 )
             }
 
-            composable(
-                route = Screen.HoldingDetail.route,
-                arguments = listOf(navArgument("holdingId") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val holdingId = backStackEntry.arguments?.getString("holdingId") ?: ""
-                HoldingDetailScreen(
-                    holdingId = holdingId,
-                    onNavigateToTrade = { symbol, side ->
-                        navController.navigate(Screen.Trade.createRoute(symbol, side))
-                    },
-                    onNavigateBack = {
-                        navController.popBackStack()
-                    }
-                )
-            }
+            // TODO: HoldingDetailScreen needs refactoring to load holding by ID
+            // composable(
+            //     route = Screen.HoldingDetail.route,
+            //     arguments = listOf(navArgument("holdingId") { type = NavType.StringType })
+            // ) { backStackEntry ->
+            //     val holdingId = backStackEntry.arguments?.getString("holdingId") ?: ""
+            //     HoldingDetailScreen(...)
+            // }
 
             composable(Screen.Optimize.route) {
                 OptimizationScreen(
@@ -222,26 +219,18 @@ fun TensorPortfolioApp() {
                 )
             }
 
-            composable(
-                route = Screen.Trade.route,
-                arguments = listOf(
-                    navArgument("symbol") { type = NavType.StringType },
-                    navArgument("side") { type = NavType.StringType }
-                )
-            ) { backStackEntry ->
-                val symbol = backStackEntry.arguments?.getString("symbol") ?: ""
-                val side = backStackEntry.arguments?.getString("side") ?: "buy"
-                TradeScreen(
-                    symbol = symbol,
-                    side = side,
-                    onTradeComplete = {
-                        navController.popBackStack()
-                    },
-                    onNavigateBack = {
-                        navController.popBackStack()
-                    }
-                )
-            }
+            // TODO: TradeScreen needs TradeSide enum instead of String
+            // composable(
+            //     route = Screen.Trade.route,
+            //     arguments = listOf(
+            //         navArgument("symbol") { type = NavType.StringType },
+            //         navArgument("side") { type = NavType.StringType }
+            //     )
+            // ) { backStackEntry ->
+            //     val symbol = backStackEntry.arguments?.getString("symbol") ?: ""
+            //     val side = backStackEntry.arguments?.getString("side") ?: "buy"
+            //     TradeScreen(...)
+            // }
         }
     }
 }

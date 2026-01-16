@@ -14,13 +14,3 @@ interface AuthRepository {
     fun isAuthenticated(): Boolean
     fun getAccessToken(): String?
 }
-
-interface PortfolioRepository {
-    suspend fun getPortfolios(): Result<List<Portfolio>>
-    suspend fun getPortfolio(portfolioId: String): Result<Portfolio>
-    suspend fun createPortfolio(name: String, description: String?, riskTolerance: String): Result<Portfolio>
-    suspend fun getHoldings(portfolioId: String): Result<List<Holding>>
-    suspend fun getPortfolioSummary(portfolioId: String): Result<PortfolioSummary>
-    suspend fun getMarketRegime(): Result<MarketRegimeResponse>
-    suspend fun getTaxLots(holdingId: String): Result<List<TaxLot>>
-}

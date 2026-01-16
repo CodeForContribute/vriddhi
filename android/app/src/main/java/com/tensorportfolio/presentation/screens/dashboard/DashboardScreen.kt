@@ -360,7 +360,7 @@ private fun PortfolioSummaryCard(summary: PortfolioSummaryData) {
                 )
             }
 
-            HorizontalDivider()
+            Divider()
 
             // P&L Row
             Row(
@@ -372,7 +372,12 @@ private fun PortfolioSummaryCard(summary: PortfolioSummaryData) {
                     value = summary.totalPnl,
                     percentage = summary.totalPnlPercent
                 )
-                VerticalDivider(modifier = Modifier.height(50.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(50.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                )
                 PnLItem(
                     title = "Today's P&L",
                     value = summary.dayPnl,
@@ -380,7 +385,7 @@ private fun PortfolioSummaryCard(summary: PortfolioSummaryData) {
                 )
             }
 
-            HorizontalDivider()
+            Divider()
 
             // Stats Row
             Row(
@@ -394,7 +399,7 @@ private fun PortfolioSummaryCard(summary: PortfolioSummaryData) {
 
             // Top Gainer/Loser
             if (summary.topGainer != null || summary.topLoser != null) {
-                HorizontalDivider()
+                Divider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -517,7 +522,7 @@ private fun PortfolioSummaryCardSkeleton() {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             ShimmerBox(modifier = Modifier.fillMaxWidth().height(60.dp))
-            HorizontalDivider()
+            Divider()
             Row(modifier = Modifier.fillMaxWidth()) {
                 ShimmerBox(modifier = Modifier.weight(1f).height(50.dp))
                 Spacer(modifier = Modifier.width(16.dp))

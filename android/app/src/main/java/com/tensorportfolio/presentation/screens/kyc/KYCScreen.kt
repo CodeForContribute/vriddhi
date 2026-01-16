@@ -554,14 +554,14 @@ private fun KYCCompleteStep(onContinue: () -> Unit) {
                     status = "Verified",
                     isVerified = true
                 )
-                HorizontalDivider()
+                Divider()
                 KYCStatusRow(
                     icon = Icons.Default.Phone,
                     title = "Phone",
                     status = "Verified",
                     isVerified = true
                 )
-                HorizontalDivider()
+                Divider()
                 KYCStatusRow(
                     icon = Icons.Default.CreditCard,
                     title = "PAN",

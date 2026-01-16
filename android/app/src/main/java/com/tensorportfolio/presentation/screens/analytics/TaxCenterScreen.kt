@@ -277,7 +277,7 @@ fun TaxTypeCard(
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Divider(modifier = Modifier.padding(vertical = 4.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -500,7 +500,7 @@ fun RealizedGainsSection(gains: List<RealizedGain>) {
 
                     gains.take(5).forEach { gain ->
                         RealizedGainRow(gain = gain)
-                        HorizontalDivider()
+                        Divider()
                     }
 
                     if (gains.size > 5) {

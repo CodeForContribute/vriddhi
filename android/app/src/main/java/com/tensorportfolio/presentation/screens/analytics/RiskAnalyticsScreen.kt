@@ -354,7 +354,7 @@ fun StressTestSection(results: List<StressTestResult>) {
 
                     results.forEach { result ->
                         StressTestRow(result = result)
-                        HorizontalDivider()
+                        Divider()
                     }
                 }
             }

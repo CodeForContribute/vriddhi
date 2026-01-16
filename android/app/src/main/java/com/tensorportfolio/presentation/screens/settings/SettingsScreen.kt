@@ -69,7 +69,7 @@ fun SettingsScreen(
                         Column {
                             uiState.connectedBrokers.forEach { broker ->
                                 BrokerRow(broker = broker)
-                                HorizontalDivider()
+                                Divider()
                             }
 
                             Row(
@@ -112,7 +112,7 @@ fun SettingsScreen(
                                 onCheckedChange = { viewModel.toggleBiometric(it) }
                             )
 
-                            HorizontalDivider()
+                            Divider()
 
                             // PIN
                             SettingsClickableRow(
@@ -123,7 +123,7 @@ fun SettingsScreen(
                                 onClick = { showPINSetup = true }
                             )
 
-                            HorizontalDivider()
+                            Divider()
 
                             // 2FA
                             SettingsClickableRow(
@@ -162,7 +162,7 @@ fun SettingsScreen(
                             )
 
                             if (uiState.pushNotificationsEnabled) {
-                                HorizontalDivider()
+                                Divider()
 
                                 SettingsToggleRow(
                                     title = "Trade Confirmations",
@@ -170,7 +170,7 @@ fun SettingsScreen(
                                     onCheckedChange = { viewModel.toggleTradeNotifications(it) }
                                 )
 
-                                HorizontalDivider()
+                                Divider()
 
                                 SettingsToggleRow(
                                     title = "Price Alerts",
@@ -178,7 +178,7 @@ fun SettingsScreen(
                                     onCheckedChange = { viewModel.togglePriceAlerts(it) }
                                 )
 
-                                HorizontalDivider()
+                                Divider()
 
                                 SettingsToggleRow(
                                     title = "Market Updates",
@@ -186,7 +186,7 @@ fun SettingsScreen(
                                     onCheckedChange = { viewModel.toggleMarketUpdates(it) }
                                 )
 
-                                HorizontalDivider()
+                                Divider()
 
                                 SettingsToggleRow(
                                     title = "Tax Reminders",
@@ -214,7 +214,7 @@ fun SettingsScreen(
                                 onClick = { showThemeDialog = true }
                             )
 
-                            HorizontalDivider()
+                            Divider()
 
                             SettingsClickableRow(
                                 icon = Icons.Default.Numbers,
@@ -242,7 +242,7 @@ fun SettingsScreen(
                                 onClick = { /* Navigate */ }
                             )
 
-                            HorizontalDivider()
+                            Divider()
 
                             SettingsClickableRow(
                                 icon = Icons.Default.Description,
@@ -250,7 +250,7 @@ fun SettingsScreen(
                                 onClick = { /* Navigate */ }
                             )
 
-                            HorizontalDivider()
+                            Divider()
 
                             SettingsClickableRow(
                                 icon = Icons.Default.Download,
@@ -283,7 +283,7 @@ fun SettingsScreen(
                                 )
                             }
 
-                            HorizontalDivider()
+                            Divider()
 
                             Row(
                                 modifier = Modifier
@@ -298,7 +298,7 @@ fun SettingsScreen(
                                 )
                             }
 
-                            HorizontalDivider()
+                            Divider()
 
                             SettingsClickableRow(
                                 title = "Open Source Licenses",
@@ -832,7 +832,7 @@ fun TOTPSetupDialog(
                         fontWeight = FontWeight.Medium
                     )
 
-                    HorizontalDivider()
+                    Divider()
 
                     OutlinedTextField(
                         value = verificationCode,

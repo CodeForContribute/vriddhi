@@ -23,7 +23,6 @@ import com.tensorportfolio.presentation.screens.optimize.OptimizationViewModel
 import com.tensorportfolio.presentation.screens.analytics.RiskAnalyticsViewModel
 import com.tensorportfolio.presentation.screens.analytics.TaxCenterViewModel
 import com.tensorportfolio.presentation.screens.broker.BrokerConnectionViewModel
-import com.tensorportfolio.presentation.screens.notifications.NotificationCenterViewModel
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
@@ -111,7 +110,7 @@ val viewModelModule = module {
 
     // Main screens
     viewModel { DashboardViewModel(get(), get(), get()) }  // PortfolioRepository, SharedPreferences, ApiService
-    viewModel { PortfolioViewModel(get()) }
+    viewModel { PortfolioViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
     viewModel { HoldingDetailViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
     viewModel { TradeViewModel(get(), get()) }  // ApiService, SharedPreferences
 
@@ -119,16 +118,13 @@ val viewModelModule = module {
     viewModel { KYCViewModel(get()) }
 
     // Settings
-    viewModel { SettingsViewModel(get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), androidContext()) }  // ApiService, SharedPreferences, Context
 
     // Optimization & Analytics
-    viewModel { OptimizationViewModel(get()) }
-    viewModel { RiskAnalyticsViewModel(get()) }
-    viewModel { TaxCenterViewModel(get()) }
+    viewModel { OptimizationViewModel(get(), get()) }  // ApiService, SharedPreferences
+    viewModel { RiskAnalyticsViewModel(get(), get()) }  // ApiService, SharedPreferences
+    viewModel { TaxCenterViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // Broker
     viewModel { BrokerConnectionViewModel(get()) }
-
-    // Notifications
-    viewModel { NotificationCenterViewModel() }
 }

@@ -119,7 +119,7 @@ fun TradeScreen(
                 dayChangePercent = uiState.dayChangePercent
             )
 
-            HorizontalDivider()
+            Divider()
 
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -406,7 +406,7 @@ private fun TradePreviewCard(preview: TradePreviewData) {
 
             PreviewRow("Trade Value", preview.tradeValue.formatIndianCurrency())
 
-            HorizontalDivider()
+            Divider()
 
             PreviewRow("Brokerage", preview.brokerage.formatIndianCurrency())
             PreviewRow("STT", preview.stt.formatIndianCurrency())
@@ -415,7 +415,7 @@ private fun TradePreviewCard(preview: TradePreviewData) {
             PreviewRow("Stamp Duty", preview.stampDuty.formatIndianCurrency())
             PreviewRow("SEBI Fees", preview.sebiFees.formatIndianCurrency())
 
-            HorizontalDivider()
+            Divider()
 
             PreviewRow(
                 "Total Charges",
@@ -423,7 +423,7 @@ private fun TradePreviewCard(preview: TradePreviewData) {
                 isBold = true
             )
 
-            HorizontalDivider()
+            Divider()
 
             PreviewRow(
                 "Total Amount",
