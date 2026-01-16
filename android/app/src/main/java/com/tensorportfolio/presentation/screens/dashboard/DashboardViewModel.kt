@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
+import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.domain.entities.Holding
 import com.tensorportfolio.domain.entities.Portfolio
 import com.tensorportfolio.domain.repositories.PortfolioRepository
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.time.format.DateTimeFormatter
 
 data class DashboardUiState(
     val isLoading: Boolean = false,
@@ -30,7 +32,8 @@ data class DashboardUiState(
 
 class DashboardViewModel(
     private val portfolioRepository: PortfolioRepository,
-    private val sharedPreferences: SharedPreferences
+    private val sharedPreferences: SharedPreferences,
+    private val apiService: ApiService
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -162,8 +165,27 @@ class DashboardViewModel(
     }
 
     private suspend fun loadRecentNotifications() {
-        // TODO: Implement notification repository
-        // For now, set empty list
-        _uiState.update { it.copy(recentNotifications = emptyList()) }
+        try {
+            val response = apiService.getNotifications(page = 1, pageSize = 5, unreadOnly = false)
+            if (response.isSuccessful && response.body() != null) {
+                val notificationList = response.body()!!
+                val notifications = notificationList.notifications.map { notification ->
+                    AppNotificationData(
+                        id = notification.id,
+                        title = notification.title,
+                        body = notification.body,
+                        type = notification.notificationType,
+                        isRead = notification.isRead,
+                        createdAt = notification.createdAt.atZone(java.time.ZoneId.systemDefault())
+                            .format(DateTimeFormatter.ofPattern("MMM dd, HH:mm"))
+                    )
+                }
+                _uiState.update { it.copy(recentNotifications = notifications) }
+            }
+        } catch (e: Exception) {
+            // If notification loading fails, leave the list empty
+            // This is non-critical so we don't show an error
+            _uiState.update { it.copy(recentNotifications = emptyList()) }
+        }
     }
 }

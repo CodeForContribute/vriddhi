@@ -1,7 +1,9 @@
 package com.tensorportfolio.presentation.screens.portfolio
 
+import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tensorportfolio.core.utils.Constants
 import com.tensorportfolio.domain.entities.TaxLot
 import com.tensorportfolio.domain.repositories.PortfolioRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,13 +25,17 @@ data class HoldingDetailUiState(
 )
 
 class HoldingDetailViewModel(
-    private val portfolioRepository: PortfolioRepository
+    private val portfolioRepository: PortfolioRepository,
+    private val sharedPreferences: SharedPreferences
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HoldingDetailUiState())
     val uiState: StateFlow<HoldingDetailUiState> = _uiState.asStateFlow()
 
-    fun loadHoldingDetails(holdingId: String) {
+    private var currentSymbol: String? = null
+
+    fun loadHoldingDetails(holdingId: String, symbol: String? = null) {
+        currentSymbol = symbol
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
 
@@ -72,8 +78,29 @@ class HoldingDetailViewModel(
     }
 
     private suspend fun loadMetrics(holdingId: String) {
-        // TODO: Load portfolio weight from API
-        // For now, set a placeholder
-        _uiState.update { it.copy(portfolioWeight = BigDecimal("10.5")) }
+        // Load portfolio weight from holdings API
+        val portfolioId = sharedPreferences.getString(
+            Constants.SharedPrefs.ACTIVE_PORTFOLIO_ID,
+            null
+        ) ?: return
+
+        val result = portfolioRepository.getHoldings(portfolioId)
+        result.fold(
+            onSuccess = { holdings ->
+                // Find the holding by ID or symbol to get its weight
+                val holding = holdings.find { it.id == holdingId || it.symbol == currentSymbol }
+                holding?.let { h ->
+                    _uiState.update { state ->
+                        state.copy(
+                            portfolioWeight = h.currentWeight,
+                            dayPnl = h.dayChange?.let { change ->
+                                h.quantity * change
+                            }
+                        )
+                    }
+                }
+            },
+            onFailure = { /* Weight will remain null if API fails */ }
+        )
     }
 }

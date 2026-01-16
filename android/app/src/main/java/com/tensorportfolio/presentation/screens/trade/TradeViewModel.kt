@@ -28,7 +28,8 @@ data class TradeUiState(
     val maxQuantity: BigDecimal? = null,
     val preview: TradePreviewData? = null,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val connectedBroker: String? = null
 ) {
     val isValidOrder: Boolean
         get() {
@@ -75,6 +76,28 @@ class TradeViewModel(
         // Load quote if not provided
         if (holding?.currentPrice == null) {
             loadQuote(symbol)
+        }
+
+        // Load connected broker
+        loadConnectedBroker()
+    }
+
+    private fun loadConnectedBroker() {
+        viewModelScope.launch {
+            try {
+                val response = apiService.getConnectedBrokers()
+                if (response.isSuccessful && response.body() != null) {
+                    val brokers = response.body()!!.brokers
+                    // Find the first active broker connection
+                    val activeBroker = brokers.firstOrNull { it.isActive }
+                    _uiState.update {
+                        it.copy(connectedBroker = activeBroker?.type)
+                    }
+                }
+            } catch (e: Exception) {
+                // If we can't get connected broker, leave it null
+                // Trade execution will show an error if no broker is connected
+            }
         }
     }
 
@@ -179,6 +202,16 @@ class TradeViewModel(
             return
         }
 
+        // Ensure we have a connected broker
+        val broker = state.connectedBroker
+        if (broker == null) {
+            _uiState.update {
+                it.copy(errorMessage = "No broker connected. Please connect a broker first.")
+            }
+            onResult(false)
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
 
@@ -194,7 +227,7 @@ class TradeViewModel(
 
                 val request = TradeExecuteRequest(
                     portfolioId = portfolioId!!,
-                    broker = "zerodha", // TODO: Get from connected broker
+                    broker = broker,
                     orders = listOf(order),
                     totpCode = totpCode
                 )

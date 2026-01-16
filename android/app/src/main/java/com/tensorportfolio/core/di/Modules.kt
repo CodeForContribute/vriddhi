@@ -110,10 +110,10 @@ val viewModelModule = module {
     viewModel { AuthViewModel(get(), get(), get()) }
 
     // Main screens
-    viewModel { DashboardViewModel(get(), get()) }
+    viewModel { DashboardViewModel(get(), get(), get()) }  // PortfolioRepository, SharedPreferences, ApiService
     viewModel { PortfolioViewModel(get()) }
-    viewModel { HoldingDetailViewModel(get()) }
-    viewModel { TradeViewModel(get()) }
+    viewModel { HoldingDetailViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
+    viewModel { TradeViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // KYC
     viewModel { KYCViewModel(get()) }
