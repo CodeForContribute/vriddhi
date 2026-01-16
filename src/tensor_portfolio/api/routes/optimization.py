@@ -7,13 +7,19 @@ Handles optimization job submission, status tracking, and results retrieval.
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
+import json
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.data.models import Portfolio, OptimizationJob
+from tensor_portfolio.workers.optimization import run_optimization, run_backtest
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -147,7 +153,7 @@ class BacktestResult(BaseModel):
 @router.post("/", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def start_optimization(
     request: OptimizationRequest,
-    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -155,6 +161,8 @@ async def start_optimization(
 
     Returns immediately with job ID. Use GET /optimize/{job_id} to check status.
     """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
     logger.info(
         "optimization_requested",
         portfolio_id=request.portfolio_id,
@@ -163,14 +171,60 @@ async def start_optimization(
         bond_dimension=request.bond_dimension,
     )
 
-    # TODO: Validate portfolio exists and belongs to user
-    # TODO: Create optimization job in database
-    # TODO: Queue Celery task
+    # Validate portfolio exists and belongs to user
+    try:
+        portfolio_uuid = UUID(request.portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
 
-    job_id = "opt-job-" + str(hash(request.portfolio_id))[:8]
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_uuid,
+            Portfolio.user_id == UUID(user_id),
+        )
+    )
+    portfolio = result.scalar_one_or_none()
 
-    # Add background task (placeholder)
-    # background_tasks.add_task(run_optimization, job_id, request)
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Create optimization job in database
+    job_id = str(uuid4())
+    job = OptimizationJob(
+        id=UUID(job_id),
+        portfolio_id=portfolio_uuid,
+        user_id=UUID(user_id),
+        status="pending",
+        method="mps" if request.bond_dimension else "mean_variance",
+        parameters=json.dumps({
+            "risk_aversion": float(request.risk_aversion),
+            "tax_aware": request.tax_aware,
+            "bond_dimension": request.bond_dimension,
+            "regime_aware": request.regime_aware,
+            "constraints": request.constraints.model_dump() if request.constraints else None,
+        }),
+    )
+    db.add(job)
+    await db.flush()
+
+    # Queue Celery task
+    run_optimization.delay(
+        job_id=job_id,
+        portfolio_id=request.portfolio_id,
+        user_id=user_id,
+        method="mps" if request.bond_dimension else "mean_variance",
+        risk_aversion=float(request.risk_aversion),
+        constraints=request.constraints.model_dump() if request.constraints else None,
+        mps_params={"bond_dimension": request.bond_dimension} if request.bond_dimension else None,
+    )
+
+    logger.info("optimization_job_created", job_id=job_id, portfolio_id=request.portfolio_id)
 
     return OptimizationResponse(
         job_id=job_id,
@@ -185,36 +239,162 @@ async def start_optimization(
 @router.get("/{job_id}", response_model=OptimizationResult)
 async def get_optimization_result(
     job_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
     Get optimization job status and results.
     """
-    # TODO: Fetch from database
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Optimization job not found",
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Fetch job from database
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID format",
+        )
+
+    result = await db.execute(
+        select(OptimizationJob).where(
+            OptimizationJob.id == job_uuid,
+            OptimizationJob.user_id == UUID(user_id),
+        )
+    )
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Optimization job not found",
+        )
+
+    # Parse result if completed
+    recommended_weights = []
+    expected_return = Decimal("0")
+    expected_volatility = Decimal("0")
+    sharpe_ratio = Decimal("0")
+    cvar_95 = None
+    estimated_tax_cost = None
+    tax_savings = None
+    bond_dim = 32
+    num_sweeps = 0
+    convergence_achieved = False
+    truncation_error = None
+    duration_seconds = None
+
+    if job.result and job.status == "completed":
+        result_data = json.loads(job.result) if isinstance(job.result, str) else job.result
+
+        # Extract weights
+        weights = result_data.get("weights", {})
+        for symbol, weight in weights.items():
+            recommended_weights.append(
+                RecommendedWeight(
+                    symbol=symbol,
+                    security_id="",
+                    current_weight=Decimal("0"),
+                    target_weight=Decimal(str(round(weight, 4))),
+                    change=Decimal("0"),
+                )
+            )
+
+        # Extract metrics
+        optimized = result_data.get("optimized_metrics", {})
+        expected_return = Decimal(str(optimized.get("expected_return", 0)))
+        expected_volatility = Decimal(str(optimized.get("volatility", 0)))
+        sharpe_ratio = Decimal(str(optimized.get("sharpe_ratio", 0)))
+        cvar_95 = Decimal(str(optimized.get("cvar_95", 0))) if optimized.get("cvar_95") else None
+
+        # Extract convergence info
+        conv_info = result_data.get("convergence_info", {})
+        num_sweeps = conv_info.get("sweeps", 0)
+        convergence_achieved = conv_info.get("converged", False)
+
+    # Parse parameters
+    params = json.loads(job.parameters) if job.parameters else {}
+    bond_dim = params.get("bond_dimension", 32)
+
+    return OptimizationResult(
+        job_id=job_id,
+        status=job.status,
+        portfolio_id=str(job.portfolio_id),
+        expected_return=expected_return,
+        expected_volatility=expected_volatility,
+        sharpe_ratio=sharpe_ratio,
+        cvar_95=cvar_95,
+        estimated_tax_cost=estimated_tax_cost,
+        tax_savings_vs_naive=tax_savings,
+        bond_dimension=bond_dim,
+        num_sweeps=num_sweeps,
+        convergence_achieved=convergence_achieved,
+        truncation_error=truncation_error,
+        recommended_weights=recommended_weights,
+        duration_seconds=duration_seconds,
+        completed_at=job.completed_at,
     )
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_optimization(
     job_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
     Cancel a pending or running optimization job.
     """
-    logger.info("optimization_cancelled", job_id=job_id)
+    user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Cancel Celery task
+    # Fetch job from database
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID format",
+        )
+
+    result = await db.execute(
+        select(OptimizationJob).where(
+            OptimizationJob.id == job_uuid,
+            OptimizationJob.user_id == UUID(user_id),
+        )
+    )
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Optimization job not found",
+        )
+
+    if job.status in ("completed", "failed"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot cancel job with status: {job.status}",
+        )
+
+    # Update job status to cancelled
+    job.status = "cancelled"
+    job.completed_at = datetime.utcnow()
+    job.error = "Cancelled by user"
+    await db.flush()
+
+    # Revoke Celery task if running
+    from tensor_portfolio.workers.celery_app import celery_app
+    celery_app.control.revoke(job_id, terminate=True)
+
+    logger.info("optimization_cancelled", job_id=job_id, user_id=user_id)
+
     return None
 
 
 @router.post("/backtest", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def start_backtest(
     request: BacktestRequest,
-    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -222,6 +402,31 @@ async def start_backtest(
 
     Tests the optimization strategy on historical data.
     """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Validate portfolio exists and belongs to user
+    try:
+        portfolio_uuid = UUID(request.portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_uuid,
+            Portfolio.user_id == UUID(user_id),
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
     logger.info(
         "backtest_requested",
         portfolio_id=request.portfolio_id,
@@ -230,7 +435,35 @@ async def start_backtest(
         rebalance_frequency=request.rebalance_frequency,
     )
 
-    job_id = "backtest-" + str(hash(request.portfolio_id))[:8]
+    # Create backtest job in database
+    job_id = str(uuid4())
+    job = OptimizationJob(
+        id=UUID(job_id),
+        portfolio_id=portfolio_uuid,
+        user_id=UUID(user_id),
+        status="pending",
+        method="backtest",
+        parameters=json.dumps({
+            "start_date": request.start_date,
+            "end_date": request.end_date,
+            "rebalance_frequency": request.rebalance_frequency,
+            "tax_aware": request.tax_aware,
+            "risk_aversion": float(request.risk_aversion),
+        }),
+    )
+    db.add(job)
+    await db.flush()
+
+    # Queue Celery task
+    run_backtest.delay(
+        job_id=job_id,
+        user_id=user_id,
+        start_date=request.start_date,
+        end_date=request.end_date,
+        initial_weights={},  # Will be loaded from portfolio
+        method="mps",
+        rebalance_frequency=request.rebalance_frequency,
+    )
 
     return OptimizationResponse(
         job_id=job_id,
@@ -245,14 +478,67 @@ async def start_backtest(
 @router.get("/backtest/{job_id}", response_model=BacktestResult)
 async def get_backtest_result(
     job_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
     Get backtest job results.
     """
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Backtest job not found",
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Fetch job from database
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID format",
+        )
+
+    result = await db.execute(
+        select(OptimizationJob).where(
+            OptimizationJob.id == job_uuid,
+            OptimizationJob.user_id == UUID(user_id),
+            OptimizationJob.method == "backtest",
+        )
+    )
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Backtest job not found",
+        )
+
+    if job.status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Backtest job status: {job.status}. Results available when completed.",
+        )
+
+    # Parse result
+    result_data = json.loads(job.result) if isinstance(job.result, str) else (job.result or {})
+
+    return BacktestResult(
+        job_id=job_id,
+        portfolio_id=str(job.portfolio_id),
+        total_return=Decimal(str(result_data.get("total_return", 0))),
+        annualized_return=Decimal(str(result_data.get("annualized_return", 0))),
+        volatility=Decimal(str(result_data.get("volatility", 0))),
+        sharpe_ratio=Decimal(str(result_data.get("sharpe_ratio", 0))),
+        sortino_ratio=Decimal(str(result_data.get("sortino_ratio", 0))),
+        max_drawdown=Decimal(str(result_data.get("max_drawdown", 0))),
+        calmar_ratio=Decimal(str(result_data.get("calmar_ratio", 0))),
+        benchmark_return=None,
+        alpha=None,
+        beta=None,
+        total_tax_paid=Decimal(str(result_data.get("total_tax_paid", 0))),
+        tax_efficiency=Decimal(str(result_data.get("tax_efficiency", 0))),
+        total_trades=result_data.get("total_trades", 0),
+        turnover=Decimal(str(result_data.get("turnover", 0))),
+        dates=[],
+        portfolio_values=[],
+        benchmark_values=None,
     )
 
 

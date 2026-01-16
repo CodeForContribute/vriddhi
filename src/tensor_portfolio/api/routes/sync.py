@@ -8,11 +8,15 @@ Endpoints for syncing portfolio data with external sources:
 """
 
 from typing import Optional
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
 from tensor_portfolio.api.schemas.sync import (
     SyncHistoryItem,
     SyncHistoryResponse,
@@ -24,6 +28,7 @@ from tensor_portfolio.api.schemas.sync import (
     SyncType,
 )
 from tensor_portfolio.services.sync_service import SyncService
+from tensor_portfolio.data.models import Portfolio
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -41,6 +46,53 @@ def get_sync_service() -> SyncService:
     return _sync_service
 
 
+async def verify_portfolio_ownership(
+    portfolio_id: str,
+    user_id: str,
+    db: AsyncSession,
+) -> Portfolio:
+    """
+    Verify that the user owns the portfolio.
+
+    Args:
+        portfolio_id: The portfolio ID
+        user_id: The user ID
+        db: Database session
+
+    Returns:
+        Portfolio if ownership verified
+
+    Raises:
+        HTTPException: If portfolio not found or user doesn't own it
+    """
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
+
+    result = await db.execute(
+        select(Portfolio).where(Portfolio.id == portfolio_uuid)
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    if str(portfolio.user_id) != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this portfolio",
+        )
+
+    return portfolio
+
+
 @router.post(
     "/trigger",
     response_model=SyncProgressResponse,
@@ -52,6 +104,7 @@ async def trigger_sync(
     request: SyncTriggerRequest,
     current_user: dict = Depends(get_current_user),
     sync_service: SyncService = Depends(get_sync_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Trigger a sync operation for a portfolio.
@@ -78,8 +131,12 @@ async def trigger_sync(
         user_id=current_user.get("user_id"),
     )
 
-    # TODO: Verify user owns the portfolio
-    # In production, check portfolio ownership
+    # Verify user owns the portfolio
+    await verify_portfolio_ownership(
+        request.portfolio_id,
+        current_user.get("user_id"),
+        db,
+    )
 
     progress = await sync_service.trigger_sync(
         portfolio_id=request.portfolio_id,
@@ -101,6 +158,7 @@ async def get_sync_status(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
     sync_service: SyncService = Depends(get_sync_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get the sync status for a portfolio.
@@ -123,10 +181,15 @@ async def get_sync_status(
         user_id=current_user.get("user_id"),
     )
 
-    # TODO: Verify user owns the portfolio
+    # Verify user owns the portfolio
+    await verify_portfolio_ownership(
+        portfolio_id,
+        current_user.get("user_id"),
+        db,
+    )
 
-    status = await sync_service.get_sync_status(portfolio_id)
-    return status
+    sync_status = await sync_service.get_sync_status(portfolio_id)
+    return sync_status
 
 
 @router.get(

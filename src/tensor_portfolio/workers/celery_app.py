@@ -19,8 +19,8 @@ settings = get_settings()
 # Create Celery app
 celery_app = Celery(
     "tensor_portfolio",
-    broker=settings.redis_url,
-    backend=settings.redis_url,
+    broker=settings.redis.url,
+    backend=settings.redis.url,
     include=[
         "tensor_portfolio.workers.optimization",
         "tensor_portfolio.workers.data_sync",
@@ -181,9 +181,10 @@ celery_app.Task = LoggedTask
 @celery_app.task(name="health_check")
 def health_check():
     """Health check task for monitoring."""
+    redis_url = settings.redis.url
     return {
         "status": "healthy",
-        "broker": settings.redis_url.split("@")[-1] if "@" in settings.redis_url else settings.redis_url,
+        "broker": redis_url.split("@")[-1] if "@" in redis_url else redis_url,
     }
 
 

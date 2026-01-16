@@ -34,7 +34,7 @@ settings = get_settings()
 
 def get_db_session():
     """Create a database session for worker tasks."""
-    engine = create_async_engine(settings.database_url)
+    engine = create_async_engine(settings.database.async_url)
     return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

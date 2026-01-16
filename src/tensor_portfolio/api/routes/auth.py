@@ -7,6 +7,7 @@ Handles user registration, login, token refresh, and broker OAuth.
 from datetime import datetime, timedelta
 from typing import Optional
 from uuid import UUID, uuid4
+import json
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,10 +17,12 @@ from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
 
 from tensor_portfolio.config import settings
-from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import User
+from tensor_portfolio.api.dependencies import get_db, get_redis
+from tensor_portfolio.data.models import User, BrokerConnection
+from tensor_portfolio.utils.encryption import encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -127,7 +130,10 @@ def create_refresh_token(data: dict) -> str:
     )
 
 
-async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
+async def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     """
     Validate JWT token and return current user.
 
@@ -140,6 +146,9 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+    user_id = None
+    email = None
+
     try:
         payload = jwt.decode(
             token,
@@ -147,8 +156,9 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
             algorithms=[settings.jwt.algorithm],
         )
 
-        user_id: str = payload.get("sub")
+        user_id = payload.get("sub")
         token_type: str = payload.get("type")
+        email = payload.get("email")
 
         if user_id is None or token_type != "access":
             raise credentials_exception
@@ -164,14 +174,15 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
                     # Decode payload (add padding if needed)
                     payload_b64 = parts[1] + '=' * (4 - len(parts[1]) % 4)
                     payload_str = base64.b64decode(payload_b64).decode('utf-8')
-                    import json
                     payload = json.loads(payload_str)
                     user_id = payload.get("sub")
+                    email = payload.get("email")
                     if user_id:
                         logger.info("dev_mode_mock_token_accepted", user_id=user_id)
                         return {
+                            "user_id": user_id,
                             "sub": user_id,
-                            "email": f"{user_id}@demo.tensorportfolio.com",
+                            "email": email or f"{user_id}@demo.tensorportfolio.com",
                             "name": "Demo User",
                         }
             except Exception:
@@ -179,13 +190,38 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         logger.warning("jwt_validation_failed", error=str(e))
         raise credentials_exception
 
-    # TODO: Fetch user from database
-    # user = await get_user_by_id(user_id)
-    # if user is None:
-    #     raise credentials_exception
+    # Fetch user from database to verify user exists and is active
+    try:
+        result = await db.execute(
+            select(User).where(User.id == UUID(user_id))
+        )
+        user = result.scalar_one_or_none()
 
-    # For now, return decoded payload
-    return {"user_id": user_id, "email": payload.get("email")}
+        if user is None:
+            logger.warning("user_not_found", user_id=user_id)
+            raise credentials_exception
+
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User account is disabled",
+            )
+
+        return {
+            "user_id": str(user.id),
+            "email": user.email,
+            "name": user.full_name,
+            "is_verified": user.is_verified,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("user_fetch_failed", user_id=user_id, error=str(e))
+        # In development, return basic info if DB lookup fails
+        if settings.is_development:
+            return {"user_id": user_id, "email": email}
+        raise credentials_exception
 
 
 # Routes
@@ -325,32 +361,44 @@ async def refresh_token(token_request: TokenRefresh):
 async def connect_broker(
     request: BrokerConnectRequest,
     current_user: dict = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     """
     Initiate broker OAuth connection.
 
     Returns the authorization URL to redirect the user.
     """
-    # Generate state for CSRF protection
     import secrets
+
+    # Generate state for CSRF protection
     state = secrets.token_urlsafe(32)
 
-    # TODO: Store state in Redis with user ID for callback validation
-    # await redis.setex(f"oauth_state:{state}", 600, current_user["user_id"])
+    # Store state in Redis with user ID and broker for callback validation (10 min expiry)
+    state_data = json.dumps({
+        "user_id": current_user["user_id"],
+        "broker": request.broker,
+        "redirect_url": request.redirect_url,
+    })
+    await redis_client.setex(f"oauth_state:{state}", 600, state_data)
 
     # Generate authorization URL based on broker
     broker = request.broker
+    redirect_uri = request.redirect_url or f"{settings.base_url}/api/v1/auth/broker/callback"
 
     if broker == "zerodha":
         # Kite Connect OAuth URL
+        api_key = settings.brokers.zerodha_api_key
         auth_url = (
             f"https://kite.zerodha.com/connect/login"
-            f"?v=3&api_key=YOUR_API_KEY"
+            f"?v=3&api_key={api_key}"
         )
     elif broker == "upstox":
+        # Upstox OAuth URL
+        client_id = settings.brokers.upstox_client_id
         auth_url = (
             f"https://api.upstox.com/login/authorization/dialog"
-            f"?response_type=code&client_id=YOUR_CLIENT_ID"
+            f"?response_type=code&client_id={client_id}"
+            f"&redirect_uri={redirect_uri}&state={state}"
         )
     else:
         raise HTTPException(
@@ -374,33 +422,131 @@ async def connect_broker(
 async def broker_callback(
     code: str,
     state: str,
-    broker: str,
+    broker: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     """
     Handle broker OAuth callback.
 
     Exchanges authorization code for access token and stores it.
     """
-    # TODO: Validate state from Redis
-    # user_id = await redis.get(f"oauth_state:{state}")
-    # if not user_id:
-    #     raise HTTPException(
-    #         status_code=status.HTTP_400_BAD_REQUEST,
-    #         detail="Invalid or expired state",
-    #     )
+    # Validate state from Redis
+    state_json = await redis_client.get(f"oauth_state:{state}")
+    if not state_json:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired state. Please try connecting again.",
+        )
 
-    # TODO: Exchange code for tokens
-    # tokens = await exchange_broker_code(broker, code)
+    # Parse state data
+    state_data = json.loads(state_json)
+    user_id = state_data["user_id"]
+    broker_name = broker or state_data["broker"]
+    redirect_url = state_data.get("redirect_url")
 
-    # TODO: Store encrypted tokens in database
-    # await store_broker_tokens(user_id, broker, tokens)
+    # Delete state from Redis (one-time use)
+    await redis_client.delete(f"oauth_state:{state}")
+
+    # Exchange code for tokens using broker-specific adapter
+    try:
+        auth_token = await _exchange_broker_code(broker_name, code, redirect_url)
+    except Exception as e:
+        logger.error("broker_token_exchange_failed", broker=broker_name, error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to complete {broker_name} authentication: {str(e)}",
+        )
+
+    # Encrypt tokens before storage
+    encryption_key = settings.security.encryption_key.get_secret_value()
+    encrypted_access_token = encrypt_value(auth_token.access_token, encryption_key)
+    encrypted_refresh_token = None
+    if auth_token.refresh_token:
+        encrypted_refresh_token = encrypt_value(auth_token.refresh_token, encryption_key)
+
+    # Check if connection already exists
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == UUID(user_id),
+            BrokerConnection.broker == broker_name,
+        )
+    )
+    existing_connection = result.scalar_one_or_none()
+
+    if existing_connection:
+        # Update existing connection
+        existing_connection.access_token_encrypted = encrypted_access_token
+        existing_connection.refresh_token_encrypted = encrypted_refresh_token
+        existing_connection.token_expires_at = auth_token.expires_at
+        existing_connection.broker_user_id = auth_token.user_id
+        existing_connection.is_active = True
+        existing_connection.updated_at = datetime.utcnow()
+    else:
+        # Create new connection
+        new_connection = BrokerConnection(
+            id=uuid4(),
+            user_id=UUID(user_id),
+            broker=broker_name,
+            access_token_encrypted=encrypted_access_token,
+            refresh_token_encrypted=encrypted_refresh_token,
+            token_expires_at=auth_token.expires_at,
+            broker_user_id=auth_token.user_id,
+            is_active=True,
+        )
+        db.add(new_connection)
+
+    await db.flush()
 
     logger.info(
         "broker_oauth_completed",
-        broker=broker,
+        broker=broker_name,
+        user_id=user_id,
+        broker_user_id=auth_token.user_id,
     )
 
-    return {"status": "connected", "broker": broker}
+    # If redirect_url was provided, redirect user back to app
+    if redirect_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=f"{redirect_url}?broker={broker_name}&status=connected")
+
+    return {"status": "connected", "broker": broker_name, "broker_user_id": auth_token.user_id}
+
+
+async def _exchange_broker_code(broker: str, code: str, redirect_url: Optional[str] = None):
+    """
+    Exchange authorization code for access tokens.
+
+    Args:
+        broker: Broker name (zerodha, upstox)
+        code: Authorization code from callback
+        redirect_url: Redirect URL used in OAuth flow
+
+    Returns:
+        AuthToken from broker
+    """
+    redirect_uri = redirect_url or f"{settings.base_url}/api/v1/auth/broker/callback"
+
+    if broker == "zerodha":
+        from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+
+        adapter = ZerodhaAdapter(
+            api_key=settings.brokers.zerodha_api_key,
+            api_secret=settings.brokers.zerodha_api_secret,
+        )
+        return await adapter.authenticate(code, redirect_uri)
+
+    elif broker == "upstox":
+        from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+
+        adapter = UpstoxAdapter(
+            client_id=settings.brokers.upstox_client_id,
+            client_secret=settings.brokers.upstox_client_secret,
+        )
+        return await adapter.authenticate(code, redirect_uri)
+
+    else:
+        raise ValueError(f"Unsupported broker: {broker}")
 
 
 @router.get("/me", response_model=UserResponse)

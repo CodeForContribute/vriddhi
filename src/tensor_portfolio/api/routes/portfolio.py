@@ -473,6 +473,7 @@ async def import_holdings(
     portfolio_id: str,
     request: HoldingsImportRequest,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Import holdings into a portfolio.
@@ -486,8 +487,118 @@ async def import_holdings(
         broker=request.broker,
     )
 
-    # TODO: Create holdings and tax lots
-    return []
+    # Verify portfolio ownership
+    portfolio_uuid = UUID(portfolio_id)
+    result = await db.execute(
+        select(PortfolioModel).where(PortfolioModel.id == portfolio_uuid)
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    if str(portfolio.user_id) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this portfolio",
+        )
+
+    response: list[HoldingResponse] = []
+
+    for holding_data in request.holdings:
+        # Find or create security by symbol
+        sec_result = await db.execute(
+            select(SecurityModel).where(SecurityModel.symbol == holding_data.symbol)
+        )
+        security = sec_result.scalar_one_or_none()
+
+        if not security:
+            # Create new security
+            from tensor_portfolio.data.models import SecurityType
+            security = SecurityModel(
+                id=uuid4(),
+                symbol=holding_data.symbol,
+                name=holding_data.symbol,  # Will be updated when we sync market data
+                security_type=SecurityType.EQUITY,
+            )
+            db.add(security)
+            await db.flush()
+
+        # Check for existing holding
+        existing_result = await db.execute(
+            select(HoldingModel).where(
+                HoldingModel.portfolio_id == portfolio_uuid,
+                HoldingModel.security_id == security.id,
+            )
+        )
+        existing = existing_result.scalar_one_or_none()
+
+        if existing:
+            # Update existing holding (add quantities, recalculate average)
+            total_cost = (existing.average_cost * existing.quantity) + (holding_data.average_cost * holding_data.quantity)
+            total_qty = existing.quantity + holding_data.quantity
+            existing.quantity = total_qty
+            existing.average_cost = total_cost / total_qty if total_qty > 0 else Decimal("0")
+            existing.total_cost_basis = total_cost
+            holding_id = existing.id
+        else:
+            # Create new holding
+            new_holding = HoldingModel(
+                id=uuid4(),
+                portfolio_id=portfolio_uuid,
+                security_id=security.id,
+                quantity=holding_data.quantity,
+                average_cost=holding_data.average_cost,
+                total_cost_basis=holding_data.quantity * holding_data.average_cost,
+            )
+            db.add(new_holding)
+            await db.flush()
+            holding_id = new_holding.id
+
+        # Create tax lot
+        purchase_dt = holding_data.purchase_date or date.today()
+        tax_lot = TaxLotModel(
+            id=uuid4(),
+            portfolio_id=portfolio_uuid,
+            security_id=security.id,
+            purchase_date=purchase_dt,
+            purchase_price=holding_data.average_cost,
+            quantity=holding_data.quantity,
+            remaining_quantity=holding_data.quantity,
+            cost_basis=holding_data.quantity * holding_data.average_cost,
+            cost_per_unit=holding_data.average_cost,
+        )
+        db.add(tax_lot)
+
+        # Get latest price if available
+        price_result = await db.execute(
+            select(PriceModel)
+            .where(PriceModel.security_id == security.id)
+            .order_by(PriceModel.date.desc())
+            .limit(1)
+        )
+        price = price_result.scalar_one_or_none()
+        current_price = price.close if price else None
+
+        response.append(HoldingResponse(
+            security_id=str(security.id),
+            symbol=security.symbol,
+            name=security.name,
+            quantity=holding_data.quantity,
+            average_cost=holding_data.average_cost,
+            current_price=current_price,
+            current_value=holding_data.quantity * current_price if current_price else None,
+            unrealized_gain=None,
+            unrealized_gain_pct=None,
+            current_weight=None,
+            target_weight=None,
+        ))
+
+    await db.flush()
+    return response
 
 
 @router.post("/{portfolio_id}/holdings/csv", response_model=list[HoldingResponse])
@@ -496,6 +607,7 @@ async def import_holdings_csv(
     file: UploadFile = File(...),
     broker: Optional[str] = Query(None),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Import holdings from a CSV file.
@@ -518,9 +630,72 @@ async def import_holdings_csv(
         broker=broker,
     )
 
-    # TODO: Parse CSV based on broker format
-    # TODO: Create holdings and tax lots
-    return []
+    # Parse CSV content
+    try:
+        content_str = content.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            content_str = content.decode("latin-1")
+        except UnicodeDecodeError:
+            content_str = content.decode("cp1252")
+
+    # Parse CSV using import_service
+    from tensor_portfolio.services.import_service import import_service, BrokerFormat
+
+    broker_format = BrokerFormat.AUTO_DETECT
+    if broker:
+        broker_lower = broker.lower()
+        if broker_lower == "zerodha":
+            broker_format = BrokerFormat.ZERODHA
+        elif broker_lower == "groww":
+            broker_format = BrokerFormat.GROWW
+        elif broker_lower == "upstox":
+            broker_format = BrokerFormat.UPSTOX
+
+    # Get existing symbols for the portfolio
+    portfolio_uuid = UUID(portfolio_id)
+    holdings_result = await db.execute(
+        select(SecurityModel.symbol)
+        .join(HoldingModel, HoldingModel.security_id == SecurityModel.id)
+        .where(HoldingModel.portfolio_id == portfolio_uuid)
+    )
+    existing_symbols: set[str] = {row[0] for row in holdings_result.fetchall()}
+
+    result = import_service.parse_csv(
+        content_str,
+        broker_format=broker_format,
+        existing_symbols=existing_symbols,
+    )
+
+    if result.has_errors and result.valid_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No valid holdings in CSV. Errors: {result.errors}",
+        )
+
+    # Convert to HoldingsImportRequest and use import_holdings
+    valid_holdings = [h for h in result.holdings if h.status.value in ["valid", "warning"]]
+
+    if not valid_holdings:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No valid holdings found in CSV",
+        )
+
+    request = HoldingsImportRequest(
+        holdings=[
+            HoldingImport(
+                symbol=h.symbol,
+                quantity=h.quantity,
+                average_cost=h.average_price,
+                purchase_date=h.purchase_date,
+            )
+            for h in valid_holdings
+        ],
+        broker=broker,
+    )
+
+    return await import_holdings(portfolio_id, request, current_user, db)
 
 
 @router.get("/{portfolio_id}/summary", response_model=PortfolioSummary)

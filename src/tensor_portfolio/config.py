@@ -328,6 +328,33 @@ class EmailSettings(BaseSettings):
         return False
 
 
+class BrokerSettings(BaseSettings):
+    """Broker API credentials for OAuth and trading."""
+
+    model_config = SettingsConfigDict(env_prefix="BROKER_")
+
+    # Zerodha Kite Connect
+    zerodha_api_key: str = ""
+    zerodha_api_secret: str = ""
+
+    # Upstox
+    upstox_client_id: str = ""
+    upstox_client_secret: str = ""
+
+    # Groww (paper trading only for now)
+    groww_api_key: str = ""
+
+    @property
+    def is_zerodha_configured(self) -> bool:
+        """Check if Zerodha credentials are configured."""
+        return bool(self.zerodha_api_key and self.zerodha_api_secret)
+
+    @property
+    def is_upstox_configured(self) -> bool:
+        """Check if Upstox credentials are configured."""
+        return bool(self.upstox_client_id and self.upstox_client_secret)
+
+
 class IndianMarketSettings(BaseSettings):
     """Indian market-specific settings."""
 
@@ -367,6 +394,7 @@ class Settings(BaseSettings):
     debug: bool = False
     log_level: str = "INFO"
     api_version: str = "v1"
+    base_url: str = "http://localhost:8000"  # Base URL for OAuth callbacks
 
     # Nested settings
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
@@ -381,6 +409,7 @@ class Settings(BaseSettings):
     firebase: FirebaseSettings = Field(default_factory=FirebaseSettings)
     sms: SMSSettings = Field(default_factory=SMSSettings)
     email: EmailSettings = Field(default_factory=EmailSettings)
+    brokers: BrokerSettings = Field(default_factory=BrokerSettings)
 
     @field_validator("log_level")
     @classmethod

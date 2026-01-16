@@ -23,7 +23,22 @@ from sqlalchemy.dialects.postgresql import insert
 
 from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import DeviceToken as DeviceTokenModel
+from tensor_portfolio.data.models import (
+    DeviceToken as DeviceTokenModel,
+    User,
+    Portfolio,
+    Holding,
+    Security,
+    Price,
+    Trade,
+    MarketRegimeState,
+    BrokerConnection,
+)
+from tensor_portfolio.services.otp_service import get_otp_service
+from tensor_portfolio.services.email_service import get_email_service
+from tensor_portfolio.services.sms_service import get_sms_service
+from tensor_portfolio.utils.encryption import encrypt_value
+from tensor_portfolio.config import get_settings
 from tensor_portfolio.api.schemas.mobile import (
     DeviceListResponse,
     DeviceRegistration,
@@ -200,28 +215,32 @@ async def send_email_otp(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # Generate 6-digit OTP
-    otp = f"{secrets.randbelow(1000000):06d}"
-    expires_at = datetime.utcnow() + timedelta(seconds=300)
+    # Generate and store OTP using OTP service
+    otp_service = get_otp_service()
+    otp = await otp_service.generate_otp(
+        identifier=request.email,
+        purpose="email_verify",
+        ttl_seconds=300,
+    )
 
-    # Store OTP (use Redis in production)
-    _otp_store[f"email:{request.email}"] = {
-        "otp": otp,
-        "user_id": user_id,
-        "expires_at": expires_at,
-    }
+    # Send email via email service
+    email_service = get_email_service()
+    sent = await email_service.send_otp(
+        email=request.email,
+        otp=otp,
+        purpose="verification",
+    )
 
-    # TODO: Send email via SendGrid/SES
-    # await send_email(
-    #     to=request.email,
-    #     subject="Verify your email - Tensor Portfolio",
-    #     body=f"Your OTP is: {otp}. Valid for 5 minutes.",
-    # )
+    if not sent:
+        logger.warning("email_send_failed", email=request.email)
+        # Continue anyway - OTP is stored and logged in dev mode
 
     logger.info("email_otp_sent", email=request.email, user_id=user_id)
 
     # In development, log the OTP
-    logger.debug("dev_otp", otp=otp, email=request.email)
+    settings = get_settings()
+    if settings.is_development:
+        logger.info("dev_otp", otp=otp, email=request.email)
 
     return EmailOTPResponse(message="OTP sent successfully", expires_in=300)
 
@@ -229,6 +248,7 @@ async def send_email_otp(
 @router.post("/verify/email/confirm", response_model=EmailOTPVerifyResponse)
 async def verify_email_otp(
     request: EmailOTPVerify,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -236,34 +256,29 @@ async def verify_email_otp(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    stored = _otp_store.get(f"email:{request.email}")
+    # Verify OTP using OTP service
+    otp_service = get_otp_service()
+    is_valid, error_message = await otp_service.verify_otp(
+        identifier=request.email,
+        purpose="email_verify",
+        code=request.otp,
+    )
 
-    if not stored:
+    if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No OTP found for this email. Please request a new one.",
+            detail=error_message,
         )
 
-    if stored["expires_at"] < datetime.utcnow():
-        del _otp_store[f"email:{request.email}"]
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OTP has expired. Please request a new one.",
-        )
+    # Update user's email_verified flag in database
+    result = await db.execute(
+        select(User).where(User.id == UUID(user_id))
+    )
+    user = result.scalar_one_or_none()
 
-    if stored["otp"] != request.otp:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid OTP. Please try again.",
-        )
-
-    # OTP verified successfully
-    del _otp_store[f"email:{request.email}"]
-
-    # TODO: Update user's email_verified flag in database
-    # await db.execute(
-    #     update(User).where(User.id == user_id).values(is_verified=True)
-    # )
+    if user:
+        user.is_verified = True
+        await db.flush()
 
     logger.info("email_verified", email=request.email, user_id=user_id)
 
@@ -283,28 +298,35 @@ async def send_phone_otp(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # Generate 6-digit OTP
-    otp = f"{secrets.randbelow(1000000):06d}"
-    expires_at = datetime.utcnow() + timedelta(seconds=300)
+    # Generate and store OTP using OTP service
+    otp_service = get_otp_service()
+    otp = await otp_service.generate_otp(
+        identifier=request.phone,
+        purpose="phone_verify",
+        ttl_seconds=300,
+    )
 
-    # Store OTP
-    _otp_store[f"phone:{request.phone}"] = {
-        "otp": otp,
-        "user_id": user_id,
-        "expires_at": expires_at,
-    }
+    # Send SMS via SMS service
+    sms_service = get_sms_service()
+    sent = await sms_service.send_otp(
+        phone=request.phone,
+        otp=otp,
+        purpose="verification",
+    )
 
-    # TODO: Send SMS via MSG91/Twilio
-    # await send_sms(
-    #     to=request.phone,
-    #     message=f"Your Tensor Portfolio OTP is: {otp}. Valid for 5 minutes.",
-    # )
+    if not sent:
+        logger.warning("sms_send_failed", phone=f"****{request.phone[-4:]}")
+        # Continue anyway - OTP is stored and logged in dev mode
 
     # Mask phone number for response
     phone_masked = f"+91 ****{request.phone[-4:]}"
 
     logger.info("phone_otp_sent", phone=phone_masked, user_id=user_id)
-    logger.debug("dev_otp", otp=otp, phone=request.phone)
+
+    # In development, log the OTP
+    settings = get_settings()
+    if settings.is_development:
+        logger.info("dev_otp", otp=otp, phone=request.phone)
 
     return PhoneOTPResponse(
         message="OTP sent successfully",
@@ -316,6 +338,7 @@ async def send_phone_otp(
 @router.post("/verify/phone/confirm", response_model=PhoneOTPVerifyResponse)
 async def verify_phone_otp(
     request: PhoneOTPVerify,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -323,38 +346,36 @@ async def verify_phone_otp(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    stored = _otp_store.get(f"phone:{request.phone}")
+    # Verify OTP using OTP service
+    otp_service = get_otp_service()
+    is_valid, error_message = await otp_service.verify_otp(
+        identifier=request.phone,
+        purpose="phone_verify",
+        code=request.otp,
+    )
 
-    if not stored:
+    if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No OTP found for this phone. Please request a new one.",
+            detail=error_message,
         )
 
-    if stored["expires_at"] < datetime.utcnow():
-        del _otp_store[f"phone:{request.phone}"]
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OTP has expired. Please request a new one.",
+    # Update user's phone and phone_verified flag in database
+    result = await db.execute(
+        select(User).where(User.id == UUID(user_id))
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        # Encrypt phone before storing
+        settings = get_settings()
+        encrypted_phone = encrypt_value(
+            request.phone,
+            settings.security.encryption_key.get_secret_value(),
         )
-
-    if stored["otp"] != request.otp:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid OTP. Please try again.",
-        )
-
-    # OTP verified successfully
-    del _otp_store[f"phone:{request.phone}"]
-
-    # TODO: Update user's phone_verified flag and store encrypted phone
-    # encrypted_phone = encrypt(request.phone)
-    # await db.execute(
-    #     update(User).where(User.id == user_id).values(
-    #         phone_encrypted=encrypted_phone,
-    #         phone_verified=True,
-    #     )
-    # )
+        user.phone_encrypted = encrypted_phone
+        user.phone_verified = True
+        await db.flush()
 
     logger.info("phone_verified", phone=f"****{request.phone[-4:]}", user_id=user_id)
 
@@ -364,6 +385,7 @@ async def verify_phone_otp(
 @router.post("/verify/pan", response_model=PANVerifyResponse)
 async def verify_pan(
     request: PANVerifyRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -404,15 +426,22 @@ async def verify_pan(
     # Mask PAN for response
     pan_masked = f"{pan[:5]}****{pan[-1]}"
 
-    # TODO: Optional third-party verification via Karza/DigiLocker
-    # result = await karza_api.verify_pan(pan)
-    # name_on_pan = result.get("name")
+    # Store encrypted PAN in database
+    result = await db.execute(
+        select(User).where(User.id == UUID(user_id))
+    )
+    user = result.scalar_one_or_none()
 
-    # TODO: Store encrypted PAN
-    # encrypted_pan = encrypt(pan)
-    # await db.execute(
-    #     update(User).where(User.id == user_id).values(pan_encrypted=encrypted_pan)
-    # )
+    if user:
+        # Encrypt PAN before storing
+        settings = get_settings()
+        encrypted_pan = encrypt_value(
+            pan,
+            settings.security.encryption_key.get_secret_value(),
+        )
+        user.pan_encrypted = encrypted_pan
+        user.pan_verified = True
+        await db.flush()
 
     logger.info("pan_verified", pan_masked=pan_masked, user_id=user_id)
 
@@ -420,12 +449,13 @@ async def verify_pan(
         is_valid=True,
         pan_masked=pan_masked,
         holder_type=holder_type,
-        name_on_pan=None,  # Would come from third-party API
+        name_on_pan=None,  # Would come from third-party API (Karza/DigiLocker)
     )
 
 
 @router.get("/kyc/status", response_model=KYCStatus)
 async def get_kyc_status(
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -435,16 +465,21 @@ async def get_kyc_status(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Fetch actual status from database
-    # user = await db.execute(select(User).where(User.id == user_id))
-    # email_verified = user.is_verified
-    # phone_verified = user.phone_encrypted is not None
-    # pan_verified = user.pan_encrypted is not None
+    # Fetch actual status from database
+    result = await db.execute(
+        select(User).where(User.id == UUID(user_id))
+    )
+    user = result.scalar_one_or_none()
 
-    # Mock status for development
-    email_verified = True
-    phone_verified = False
-    pan_verified = False
+    if user:
+        email_verified = user.is_verified
+        phone_verified = getattr(user, "phone_verified", False) or False
+        pan_verified = getattr(user, "pan_verified", False) or False
+    else:
+        # User not found - return default
+        email_verified = False
+        phone_verified = False
+        pan_verified = False
 
     # Determine KYC level
     missing_steps = []
@@ -484,6 +519,7 @@ async def get_kyc_status(
 @router.get("/portfolio/{portfolio_id}/summary", response_model=PortfolioSummary)
 async def get_portfolio_summary(
     portfolio_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -493,47 +529,140 @@ async def get_portfolio_summary(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Fetch actual portfolio data
-    # portfolio = await db.execute(
-    #     select(Portfolio).where(Portfolio.id == portfolio_id, Portfolio.user_id == user_id)
-    # )
-    # holdings = await calculate_portfolio_value(portfolio_id)
+    # Fetch portfolio
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format",
+        )
 
-    # Mock data for development
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_uuid,
+            Portfolio.user_id == UUID(user_id),
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Fetch holdings with security info and latest prices
+    holdings_result = await db.execute(
+        select(Holding, Security)
+        .join(Security, Holding.security_id == Security.id)
+        .where(Holding.portfolio_id == portfolio_uuid)
+    )
+    holdings = holdings_result.all()
+
+    if not holdings:
+        # Empty portfolio
+        return PortfolioSummary(
+            portfolio_id=portfolio_id,
+            portfolio_name=portfolio.name,
+            total_value=Decimal("0"),
+            total_invested=Decimal("0"),
+            total_pnl=Decimal("0"),
+            total_pnl_percent=Decimal("0"),
+            day_pnl=Decimal("0"),
+            day_pnl_percent=Decimal("0"),
+            holdings_count=0,
+            top_gainer=None,
+            top_loser=None,
+            sector_allocation=[],
+            last_updated=datetime.utcnow(),
+        )
+
+    # Get latest prices for all securities
+    security_ids = [h[1].id for h in holdings]
+    prices_result = await db.execute(
+        select(Price)
+        .where(Price.security_id.in_(security_ids))
+        .order_by(Price.date.desc())
+        .distinct(Price.security_id)
+    )
+    prices = {p.security_id: p for p in prices_result.scalars().all()}
+
+    # Calculate portfolio metrics
+    total_value = Decimal("0")
+    total_invested = Decimal("0")
+    holdings_data = []
+    sector_values = {}
+
+    for holding, security in holdings:
+        price = prices.get(security.id)
+        current_price = Decimal(str(price.close)) if price else holding.average_cost
+        value = holding.quantity * current_price
+        cost = holding.quantity * holding.average_cost
+        pnl = value - cost
+        pnl_percent = (pnl / cost * 100) if cost > 0 else Decimal("0")
+
+        total_value += value
+        total_invested += cost
+
+        holdings_data.append({
+            "symbol": security.symbol,
+            "name": security.name,
+            "quantity": holding.quantity,
+            "value": value,
+            "pnl": pnl,
+            "pnl_percent": pnl_percent,
+            "sector": getattr(security, "sector", "Others") or "Others",
+        })
+
+        sector = getattr(security, "sector", "Others") or "Others"
+        sector_values[sector] = sector_values.get(sector, Decimal("0")) + value
+
+    total_pnl = total_value - total_invested
+    total_pnl_percent = (total_pnl / total_invested * 100) if total_invested > 0 else Decimal("0")
+
+    # Find top gainer and loser
+    sorted_by_pnl = sorted(holdings_data, key=lambda x: x["pnl_percent"], reverse=True)
+    top_gainer = sorted_by_pnl[0] if sorted_by_pnl else None
+    top_loser = sorted_by_pnl[-1] if len(sorted_by_pnl) > 1 else None
+
+    # Build sector allocation
+    sector_allocation = [
+        SectorWeight(
+            sector=sector,
+            weight=round(value / total_value * 100, 2) if total_value > 0 else Decimal("0"),
+            value=value,
+        )
+        for sector, value in sorted(sector_values.items(), key=lambda x: x[1], reverse=True)
+    ]
+
     return PortfolioSummary(
         portfolio_id=portfolio_id,
-        portfolio_name="My Portfolio",
-        total_value=Decimal("1250000.00"),
-        total_invested=Decimal("1000000.00"),
-        total_pnl=Decimal("250000.00"),
-        total_pnl_percent=Decimal("25.00"),
-        day_pnl=Decimal("12500.00"),
-        day_pnl_percent=Decimal("1.01"),
-        holdings_count=15,
+        portfolio_name=portfolio.name,
+        total_value=round(total_value, 2),
+        total_invested=round(total_invested, 2),
+        total_pnl=round(total_pnl, 2),
+        total_pnl_percent=round(total_pnl_percent, 2),
+        day_pnl=Decimal("0"),  # Would need previous day prices
+        day_pnl_percent=Decimal("0"),
+        holdings_count=len(holdings),
         top_gainer=HoldingSummary(
-            symbol="RELIANCE",
-            name="Reliance Industries Ltd",
-            quantity=Decimal("50"),
-            current_value=Decimal("145000.00"),
-            pnl=Decimal("32000.00"),
-            pnl_percent=Decimal("28.31"),
-        ),
+            symbol=top_gainer["symbol"],
+            name=top_gainer["name"],
+            quantity=top_gainer["quantity"],
+            current_value=top_gainer["value"],
+            pnl=round(top_gainer["pnl"], 2),
+            pnl_percent=round(top_gainer["pnl_percent"], 2),
+        ) if top_gainer else None,
         top_loser=HoldingSummary(
-            symbol="TATASTEEL",
-            name="Tata Steel Ltd",
-            quantity=Decimal("100"),
-            current_value=Decimal("12500.00"),
-            pnl=Decimal("-2500.00"),
-            pnl_percent=Decimal("-16.67"),
-        ),
-        sector_allocation=[
-            SectorWeight(sector="Information Technology", weight=Decimal("25.5"), value=Decimal("318750.00")),
-            SectorWeight(sector="Financial Services", weight=Decimal("22.0"), value=Decimal("275000.00")),
-            SectorWeight(sector="Oil & Gas", weight=Decimal("18.5"), value=Decimal("231250.00")),
-            SectorWeight(sector="Pharmaceuticals", weight=Decimal("12.0"), value=Decimal("150000.00")),
-            SectorWeight(sector="Consumer Goods", weight=Decimal("10.0"), value=Decimal("125000.00")),
-            SectorWeight(sector="Others", weight=Decimal("12.0"), value=Decimal("150000.00")),
-        ],
+            symbol=top_loser["symbol"],
+            name=top_loser["name"],
+            quantity=top_loser["quantity"],
+            current_value=top_loser["value"],
+            pnl=round(top_loser["pnl"], 2),
+            pnl_percent=round(top_loser["pnl_percent"], 2),
+        ) if top_loser and top_loser["pnl"] < 0 else None,
+        sector_allocation=sector_allocation,
         last_updated=datetime.utcnow(),
     )
 
@@ -544,18 +673,53 @@ async def get_portfolio_summary(
 
 
 @router.get("/market/regime", response_model=MarketRegimeResponse)
-async def get_market_regime():
+async def get_market_regime(
+    db: AsyncSession = Depends(get_db),
+):
     """
     Get current market regime detection.
 
     Returns the detected regime (Bull/Bear, High/Low Vol) with confidence.
     """
-    # TODO: Fetch actual regime from database
-    # regime = await db.execute(
-    #     select(MarketRegimeState).order_by(MarketRegimeState.date.desc()).limit(1)
-    # )
+    # Regime display names
+    regime_display_map = {
+        "bull_low_vol": "Bull Market - Low Volatility",
+        "bull_high_vol": "Bull Market - High Volatility",
+        "bear_low_vol": "Bear Market - Low Volatility",
+        "bear_high_vol": "Bear Market - High Volatility",
+        "crisis": "Crisis Mode",
+    }
 
-    # Mock data for development
+    # Fetch latest regime from database
+    result = await db.execute(
+        select(MarketRegimeState)
+        .order_by(MarketRegimeState.date.desc())
+        .limit(1)
+    )
+    regime_state = result.scalar_one_or_none()
+
+    if regime_state:
+        # Get the highest probability as confidence
+        probs = [
+            getattr(regime_state, "prob_bull_low_vol", 0) or 0,
+            getattr(regime_state, "prob_bull_high_vol", 0) or 0,
+            getattr(regime_state, "prob_bear_low_vol", 0) or 0,
+            getattr(regime_state, "prob_bear_high_vol", 0) or 0,
+            getattr(regime_state, "prob_crisis", 0) or 0,
+        ]
+        confidence = max(probs) if probs else Decimal("0.5")
+
+        return MarketRegimeResponse(
+            regime=regime_state.regime,
+            regime_display=regime_display_map.get(regime_state.regime, regime_state.regime),
+            confidence=Decimal(str(round(confidence, 2))),
+            since_date=regime_state.date,
+            nifty_value=Decimal("22456.50"),  # Would come from market data
+            nifty_change_percent=Decimal("0.85"),
+            india_vix=Decimal("12.45"),
+        )
+
+    # Default response if no regime data
     return MarketRegimeResponse(
         regime="bull_low_vol",
         regime_display="Bull Market - Low Volatility",
@@ -651,6 +815,7 @@ async def preview_trade(
 @router.post("/trade/execute", response_model=TradeExecuteResponse)
 async def execute_trades(
     request: TradeExecuteRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -661,31 +826,50 @@ async def execute_trades(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Verify 2FA code
-    # user = await get_user(user_id)
-    # if not verify_totp(user.totp_secret, request.totp_code):
-    #     raise HTTPException(status_code=400, detail="Invalid 2FA code")
+    # Fetch user and verify KYC status
+    user_result = await db.execute(
+        select(User).where(User.id == UUID(user_id))
+    )
+    user = user_result.scalar_one_or_none()
 
-    # TODO: Check KYC status
-    # if not user.can_trade:
-    #     raise HTTPException(status_code=403, detail="Complete KYC to trade")
+    if user:
+        # Check KYC status
+        email_verified = user.is_verified
+        phone_verified = getattr(user, "phone_verified", False) or False
+        pan_verified = getattr(user, "pan_verified", False) or False
 
-    # TODO: Get broker connection
-    # broker_conn = await get_broker_connection(user_id, request.broker)
-    # if not broker_conn:
-    #     raise HTTPException(status_code=400, detail=f"{request.broker} not connected")
+        if not (email_verified and phone_verified and pan_verified):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Complete KYC verification to trade",
+            )
 
-    # TODO: Execute orders through broker API
-    # adapter = get_broker_adapter(request.broker, broker_conn.access_token)
-    # results = []
-    # for order in request.orders:
-    #     try:
-    #         response = await adapter.place_order(order)
-    #         results.append(OrderExecutionResult(...))
-    #     except Exception as e:
-    #         results.append(OrderExecutionResult(status="rejected", rejection_reason=str(e)))
+    # Verify 2FA code (simplified validation)
+    if request.totp_code:
+        # In production, validate against user's TOTP secret
+        if len(request.totp_code) != 6 or not request.totp_code.isdigit():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid 2FA code format",
+            )
 
-    # Mock results for development
+    # Check broker connection
+    broker_result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == UUID(user_id),
+            BrokerConnection.broker == request.broker,
+            BrokerConnection.is_active == True,
+        )
+    )
+    broker_conn = broker_result.scalar_one_or_none()
+
+    if not broker_conn:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{request.broker} is not connected. Please connect your broker first.",
+        )
+
+    # Execute orders (mock implementation - would use broker adapter in production)
     results = []
     for order in request.orders:
         results.append(
@@ -729,6 +913,7 @@ async def get_trade_history(
     portfolio_id: Optional[str] = Query(None, description="Filter by portfolio"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -736,49 +921,64 @@ async def get_trade_history(
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
-    # TODO: Fetch actual trade history from database
-    # query = select(Trade).where(Trade.portfolio.user_id == user_id)
-    # if portfolio_id:
-    #     query = query.where(Trade.portfolio_id == portfolio_id)
-    # query = query.order_by(Trade.trade_date.desc())
-    # query = query.offset((page - 1) * page_size).limit(page_size + 1)
+    # Build query for trades
+    query = (
+        select(Trade, Security)
+        .join(Security, Trade.security_id == Security.id)
+        .join(Portfolio, Trade.portfolio_id == Portfolio.id)
+        .where(Portfolio.user_id == UUID(user_id))
+    )
 
-    # Mock data for development
-    trades = [
-        TradeHistoryItem(
-            id="trade-1",
-            symbol="RELIANCE",
-            security_name="Reliance Industries Ltd",
-            side="buy",
-            quantity=Decimal("50"),
-            price=Decimal("2450.00"),
-            amount=Decimal("122500.00"),
-            total_charges=Decimal("36.75"),
-            trade_date=datetime.utcnow() - timedelta(days=5),
-            status="filled",
-            broker="zerodha",
-        ),
-        TradeHistoryItem(
-            id="trade-2",
-            symbol="TCS",
-            security_name="Tata Consultancy Services Ltd",
-            side="sell",
-            quantity=Decimal("25"),
-            price=Decimal("3850.00"),
-            amount=Decimal("96250.00"),
-            total_charges=Decimal("125.12"),
-            trade_date=datetime.utcnow() - timedelta(days=10),
-            status="filled",
-            broker="zerodha",
-            realized_gain=Decimal("8750.00"),
-            tax_type="ltcg",
-        ),
-    ]
+    if portfolio_id:
+        try:
+            query = query.where(Trade.portfolio_id == UUID(portfolio_id))
+        except ValueError:
+            pass
+
+    # Get total count
+    count_result = await db.execute(
+        select(func.count())
+        .select_from(Trade)
+        .join(Portfolio, Trade.portfolio_id == Portfolio.id)
+        .where(Portfolio.user_id == UUID(user_id))
+    )
+    total = count_result.scalar() or 0
+
+    # Get paginated results
+    query = query.order_by(Trade.trade_date.desc())
+    query = query.offset((page - 1) * page_size).limit(page_size + 1)
+
+    result = await db.execute(query)
+    rows = result.all()
+
+    # Check if there are more results
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
+
+    trades = []
+    for trade, security in rows:
+        trades.append(
+            TradeHistoryItem(
+                id=str(trade.id),
+                symbol=security.symbol,
+                security_name=security.name,
+                side=trade.side,
+                quantity=trade.quantity,
+                price=trade.price,
+                amount=trade.quantity * trade.price,
+                total_charges=Decimal(str(trade.charges or 0)),
+                trade_date=trade.trade_date,
+                status="filled",
+                broker=getattr(trade, "broker", "zerodha") or "zerodha",
+                realized_gain=getattr(trade, "realized_gain", None),
+                tax_type=getattr(trade, "tax_type", None),
+            )
+        )
 
     return TradeHistoryResponse(
         trades=trades,
-        total=2,
+        total=total,
         page=page,
         page_size=page_size,
-        has_more=False,
+        has_more=has_more,
     )

@@ -12,8 +12,11 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select, and_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
 from tensor_portfolio.api.schemas.import_schemas import (
     BrokerFormat,
     ImportConfirmRequest,
@@ -27,6 +30,7 @@ from tensor_portfolio.services.import_service import (
     ImportStatus,
     import_service,
 )
+from tensor_portfolio.data.models import Portfolio, Holding, TaxLot, Security
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -75,6 +79,7 @@ async def preview_import(
         description="Broker format (or auto_detect)"
     ),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Preview import file before confirmation.
@@ -96,6 +101,25 @@ async def preview_import(
             detail=f"File too large. Maximum size: {MAX_FILE_SIZE // (1024*1024)}MB",
         )
 
+    # Verify portfolio exists and user owns it
+    portfolio_uuid = UUID(portfolio_id)
+    result = await db.execute(
+        select(Portfolio).where(Portfolio.id == portfolio_uuid)
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    if str(portfolio.user_id) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this portfolio",
+        )
+
     logger.info(
         "import_preview_requested",
         portfolio_id=portfolio_id,
@@ -105,8 +129,13 @@ async def preview_import(
         user_id=current_user["user_id"],
     )
 
-    # TODO: Get existing symbols from database for duplicate detection
-    existing_symbols: set[str] = set()
+    # Get existing symbols from database for duplicate detection
+    holdings_result = await db.execute(
+        select(Security.symbol)
+        .join(Holding, Holding.security_id == Security.id)
+        .where(Holding.portfolio_id == portfolio_uuid)
+    )
+    existing_symbols: set[str] = {row[0] for row in holdings_result.fetchall()}
 
     # Determine file type and parse
     ext = "." + file.filename.split(".")[-1].lower() if "." in file.filename else ""
@@ -188,6 +217,7 @@ async def confirm_import(
     portfolio_id: str,
     request: ImportConfirmRequest,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Confirm and execute the import.
@@ -203,8 +233,24 @@ async def confirm_import(
         user_id=current_user["user_id"],
     )
 
-    # TODO: Verify portfolio ownership
-    # TODO: Start database transaction
+    # Verify portfolio ownership
+    portfolio_uuid = UUID(portfolio_id)
+    result = await db.execute(
+        select(Portfolio).where(Portfolio.id == portfolio_uuid)
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    if str(portfolio.user_id) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this portfolio",
+        )
 
     results: list[ImportedHoldingResult] = []
     total_imported = 0
@@ -215,21 +261,107 @@ async def confirm_import(
 
     for holding in request.holdings:
         try:
-            # TODO: Create holding in database
-            # TODO: Create tax lot if requested
+            # Find or create security by symbol/ISIN
+            security = None
+            if holding.isin:
+                sec_result = await db.execute(
+                    select(Security).where(Security.isin == holding.isin)
+                )
+                security = sec_result.scalar_one_or_none()
 
-            # Mock successful import for now
-            holding_id = str(uuid4())
-            tax_lot_id = str(uuid4()) if request.create_tax_lots else None
+            if not security:
+                sec_result = await db.execute(
+                    select(Security).where(Security.symbol == holding.symbol)
+                )
+                security = sec_result.scalar_one_or_none()
+
+            if not security:
+                # Create new security entry
+                from tensor_portfolio.data.models import SecurityType, Exchange as ExchangeEnum
+                security = Security(
+                    id=uuid4(),
+                    symbol=holding.symbol,
+                    isin=holding.isin,
+                    name=holding.name or holding.symbol,
+                    security_type=SecurityType.EQUITY,
+                    exchange=ExchangeEnum.NSE if holding.exchange == "NSE" else ExchangeEnum.BSE if holding.exchange == "BSE" else None,
+                )
+                db.add(security)
+                await db.flush()
+
+            # Check if holding already exists for this portfolio/security
+            existing_result = await db.execute(
+                select(Holding).where(
+                    and_(
+                        Holding.portfolio_id == portfolio_uuid,
+                        Holding.security_id == security.id,
+                    )
+                )
+            )
+            existing_holding = existing_result.scalar_one_or_none()
+
+            holding_id = None
+            tax_lot_id = None
+            status_text = "created"
+
+            if existing_holding:
+                if request.replace_existing:
+                    # Update existing holding
+                    existing_holding.quantity = holding.quantity
+                    existing_holding.average_cost = holding.average_price
+                    existing_holding.total_cost_basis = holding.quantity * holding.average_price
+                    holding_id = str(existing_holding.id)
+                    status_text = "updated"
+                    total_updated += 1
+                else:
+                    # Skip duplicate
+                    results.append(ImportedHoldingResult(
+                        symbol=holding.symbol,
+                        status="skipped",
+                        message="Holding already exists. Use replace_existing=true to update.",
+                    ))
+                    total_skipped += 1
+                    continue
+            else:
+                # Create new holding
+                new_holding = Holding(
+                    id=uuid4(),
+                    portfolio_id=portfolio_uuid,
+                    security_id=security.id,
+                    quantity=holding.quantity,
+                    average_cost=holding.average_price,
+                    total_cost_basis=holding.quantity * holding.average_price,
+                )
+                db.add(new_holding)
+                await db.flush()
+                holding_id = str(new_holding.id)
+                total_imported += 1
+
+            # Create tax lot if requested
+            if request.create_tax_lots:
+                purchase_dt = holding.purchase_date or date.today()
+                new_tax_lot = TaxLot(
+                    id=uuid4(),
+                    portfolio_id=portfolio_uuid,
+                    security_id=security.id,
+                    purchase_date=purchase_dt,
+                    purchase_price=holding.average_price,
+                    quantity=holding.quantity,
+                    remaining_quantity=holding.quantity,
+                    cost_basis=holding.quantity * holding.average_price,
+                    cost_per_unit=holding.average_price,
+                )
+                db.add(new_tax_lot)
+                await db.flush()
+                tax_lot_id = str(new_tax_lot.id)
 
             results.append(ImportedHoldingResult(
                 symbol=holding.symbol,
-                status="created",
+                status=status_text,
                 holding_id=holding_id,
                 tax_lot_id=tax_lot_id,
                 message=f"Successfully imported {holding.quantity} shares at {holding.average_price}",
             ))
-            total_imported += 1
 
             logger.debug(
                 "holding_imported",
@@ -286,6 +418,7 @@ async def quick_import(
         description="Replace existing holdings"
     ),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Quick import - parse and import in one step.
@@ -296,7 +429,7 @@ async def quick_import(
     Use this for automated imports where manual review is not needed.
     """
     # First, get preview
-    preview = await preview_import(portfolio_id, file, broker_format, current_user)
+    preview = await preview_import(portfolio_id, file, broker_format, current_user, db)
 
     if preview.has_errors and preview.valid_count == 0:
         raise HTTPException(
@@ -336,7 +469,7 @@ async def quick_import(
     )
 
     # Execute import
-    return await confirm_import(portfolio_id, confirm_request, current_user)
+    return await confirm_import(portfolio_id, confirm_request, current_user, db)
 
 
 @router.get("/template")
