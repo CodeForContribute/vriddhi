@@ -1,6 +1,7 @@
 package com.tensorportfolio.presentation.screens.portfolio
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,12 +10,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +29,12 @@ import com.tensorportfolio.core.utils.formatPercent
 import com.tensorportfolio.core.utils.formatQuantity
 import com.tensorportfolio.domain.entities.Holding
 import com.tensorportfolio.domain.entities.Portfolio
+import com.tensorportfolio.presentation.components.charts.DonutChartData
+import com.tensorportfolio.presentation.components.charts.InteractiveDonutChart
+import com.tensorportfolio.presentation.components.charts.MiniSparkline
+import com.tensorportfolio.presentation.components.common.*
+import com.tensorportfolio.presentation.components.inputs.AnimatedSearchBar
+import com.tensorportfolio.presentation.theme.TensorGradients
 import org.koin.androidx.compose.koinViewModel
 import java.math.BigDecimal
 
@@ -46,6 +57,7 @@ fun PortfolioScreen(
     var searchQuery by remember { mutableStateOf("") }
     var sortOption by remember { mutableStateOf(SortOption.VALUE) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var selectedSector by remember { mutableStateOf<String?>(null) }
 
     val filteredHoldings = remember(uiState.holdings, searchQuery, sortOption) {
         var holdings = uiState.holdings.filter {
@@ -81,44 +93,50 @@ fun PortfolioScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Portfolio") },
+                title = { Text("Portfolio", fontWeight = FontWeight.Bold) },
                 actions = {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.Default.Sort, contentDescription = "Sort")
-                    }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        SortOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(option.displayName)
-                                        if (sortOption == option) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            SortOption.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(option.displayName)
+                                            if (sortOption == option) {
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
+                                    },
+                                    onClick = {
+                                        sortOption = option
+                                        showSortMenu = false
                                     }
-                                },
-                                onClick = {
-                                    sortOption = option
-                                    showSortMenu = false
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onNavigateToAddHolding) {
+            FloatingActionButton(
+                onClick = onNavigateToAddHolding,
+                containerColor = MaterialTheme.colorScheme.primary,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
+            ) {
                 Icon(Icons.Default.Add, contentDescription = "Add Holding")
             }
         }
@@ -128,132 +146,195 @@ fun PortfolioScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Portfolio Header
+            // Portfolio Hero Card
             uiState.selectedPortfolio?.let { portfolio ->
                 item {
-                    PortfolioHeader(
+                    PortfolioHeroCard(
                         portfolio = portfolio,
                         totalValue = uiState.totalValue,
                         totalPnl = uiState.totalPnl,
-                        dayPnl = uiState.dayPnl
+                        dayPnl = uiState.dayPnl,
+                        isLoading = uiState.isLoading
                     )
                 }
             }
 
             // Search Bar
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search holdings") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
+                AnimatedSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search holdings...",
+                    onSearch = { },
+                    onClear = { searchQuery = "" }
                 )
             }
 
             // Sector Allocation Chart
             if (uiState.holdings.isNotEmpty()) {
                 item {
-                    SectorAllocationChart(holdings = uiState.holdings)
+                    SectorAllocationCard(
+                        holdings = uiState.holdings,
+                        selectedSector = selectedSector,
+                        onSectorSelected = { selectedSector = it }
+                    )
                 }
             }
 
             // Holdings Section Header
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Holdings (${filteredHoldings.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Sorted by ${sortOption.displayName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                SectionHeader(
+                    title = "Holdings",
+                    subtitle = "${filteredHoldings.size} stocks",
+                    action = "Sorted by ${sortOption.displayName}",
+                    showActionIcon = false
+                )
             }
 
             // Holdings List
             if (uiState.isLoading) {
                 items(5) {
-                    HoldingRowSkeleton()
+                    ShimmerHoldingCard()
                 }
             } else if (filteredHoldings.isEmpty()) {
                 item {
-                    EmptyPortfolioCard(
+                    PortfolioEmptyState(
                         onAddHolding = onNavigateToAddHolding,
                         onConnectBroker = onNavigateToBrokers
                     )
                 }
             } else {
-                items(filteredHoldings) { holding ->
-                    HoldingCard(
+                items(filteredHoldings, key = { it.id ?: it.hashCode() }) { holding ->
+                    EnhancedHoldingCard(
                         holding = holding,
                         onClick = { onNavigateToHolding(holding) }
                     )
                 }
             }
+
+            item {
+                Spacer(modifier = Modifier.height(80.dp)) // FAB clearance
+            }
         }
     }
 }
 
 @Composable
-private fun PortfolioHeader(
+private fun PortfolioHeroCard(
     portfolio: Portfolio,
     totalValue: BigDecimal,
     totalPnl: BigDecimal,
-    dayPnl: BigDecimal
+    dayPnl: BigDecimal,
+    isLoading: Boolean
 ) {
+    val isPositivePnl = totalPnl >= BigDecimal.ZERO
+    val isPositiveDay = dayPnl >= BigDecimal.ZERO
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(24.dp),
+                ambientColor = TensorGradients.PrimaryGradient.first().copy(alpha = 0.2f),
+                spotColor = TensorGradients.PrimaryGradient.first().copy(alpha = 0.2f)
+            ),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = TensorGradients.PremiumGradient,
+                        start = Offset.Zero,
+                        end = Offset(500f, 300f)
+                    )
+                )
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Decorative circles
+            Box(
+                modifier = Modifier
+                    .size(150.dp)
+                    .offset(x = (-30).dp, y = (-30).dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .offset(x = 280.dp, y = 80.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
+
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column {
-                    Text(
-                        text = portfolio.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = totalValue.formatIndianCurrency(),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = portfolio.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                        if (isLoading) {
+                            ShimmerText(width = 160.dp, height = 32.dp)
+                        } else {
+                            AnimatedCurrency(
+                                amount = totalValue,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // Mini sparkline placeholder
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp, 40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPositivePnl) Icons.AutoMirrored.Filled.TrendingUp
+                                         else Icons.AutoMirrored.Filled.TrendingDown,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    PnLBadge(label = "Total", value = totalPnl)
-                    PnLBadge(label = "Today", value = dayPnl)
+                    // Total P&L
+                    PnlStatCard(
+                        label = "Total P&L",
+                        value = totalPnl,
+                        isPositive = isPositivePnl,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    // Today's P&L
+                    PnlStatCard(
+                        label = "Today",
+                        value = dayPnl,
+                        isPositive = isPositiveDay,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -261,42 +342,51 @@ private fun PortfolioHeader(
 }
 
 @Composable
-private fun PnLBadge(label: String, value: BigDecimal) {
-    val isPositive = value >= BigDecimal.ZERO
-    val color = if (isPositive) Color(0xFF22C55E) else Color(0xFFEF4444)
-
+private fun PnlStatCard(
+    label: String,
+    value: BigDecimal,
+    isPositive: Boolean,
+    modifier: Modifier = Modifier
+) {
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = color.copy(alpha = 0.1f)
+        color = Color.White.copy(alpha = 0.15f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                imageVector = if (isPositive) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
             )
-            Text(
-                text = value.formatIndianCurrency(compact = true),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = color
-            )
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.7f)
+                )
+                Text(
+                    text = value.formatIndianCurrency(compact = true),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SectorAllocationChart(holdings: List<Holding>) {
-    val sectorColors = listOf(
-        Color(0xFF3B82F6), Color(0xFF22C55E), Color(0xFFF97316),
-        Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF06B6D4),
-        Color(0xFFEAB308), Color(0xFFEF4444), Color(0xFF14B8A6),
-        Color(0xFF6366F1)
-    )
-
+private fun SectorAllocationCard(
+    holdings: List<Holding>,
+    selectedSector: String?,
+    onSectorSelected: (String?) -> Unit
+) {
     val sectorData = remember(holdings) {
         holdings.groupBy { it.sector ?: "Other" }
             .mapValues { (_, holdings) ->
@@ -305,84 +395,79 @@ private fun SectorAllocationChart(holdings: List<Holding>) {
             .entries
             .sortedByDescending { it.value }
             .mapIndexed { index, entry ->
-                Triple(entry.key, entry.value, sectorColors[index % sectorColors.size])
+                DonutChartData(
+                    label = entry.key,
+                    value = entry.value,
+                    color = TensorGradients.ChartPalette[index % TensorGradients.ChartPalette.size]
+                )
             }
     }
 
-    val totalValue = sectorData.sumOf { it.second }
+    val totalValue = sectorData.sumOf { it.value }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text(
-                text = "Sector Allocation",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+            CardSectionHeader(
+                title = "Sector Allocation",
+                icon = Icons.Default.PieChart
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Pie Chart
-                Box(
-                    modifier = Modifier.size(100.dp),
-                    contentAlignment = Alignment.Center
+                // Interactive Donut Chart
+                InteractiveDonutChart(
+                    data = sectorData,
+                    size = 140.dp,
+                    strokeWidth = 24.dp,
+                    onSectorTap = { data ->
+                        onSectorSelected(data?.label)
+                    }
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        var startAngle = -90f
-                        sectorData.forEach { (_, value, color) ->
-                            val sweepAngle = if (totalValue > BigDecimal.ZERO) {
-                                (value.toFloat() / totalValue.toFloat()) * 360f
-                            } else 0f
-                            drawArc(
-                                color = color,
-                                startAngle = startAngle,
-                                sweepAngle = sweepAngle,
-                                useCenter = true
-                            )
-                            startAngle += sweepAngle
-                        }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = holdings.size.toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Stocks",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
                 // Legend
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    sectorData.take(5).forEach { (sector, value, color) ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                            )
-                            Text(
-                                text = sector,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (totalValue > BigDecimal.ZERO) {
-                                    "${((value.toDouble() / totalValue.toDouble()) * 100).toInt()}%"
-                                } else "0%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    sectorData.take(5).forEach { data ->
+                        val percentage = if (totalValue > BigDecimal.ZERO) {
+                            ((data.value.toDouble() / totalValue.toDouble()) * 100).toInt()
+                        } else 0
+
+                        SectorLegendItem(
+                            sector = data.label,
+                            percentage = percentage,
+                            color = data.color,
+                            isSelected = selectedSector == data.label
+                        )
                     }
                     if (sectorData.size > 5) {
                         Text(
@@ -398,7 +483,47 @@ private fun SectorAllocationChart(holdings: List<Holding>) {
 }
 
 @Composable
-private fun HoldingCard(
+private fun SectorLegendItem(
+    sector: String,
+    percentage: Int,
+    color: Color,
+    isSelected: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            Text(
+                text = sector,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 100.dp)
+            )
+        }
+        Text(
+            text = "$percentage%",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun EnhancedHoldingCard(
     holding: Holding,
     onClick: () -> Unit
 ) {
@@ -414,56 +539,74 @@ private fun HoldingCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+            // Symbol Badge
+            SymbolBadge(
+                symbol = holding.symbol,
+                isPositive = isPositive,
+                size = 48.dp
+            )
+
+            // Details
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = holding.symbol,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Text(
+                        text = currentValue.formatIndianCurrency(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     holding.name?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = currentValue.formatIndianCurrency(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                    PnLBadge(
+                        value = pnl,
+                        percentage = pnlPercent
                     )
-                    holding.currentPrice?.let {
-                        Text(
-                            text = "@ ${it.formatIndianCurrency()}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     Text(
                         text = "Qty: ${holding.quantity.formatQuantity()}",
                         style = MaterialTheme.typography.labelSmall,
@@ -474,105 +617,15 @@ private fun HoldingCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isPositive) Icons.Default.TrendingUp else Icons.Default.TrendingDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (isPositive) Color(0xFF22C55E) else Color(0xFFEF4444)
-                    )
-                    Text(
-                        text = "${pnl.formatIndianCurrency(compact = true)} (${pnlPercent.formatPercent()})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isPositive) Color(0xFF22C55E) else Color(0xFFEF4444)
-                    )
+                    holding.currentPrice?.let {
+                        Text(
+                            text = "LTP: ${it.formatIndianCurrency()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun HoldingRowSkeleton() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ShimmerBox(Modifier.size(80.dp, 16.dp))
-                ShimmerBox(Modifier.size(120.dp, 12.dp))
-            }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ShimmerBox(Modifier.size(100.dp, 16.dp))
-                ShimmerBox(Modifier.size(80.dp, 12.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyPortfolioCard(
-    onAddHolding: () -> Unit,
-    onConnectBroker: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.PieChart,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "No holdings yet",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Add your first holding or connect a broker to sync your portfolio",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onAddHolding) {
-                    Text("Add Holding")
-                }
-                OutlinedButton(onClick = onConnectBroker) {
-                    Text("Connect Broker")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShimmerBox(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-    )
 }

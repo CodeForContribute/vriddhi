@@ -125,13 +125,13 @@ class TaxCenterViewModel(
             val response = apiService.getHarvestOpportunities(portfolioId)
             if (response.isSuccessful && response.body() != null) {
                 val data = response.body()!!
-                val opportunities = data.opportunities.map { opp ->
+                val opportunities = data.map { opp: com.tensorportfolio.data.network.HarvestOpportunity ->
                     TaxHarvestOpportunity(
                         symbol = opp.symbol,
                         unrealizedLoss = opp.unrealizedLoss,
-                        potentialSavings = opp.potentialSavings,
-                        isLongTerm = opp.isLongTerm,
-                        holdingId = opp.holdingId
+                        potentialSavings = opp.taxSavings,
+                        isLongTerm = (opp.daysUntilWashSaleClear ?: 0) > 365,
+                        holdingId = opp.symbol  // Use symbol as ID
                     )
                 }
                 _uiState.update { it.copy(harvestOpportunities = opportunities) }

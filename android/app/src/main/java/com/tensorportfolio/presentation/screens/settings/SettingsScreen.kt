@@ -1,22 +1,30 @@
 package com.tensorportfolio.presentation.screens.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.tensorportfolio.presentation.components.common.*
+import com.tensorportfolio.presentation.components.inputs.OTPInput
+import com.tensorportfolio.presentation.theme.TensorGradients
 import org.koin.androidx.compose.koinViewModel
 import java.time.format.DateTimeFormatter
 
@@ -32,7 +40,7 @@ fun SettingsScreen(
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showPINSetup by remember { mutableStateOf(false) }
     var showTOTPSetup by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadSettings()
@@ -41,7 +49,37 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") }
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(TensorGradients.PrimaryGradient)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = Color.White
+                            )
+                        }
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent
+                )
             )
         }
     ) { padding ->
@@ -50,26 +88,41 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Profile Section
+            // Profile Hero Section
             item {
-                SettingsSection(title = "Profile") {
-                    ProfileCard(user = uiState.user)
-                }
+                PremiumProfileCard(user = uiState.user)
             }
 
             // Connected Brokers Section
             item {
-                SettingsSection(title = "Connected Brokers") {
+                PremiumSection(
+                    title = "Connected Brokers",
+                    icon = Icons.Outlined.AccountBalance
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Column {
-                            uiState.connectedBrokers.forEach { broker ->
-                                BrokerRow(broker = broker)
-                                Divider()
+                            if (uiState.connectedBrokers.isNotEmpty()) {
+                                uiState.connectedBrokers.forEachIndexed { index, broker ->
+                                    PremiumBrokerRow(broker = broker)
+                                    if (index < uiState.connectedBrokers.size - 1) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
                             }
 
                             Row(
@@ -80,13 +133,23 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Text(
-                                    text = "Connect Broker",
+                                    text = "Connect New Broker",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -97,37 +160,49 @@ fun SettingsScreen(
 
             // Security Section
             item {
-                SettingsSection(title = "Security") {
+                PremiumSection(
+                    title = "Security",
+                    icon = Icons.Outlined.Security
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Column {
-                            // Biometric
-                            SettingsToggleRow(
-                                icon = Icons.Default.Fingerprint,
+                            PremiumToggleRow(
+                                icon = Icons.Outlined.Fingerprint,
+                                iconColor = MaterialTheme.colorScheme.primary,
                                 title = "Biometric Login",
                                 subtitle = "Use fingerprint or face to unlock",
                                 checked = uiState.biometricEnabled,
                                 onCheckedChange = { viewModel.toggleBiometric(it) }
                             )
 
-                            Divider()
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
 
-                            // PIN
-                            SettingsClickableRow(
-                                icon = Icons.Default.Lock,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Lock,
+                                iconColor = Color(0xFF6366F1),
                                 title = "6-Digit PIN",
                                 subtitle = if (uiState.hasPIN) "Change PIN" else "Set up PIN",
                                 showCheck = uiState.hasPIN,
                                 onClick = { showPINSetup = true }
                             )
 
-                            Divider()
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
 
-                            // 2FA
-                            SettingsClickableRow(
-                                icon = Icons.Default.Key,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Key,
+                                iconColor = Color(0xFFF59E0B),
                                 title = "Two-Factor Authentication",
                                 subtitle = if (uiState.has2FA) "Enabled" else "Protect your trades",
                                 showCheck = uiState.has2FA,
@@ -136,63 +211,84 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text(
-                        text = "2FA is required for trade execution",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "2FA is required for trade execution",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
             // Notifications Section
             item {
-                SettingsSection(title = "Notifications") {
+                PremiumSection(
+                    title = "Notifications",
+                    icon = Icons.Outlined.Notifications
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Column {
-                            SettingsToggleRow(
-                                icon = Icons.Default.Notifications,
+                            PremiumToggleRow(
+                                icon = Icons.Outlined.NotificationsActive,
+                                iconColor = Color(0xFF22C55E),
                                 title = "Push Notifications",
                                 subtitle = "Receive app notifications",
                                 checked = uiState.pushNotificationsEnabled,
                                 onCheckedChange = { viewModel.togglePushNotifications(it) }
                             )
 
-                            if (uiState.pushNotificationsEnabled) {
-                                Divider()
+                            AnimatedVisibility(
+                                visible = uiState.pushNotificationsEnabled,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                Column {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
 
-                                SettingsToggleRow(
-                                    title = "Trade Confirmations",
-                                    checked = uiState.tradeNotifications,
-                                    onCheckedChange = { viewModel.toggleTradeNotifications(it) }
-                                )
+                                    NotificationToggleItem(
+                                        title = "Trade Confirmations",
+                                        checked = uiState.tradeNotifications,
+                                        onCheckedChange = { viewModel.toggleTradeNotifications(it) }
+                                    )
 
-                                Divider()
+                                    NotificationToggleItem(
+                                        title = "Price Alerts",
+                                        checked = uiState.priceAlerts,
+                                        onCheckedChange = { viewModel.togglePriceAlerts(it) }
+                                    )
 
-                                SettingsToggleRow(
-                                    title = "Price Alerts",
-                                    checked = uiState.priceAlerts,
-                                    onCheckedChange = { viewModel.togglePriceAlerts(it) }
-                                )
+                                    NotificationToggleItem(
+                                        title = "Market Updates",
+                                        checked = uiState.marketUpdates,
+                                        onCheckedChange = { viewModel.toggleMarketUpdates(it) }
+                                    )
 
-                                Divider()
-
-                                SettingsToggleRow(
-                                    title = "Market Updates",
-                                    checked = uiState.marketUpdates,
-                                    onCheckedChange = { viewModel.toggleMarketUpdates(it) }
-                                )
-
-                                Divider()
-
-                                SettingsToggleRow(
-                                    title = "Tax Reminders",
-                                    checked = uiState.taxReminders,
-                                    onCheckedChange = { viewModel.toggleTaxReminders(it) }
-                                )
+                                    NotificationToggleItem(
+                                        title = "Tax Reminders",
+                                        checked = uiState.taxReminders,
+                                        onCheckedChange = { viewModel.toggleTaxReminders(it) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -201,28 +297,38 @@ fun SettingsScreen(
 
             // Appearance Section
             item {
-                SettingsSection(title = "Appearance") {
+                PremiumSection(
+                    title = "Appearance",
+                    icon = Icons.Outlined.Palette
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Column {
-                            SettingsClickableRow(
-                                icon = Icons.Default.Palette,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.DarkMode,
+                                iconColor = Color(0xFF8B5CF6),
                                 title = "Theme",
                                 subtitle = uiState.selectedTheme.displayName,
-                                onClick = { showThemeDialog = true }
+                                onClick = { showThemeSheet = true }
                             )
 
-                            Divider()
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
 
-                            SettingsClickableRow(
-                                icon = Icons.Default.Numbers,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Numbers,
+                                iconColor = Color(0xFF0EA5E9),
                                 title = "Number Format",
-                                subtitle = if (uiState.useIndianFormat) "Indian (Lakhs, Crores)" else "International"
-                            ) {
-                                viewModel.toggleNumberFormat()
-                            }
+                                subtitle = if (uiState.useIndianFormat) "Indian (Lakhs, Crores)" else "International",
+                                onClick = { viewModel.toggleNumberFormat() }
+                            )
                         }
                     }
                 }
@@ -230,31 +336,47 @@ fun SettingsScreen(
 
             // Data & Privacy Section
             item {
-                SettingsSection(title = "Data & Privacy") {
+                PremiumSection(
+                    title = "Data & Privacy",
+                    icon = Icons.Outlined.PrivacyTip
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
                         Column {
-                            SettingsClickableRow(
-                                icon = Icons.Default.PrivacyTip,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Policy,
+                                iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Privacy Policy",
                                 onClick = { /* Navigate */ }
                             )
 
-                            Divider()
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
 
-                            SettingsClickableRow(
-                                icon = Icons.Default.Description,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Description,
+                                iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Terms of Service",
                                 onClick = { /* Navigate */ }
                             )
 
-                            Divider()
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
 
-                            SettingsClickableRow(
-                                icon = Icons.Default.Download,
+                            PremiumClickableRow(
+                                icon = Icons.Outlined.Download,
+                                iconColor = Color(0xFF22C55E),
                                 title = "Export My Data",
+                                subtitle = "Download your portfolio data",
                                 onClick = { viewModel.exportData() }
                             )
                         }
@@ -264,167 +386,107 @@ fun SettingsScreen(
 
             // About Section
             item {
-                SettingsSection(title = "About") {
+                PremiumSection(
+                    title = "About",
+                    icon = Icons.Outlined.Info
+                ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                     ) {
-                        Column {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Version")
+                                Text(
+                                    text = "Version",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 Text(
                                     text = uiState.appVersion,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
-
-                            Divider()
 
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Build")
+                                Text(
+                                    text = "Build",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 Text(
                                     text = uiState.buildNumber,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-
-                            Divider()
-
-                            SettingsClickableRow(
-                                title = "Open Source Licenses",
-                                onClick = { /* Navigate */ }
-                            )
                         }
                     }
                 }
             }
 
-            // Account Actions
+            // Danger Zone
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { showLogoutDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Text("Log Out")
-                    }
+                DangerZoneSection(
+                    onLogout = { showLogoutDialog = true },
+                    onDeleteAccount = { showDeleteAccountDialog = true }
+                )
+            }
 
-                    TextButton(
-                        onClick = { showDeleteAccountDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Delete Account",
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+            // Bottom spacing
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
 
-    // Logout Confirmation Dialog
+    // Dialogs and Sheets
     if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Log Out") },
-            text = { Text("Are you sure you want to log out?") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.logout()
-                        showLogoutDialog = false
-                        onNavigateToLogin()
-                    }
-                ) {
-                    Text("Log Out", color = MaterialTheme.colorScheme.error)
-                }
+        PremiumLogoutDialog(
+            onConfirm = {
+                viewModel.logout()
+                showLogoutDialog = false
+                onNavigateToLogin()
             },
-            dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { showLogoutDialog = false }
         )
     }
 
-    // Delete Account Confirmation Dialog
     if (showDeleteAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAccountDialog = false },
-            title = { Text("Delete Account") },
-            text = { Text("This action cannot be undone. All your data will be permanently deleted.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteAccount()
-                        showDeleteAccountDialog = false
-                        onNavigateToLogin()
-                    }
-                ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+        PremiumDeleteAccountDialog(
+            onConfirm = {
+                viewModel.deleteAccount()
+                showDeleteAccountDialog = false
+                onNavigateToLogin()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAccountDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { showDeleteAccountDialog = false }
         )
     }
 
-    // Theme Selection Dialog
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            title = { Text("Select Theme") },
-            text = {
-                Column {
-                    AppTheme.entries.forEach { theme ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.setTheme(theme)
-                                    showThemeDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = uiState.selectedTheme == theme,
-                                onClick = {
-                                    viewModel.setTheme(theme)
-                                    showThemeDialog = false
-                                }
-                            )
-                            Text(theme.displayName)
-                        }
-                    }
-                }
+    if (showThemeSheet) {
+        PremiumThemeSheet(
+            selectedTheme = uiState.selectedTheme,
+            onSelectTheme = {
+                viewModel.setTheme(it)
+                showThemeSheet = false
             },
-            confirmButton = {}
+            onDismiss = { showThemeSheet = false }
         )
     }
 
-    // PIN Setup Sheet
     if (showPINSetup) {
-        PINSetupDialog(
+        PremiumPINSetupDialog(
             onDismiss = { showPINSetup = false },
             onComplete = {
                 viewModel.onPINSet()
@@ -433,9 +495,8 @@ fun SettingsScreen(
         )
     }
 
-    // TOTP Setup Sheet
     if (showTOTPSetup) {
-        TOTPSetupDialog(
+        PremiumTOTPSetupDialog(
             viewModel = viewModel,
             onDismiss = { showTOTPSetup = false },
             onComplete = {
@@ -447,78 +508,106 @@ fun SettingsScreen(
 }
 
 @Composable
-fun SettingsSection(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        content()
-    }
-}
-
-@Composable
-fun ProfileCard(user: UserProfile?) {
+fun PremiumProfileCard(user: UserProfile?) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.Transparent
+        )
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .background(
+                    Brush.linearGradient(TensorGradients.PrimaryGradient)
+                )
         ) {
+            // Decorative circles
             Box(
                 modifier = Modifier
-                    .size(60.dp)
+                    .size(120.dp)
+                    .offset(x = (-40).dp, y = (-30).dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+                    .background(Color.White.copy(alpha = 0.1f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 20.dp, y = (-20).dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = user?.initials ?: "?",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+                // Avatar
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .border(2.dp, Color.White.copy(alpha = 0.5f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = user?.initials ?: "?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = user?.name ?: "Loading...",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = user?.name ?: "Loading...",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
 
-                Text(
-                    text = user?.email ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    Text(
+                        text = user?.email ?: "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
 
-                user?.kycLevel?.let { level ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (level == "full") Icons.Default.VerifiedUser else Icons.Default.Shield,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = if (level == "full") Color(0xFF4CAF50) else Color(0xFFFF9800)
-                        )
-                        Text(
-                            text = "KYC: ${level.replaceFirstChar { it.uppercase() }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (level == "full") Color(0xFF4CAF50) else Color(0xFFFF9800)
-                        )
+                    user?.kycLevel?.let { level ->
+                        Surface(
+                            color = if (level == "full")
+                                Color(0xFF22C55E).copy(alpha = 0.3f)
+                            else
+                                Color(0xFFF59E0B).copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    if (level == "full") Icons.Default.VerifiedUser else Icons.Default.Shield,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color.White
+                                )
+                                Text(
+                                    text = "KYC ${level.replaceFirstChar { it.uppercase() }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -527,7 +616,43 @@ fun ProfileCard(user: UserProfile?) {
 }
 
 @Composable
-fun BrokerRow(broker: ConnectedBroker) {
+fun PremiumSection(
+    title: String,
+    icon: ImageVector,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+fun PremiumBrokerRow(broker: ConnectedBroker) {
+    val brokerColor = when (broker.type) {
+        BrokerType.ZERODHA -> Color(0xFFE84855)
+        BrokerType.UPSTOX -> Color(0xFF6B3FA0)
+        BrokerType.GROWW -> Color(0xFF00D09C)
+        BrokerType.ANGEL_ONE -> Color(0xFFFF6B35)
+        BrokerType.ICICI_DIRECT -> Color(0xFFF58220)
+        BrokerType.CSV_IMPORT -> Color(0xFF6366F1)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -537,15 +662,16 @@ fun BrokerRow(broker: ConnectedBroker) {
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(brokerColor.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = broker.type.name.first().toString(),
+                text = broker.type.displayName.take(1),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = brokerColor
             )
         }
 
@@ -553,27 +679,45 @@ fun BrokerRow(broker: ConnectedBroker) {
             Text(
                 text = broker.type.displayName,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Last synced: ${broker.lastSynced.format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}",
+                text = "Synced ${broker.lastSynced.format(DateTimeFormatter.ofPattern("dd MMM, HH:mm"))}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(if (broker.isActive) Color(0xFF4CAF50) else Color(0xFFF44336))
-        )
+        Surface(
+            color = if (broker.isActive) Color(0xFF22C55E).copy(alpha = 0.15f) else Color(0xFFEF4444).copy(alpha = 0.15f),
+            shape = RoundedCornerShape(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (broker.isActive) Color(0xFF22C55E) else Color(0xFFEF4444))
+                )
+                Text(
+                    text = if (broker.isActive) "Active" else "Inactive",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (broker.isActive) Color(0xFF22C55E) else Color(0xFFEF4444)
+                )
+            }
+        }
     }
 }
 
 @Composable
-fun SettingsToggleRow(
-    icon: ImageVector? = null,
+fun PremiumToggleRow(
+    icon: ImageVector,
+    iconColor: Color,
     title: String,
     subtitle: String? = null,
     checked: Boolean,
@@ -586,18 +730,26 @@ fun SettingsToggleRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        icon?.let {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = 0.1f)),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
-                imageVector = it,
+                icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                modifier = Modifier.size(20.dp),
+                tint = iconColor
             )
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
             )
             subtitle?.let {
                 Text(
@@ -610,14 +762,48 @@ fun SettingsToggleRow(
 
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+            )
         )
     }
 }
 
 @Composable
-fun SettingsClickableRow(
-    icon: ImageVector? = null,
+fun NotificationToggleItem(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 52.dp)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+            )
+        )
+    }
+}
+
+@Composable
+fun PremiumClickableRow(
+    icon: ImageVector,
+    iconColor: Color,
     title: String,
     subtitle: String? = null,
     showCheck: Boolean = false,
@@ -631,18 +817,26 @@ fun SettingsClickableRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        icon?.let {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = 0.1f)),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
-                imageVector = it,
+                icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                modifier = Modifier.size(20.dp),
+                tint = iconColor
             )
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
             )
             subtitle?.let {
                 Text(
@@ -655,15 +849,16 @@ fun SettingsClickableRow(
 
         if (showCheck) {
             Icon(
-                imageVector = Icons.Default.CheckCircle,
+                Icons.Default.CheckCircle,
                 contentDescription = null,
-                tint = Color(0xFF4CAF50),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp),
+                tint = Color(0xFF22C55E)
             )
+            Spacer(modifier = Modifier.width(8.dp))
         }
 
         Icon(
-            imageVector = Icons.Default.ChevronRight,
+            Icons.Default.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -671,7 +866,295 @@ fun SettingsClickableRow(
 }
 
 @Composable
-fun PINSetupDialog(
+fun DangerZoneSection(
+    onLogout: () -> Unit,
+    onDeleteAccount: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = Color(0xFFEF4444)
+            )
+            Text(
+                text = "Danger Zone",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFEF4444)
+            )
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFFEF4444).copy(alpha = 0.08f)
+            ),
+            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.2f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                GradientButton(
+                    text = "Log Out",
+                    onClick = onLogout,
+                    gradient = Brush.linearGradient(TensorGradients.DangerGradient),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                TextButton(
+                    onClick = onDeleteAccount,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        Icons.Outlined.DeleteForever,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = Color(0xFFEF4444)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Delete Account",
+                        color = Color(0xFFEF4444)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PremiumThemeSheet(
+    selectedTheme: AppTheme,
+    onSelectTheme: (AppTheme) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Select Theme",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            AppTheme.entries.forEach { theme ->
+                val isSelected = selectedTheme == theme
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectTheme(theme) },
+                    color = if (isSelected)
+                        MaterialTheme.colorScheme.primaryContainer
+                    else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            when (theme) {
+                                AppTheme.LIGHT -> Icons.Outlined.LightMode
+                                AppTheme.DARK -> Icons.Outlined.DarkMode
+                                AppTheme.SYSTEM -> Icons.Outlined.SettingsBrightness
+                            },
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = theme.displayName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PremiumLogoutDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFF59E0B).copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = Color(0xFFF59E0B)
+                    )
+                }
+
+                Text(
+                    text = "Log Out",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = "Are you sure you want to log out of your account?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFF59E0B)
+                        )
+                    ) {
+                        Text("Log Out")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PremiumDeleteAccountDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.DeleteForever,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = Color(0xFFEF4444)
+                    )
+                }
+
+                Text(
+                    text = "Delete Account",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFEF4444)
+                )
+
+                Text(
+                    text = "This action cannot be undone. All your data will be permanently deleted.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFEF4444)
+                        )
+                    ) {
+                        Text("Delete")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PremiumPINSetupDialog(
     onDismiss: () -> Unit,
     onComplete: () -> Unit
 ) {
@@ -681,25 +1164,55 @@ fun PINSetupDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (step == 1) "Create PIN" else "Confirm PIN") },
-        text = {
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
             Column(
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(TensorGradients.PrimaryGradient)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White
+                    )
+                }
+
+                Text(
+                    text = if (step == 1) "Create PIN" else "Confirm PIN",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
                 Text(
                     text = if (step == 1) "Enter a 6-digit PIN" else "Re-enter your PIN",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 // PIN dots
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val currentPin = if (step == 1) pin else confirmPin
                     repeat(6) { index ->
                         Box(
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(14.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (currentPin.length > index)
@@ -714,10 +1227,13 @@ fun PINSetupDialog(
                 // Number pad
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("123", "456", "789", " 0<").forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
                             row.forEach { char ->
                                 when (char) {
-                                    ' ' -> Spacer(modifier = Modifier.size(60.dp))
+                                    ' ' -> Spacer(modifier = Modifier.size(56.dp))
                                     '<' -> {
                                         IconButton(
                                             onClick = {
@@ -727,9 +1243,9 @@ fun PINSetupDialog(
                                                     confirmPin = confirmPin.dropLast(1)
                                                 }
                                             },
-                                            modifier = Modifier.size(60.dp)
+                                            modifier = Modifier.size(56.dp)
                                         ) {
-                                            Icon(Icons.Default.Backspace, null)
+                                            Icon(Icons.AutoMirrored.Filled.Backspace, null)
                                         }
                                     }
                                     else -> {
@@ -751,10 +1267,10 @@ fun PINSetupDialog(
                                                     }
                                                 }
                                             },
-                                            modifier = Modifier.size(60.dp),
+                                            modifier = Modifier.size(56.dp),
                                             shape = CircleShape
                                         ) {
-                                            Text(char.toString(), style = MaterialTheme.typography.titleLarge)
+                                            Text(char.toString(), style = MaterialTheme.typography.titleMedium)
                                         }
                                     }
                                 }
@@ -766,23 +1282,22 @@ fun PINSetupDialog(
                 error?.let {
                     Text(
                         text = it,
-                        color = MaterialTheme.colorScheme.error,
+                        color = Color(0xFFEF4444),
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         }
-    )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TOTPSetupDialog(
+fun PremiumTOTPSetupDialog(
     viewModel: SettingsViewModel,
     onDismiss: () -> Unit,
     onComplete: () -> Unit
@@ -795,80 +1310,139 @@ fun TOTPSetupDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Set Up 2FA") },
-        text = {
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
             Column(
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFFF59E0B), Color(0xFFEAB308))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Key,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White
+                    )
+                }
+
+                Text(
+                    text = "Set Up 2FA",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
                 if (uiState.totpSecret != null) {
                     Text(
-                        text = "Scan this code with your authenticator app",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Scan with your authenticator app or enter manually",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
 
                     // QR Code placeholder
                     Box(
                         modifier = Modifier
-                            .size(180.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(160.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("QR Code")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Outlined.QrCode2,
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "QR Code",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
-                    Text(
-                        text = "Or enter manually:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // Manual entry
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = uiState.totpSecret ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    HorizontalDivider()
 
                     Text(
-                        text = uiState.totpSecret ?: "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
+                        text = "Enter verification code",
+                        style = MaterialTheme.typography.labelMedium
                     )
 
-                    Divider()
-
-                    OutlinedTextField(
+                    OTPInput(
                         value = verificationCode,
-                        onValueChange = { if (it.length <= 6) verificationCode = it },
-                        label = { Text("Verification Code") },
-                        singleLine = true
+                        onValueChange = { verificationCode = it },
+                        length = 6
                     )
 
                     uiState.totpError?.let {
                         Text(
                             text = it,
-                            color = MaterialTheme.colorScheme.error,
+                            color = Color(0xFFEF4444),
                             style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+
+                        GradientButton(
+                            text = "Verify",
+                            onClick = {
+                                viewModel.verifyTOTP(verificationCode) { success ->
+                                    if (success) onComplete()
+                                }
+                            },
+                            enabled = verificationCode.length == 6,
+                            gradient = Brush.linearGradient(
+                                colors = listOf(Color(0xFFF59E0B), Color(0xFFEAB308))
+                            ),
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 } else {
                     CircularProgressIndicator()
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    viewModel.verifyTOTP(verificationCode) { success ->
-                        if (success) onComplete()
-                    }
-                },
-                enabled = verificationCode.length == 6
-            ) {
-                Text("Verify & Enable")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
         }
-    )
+    }
 }

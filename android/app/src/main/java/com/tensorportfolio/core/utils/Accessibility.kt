@@ -98,7 +98,7 @@ object Accessibility {
      * Creates accessible description for market regime.
      */
     fun marketRegimeDescription(regime: String, displayName: String): String {
-        return "Market regime: $displayName"
+        return "Market regime: $displayName ($regime)"
     }
 
     /**

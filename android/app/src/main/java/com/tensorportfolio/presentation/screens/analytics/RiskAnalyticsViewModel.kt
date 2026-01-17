@@ -20,7 +20,8 @@ data class RiskMetrics(
     val volatility: Double,
     val beta: Double,
     val sharpeRatio: Double,
-    val maxDrawdown: Double
+    val maxDrawdown: Double,
+    val riskScore: Float = 0f  // 0-100 score for the risk gauge
 )
 
 data class FactorExposure(
@@ -73,7 +74,7 @@ class RiskAnalyticsViewModel(
             // Load data in parallel
             val metricsDeferred = async { loadRiskMetrics(portfolioId) }
             val exposuresDeferred = async { loadFactorExposures(portfolioId) }
-            val stressTestsDeferred = async { loadStressTests(portfolioId) }
+            val stressTestsDeferred = async { loadStressTests() }
 
             metricsDeferred.await()
             exposuresDeferred.await()
@@ -91,19 +92,44 @@ class RiskAnalyticsViewModel(
             val response = apiService.getRiskMetrics(portfolioId)
             if (response.isSuccessful && response.body() != null) {
                 val data = response.body()!!
+                // Calculate risk score based on various metrics (0-100 scale)
+                val riskScore = calculateRiskScore(
+                    var95 = data.var95,
+                    volatility = data.volatility,
+                    beta = data.beta,
+                    maxDrawdown = data.maxDrawdown ?: 0.15
+                )
                 val metrics = RiskMetrics(
                     var95 = data.var95,
                     cvar95 = data.cvar95,
                     volatility = data.volatility,
                     beta = data.beta,
                     sharpeRatio = data.sharpeRatio,
-                    maxDrawdown = data.maxDrawdown ?: 0.15
+                    maxDrawdown = data.maxDrawdown ?: 0.15,
+                    riskScore = riskScore
                 )
                 _uiState.update { it.copy(riskMetrics = metrics) }
             }
         } catch (e: Exception) {
             // Log error
         }
+    }
+
+    private fun calculateRiskScore(var95: Double, volatility: Double, beta: Double, maxDrawdown: Double): Float {
+        // Risk score calculation: higher values = higher risk
+        // VaR contribution (0-30 points): VaR of 5% = 30 points
+        val varScore = (var95 * 100 / 5.0 * 30).coerceIn(0.0, 30.0)
+
+        // Volatility contribution (0-30 points): 30% volatility = 30 points
+        val volScore = (volatility * 100 / 30.0 * 30).coerceIn(0.0, 30.0)
+
+        // Beta contribution (0-20 points): beta of 1.5 = 20 points
+        val betaScore = ((beta - 0.5) / 1.0 * 20).coerceIn(0.0, 20.0)
+
+        // Max drawdown contribution (0-20 points): 30% drawdown = 20 points
+        val drawdownScore = (maxDrawdown * 100 / 30.0 * 20).coerceIn(0.0, 20.0)
+
+        return (varScore + volScore + betaScore + drawdownScore).toFloat().coerceIn(0f, 100f)
     }
 
     private suspend fun loadFactorExposures(portfolioId: String) {
@@ -124,7 +150,7 @@ class RiskAnalyticsViewModel(
         }
     }
 
-    private suspend fun loadStressTests(portfolioId: String) {
+    private suspend fun loadStressTests() {
         // Generate sample stress test scenarios
         val portfolioValue = BigDecimal("1000000") // Sample value
 

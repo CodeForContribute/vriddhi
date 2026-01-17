@@ -1,27 +1,33 @@
 package com.tensorportfolio.presentation.screens.analytics
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tensorportfolio.core.utils.formatIndianCurrency
+import com.tensorportfolio.presentation.components.common.*
+import com.tensorportfolio.presentation.theme.TensorGradients
 import org.koin.androidx.compose.koinViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,81 +45,131 @@ fun TaxCenterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Tax Center") },
-                actions = {
-                    // Fiscal Year Selector
-                    Box {
-                        TextButton(
-                            onClick = { expanded = true }
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color(0xFF22C55E),
+                                            Color(0xFF10B981)
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(uiState.selectedFiscalYear)
                             Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null
+                                Icons.Outlined.AccountBalance,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = Color.White
                             )
                         }
-                        DropdownMenu(
-                            expanded = expanded,
-                            onDismissRequest = { expanded = false }
-                        ) {
-                            uiState.availableFiscalYears.forEach { year ->
-                                DropdownMenuItem(
-                                    text = { Text(year) },
-                                    onClick = {
-                                        viewModel.selectFiscalYear(year)
-                                        expanded = false
-                                    }
+                        Text(
+                            text = "Tax Center",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                actions = {
+                    // Fiscal Year Selector
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Box {
+                            TextButton(
+                                onClick = { expanded = true }
+                            ) {
+                                Text(
+                                    uiState.selectedFiscalYear,
+                                    fontWeight = FontWeight.SemiBold
                                 )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = null
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false }
+                            ) {
+                                uiState.availableFiscalYears.forEach { year ->
+                                    DropdownMenuItem(
+                                        text = { Text(year) },
+                                        onClick = {
+                                            viewModel.selectFiscalYear(year)
+                                            expanded = false
+                                        },
+                                        leadingIcon = {
+                                            if (year == uiState.selectedFiscalYear) {
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent
+                )
             )
         }
     ) { padding ->
         if (uiState.isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
+            TaxCenterLoadingState(modifier = Modifier.padding(padding))
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Tax Summary Section
+                // Tax Summary Hero Section
                 item {
-                    TaxSummarySection(summary = uiState.taxSummary)
+                    PremiumTaxSummarySection(summary = uiState.taxSummary)
                 }
 
                 // Tax-Loss Harvesting Section
                 item {
-                    TaxHarvestingSection(
+                    PremiumHarvestingSection(
                         opportunities = uiState.harvestOpportunities,
                         onHarvest = onHarvestOpportunity
                     )
                 }
 
-                // Realized Gains Section
-                item {
-                    RealizedGainsSection(gains = uiState.realizedGains)
-                }
-
                 // Unrealized Gains Section
                 item {
-                    UnrealizedGainsSection(gains = uiState.unrealizedGainsByType)
+                    PremiumUnrealizedGainsSection(gains = uiState.unrealizedGainsByType)
                 }
 
-                // Tax Calendar Section
+                // Realized Gains Section
                 item {
-                    TaxCalendarSection(deadlines = uiState.taxDeadlines)
+                    PremiumRealizedGainsSection(gains = uiState.realizedGains)
+                }
+
+                // Tax Calendar Timeline Section
+                item {
+                    PremiumTaxCalendarSection(deadlines = uiState.taxDeadlines)
+                }
+
+                // Bottom spacing
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
@@ -121,12 +177,49 @@ fun TaxCenterScreen(
 }
 
 @Composable
-fun TaxSummarySection(summary: TaxSummary?) {
+fun TaxCenterLoadingState(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            repeat(2) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(160.dp),
+                    shape = RoundedCornerShape(16.dp)
+                )
+            }
+        }
+
+        ShimmerBox(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(80.dp),
+            shape = RoundedCornerShape(16.dp)
+        )
+
+        ShimmerBox(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(200.dp),
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+}
+
+@Composable
+fun PremiumTaxSummarySection(summary: TaxSummary?) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Tax Summary",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
+        SectionHeader(
+            title = "Tax Summary",
+            icon = Icons.Outlined.Receipt
         )
 
         if (summary != null) {
@@ -134,89 +227,107 @@ fun TaxSummarySection(summary: TaxSummary?) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TaxTypeCard(
+                PremiumTaxTypeCard(
                     title = "Short Term",
                     subtitle = "Gains < 12 months",
                     amount = summary.stcgAmount,
                     taxAmount = summary.stcgTax,
                     taxRate = "15%",
-                    color = Color(0xFFFF9800),
+                    color = Color(0xFFF59E0B),
+                    icon = Icons.Outlined.Speed,
                     modifier = Modifier.weight(1f)
                 )
-                TaxTypeCard(
+                PremiumTaxTypeCard(
                     title = "Long Term",
                     subtitle = "Gains > 12 months",
                     amount = summary.ltcgAmount,
                     taxAmount = summary.ltcgTax,
                     taxRate = "10%",
-                    color = Color(0xFF4CAF50),
+                    color = Color(0xFF22C55E),
+                    icon = Icons.Outlined.Schedule,
                     exemptionUsed = summary.ltcgExemptionUsed,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            // Total Tax Liability
+            // Total Tax Liability Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                    containerColor = Color.Transparent
                 )
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Total Tax Liability",
-                            style = MaterialTheme.typography.bodyMedium
+                        .background(
+                            Brush.linearGradient(TensorGradients.PrimaryGradient)
                         )
-                        Text(
-                            text = "Estimated for FY",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                        .padding(20.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Total Tax Liability",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Estimated for ${java.time.LocalDate.now().year}-${java.time.LocalDate.now().year + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                        AnimatedCounter(
+                            value = (summary.stcgTax + summary.ltcgTax).toDouble(),
+                            prefix = "₹",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         )
                     }
-                    Text(
-                        text = (summary.stcgTax + summary.ltcgTax).formatIndianCurrency(),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
                 }
             }
         } else {
-            Text(
-                text = "No tax data available",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            EmptyState(
+                icon = Icons.Outlined.Receipt,
+                title = "No Tax Data",
+                message = "Tax information will appear once you have portfolio activity"
             )
         }
     }
 }
 
 @Composable
-fun TaxTypeCard(
+fun PremiumTaxTypeCard(
     title: String,
     subtitle: String,
     amount: BigDecimal,
     taxAmount: BigDecimal,
     taxRate: String,
     color: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     exemptionUsed: BigDecimal? = null,
     modifier: Modifier = Modifier
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = color.copy(alpha = 0.08f)
+        ),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.2f))
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -224,73 +335,61 @@ fun TaxTypeCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(color)
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(color.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = color
+                    )
+                }
+                Column {
                     Text(
-                        text = "Gains",
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = amount.formatIndianCurrency(compact = true),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TaxDetailRow(
+                    label = "Gains",
+                    value = amount.formatIndianCurrency(compact = true)
+                )
+
+                exemptionUsed?.let { exemption ->
+                    TaxDetailRow(
+                        label = "Exemption",
+                        value = "-${exemption.formatIndianCurrency(compact = true)}",
+                        valueColor = Color(0xFF22C55E)
                     )
                 }
 
-                if (exemptionUsed != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Exemption",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "-${exemptionUsed.formatIndianCurrency(compact = true)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF4CAF50)
-                        )
-                    }
-                }
-
-                Divider(modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider(color = color.copy(alpha = 0.2f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Tax @ $taxRate",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = taxAmount.formatIndianCurrency(compact = true),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = color
                     )
@@ -301,7 +400,31 @@ fun TaxTypeCard(
 }
 
 @Composable
-fun TaxHarvestingSection(
+fun TaxDetailRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+fun PremiumHarvestingSection(
     opportunities: List<TaxHarvestOpportunity>,
     onHarvest: (TaxHarvestOpportunity) -> Unit
 ) {
@@ -311,50 +434,76 @@ fun TaxHarvestingSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Tax-Loss Harvesting",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+            SectionHeader(
+                title = "Tax-Loss Harvesting",
+                icon = Icons.Outlined.Savings
             )
 
             if (opportunities.isNotEmpty()) {
                 val totalSavings = opportunities.sumOf { it.potentialSavings }
-                Text(
-                    text = "Save ${totalSavings.formatIndianCurrency(compact = true)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF4CAF50)
-                )
+                Surface(
+                    color = Color(0xFF22C55E).copy(alpha = 0.15f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Save ${totalSavings.formatIndianCurrency(compact = true)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF22C55E),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
         if (opportunities.isEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFF22C55E).copy(alpha = 0.08f)
+                ),
+                border = BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.2f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = Color(0xFF4CAF50)
-                    )
-                    Text(
-                        text = "No tax-loss harvesting opportunities available",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E).copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = Color(0xFF22C55E)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "No Harvesting Opportunities",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Your portfolio has no unrealized losses to harvest",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 opportunities.forEach { opportunity ->
-                    HarvestOpportunityCard(
+                    PremiumHarvestCard(
                         opportunity = opportunity,
                         onHarvest = { onHarvest(opportunity) }
                     )
@@ -365,13 +514,16 @@ fun TaxHarvestingSection(
 }
 
 @Composable
-fun HarvestOpportunityCard(
+fun PremiumHarvestCard(
     opportunity: TaxHarvestOpportunity,
     onHarvest: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -380,208 +532,115 @@ fun HarvestOpportunityCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = opportunity.symbol,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Loss:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = opportunity.unrealizedLoss.formatIndianCurrency(compact = true),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFF44336)
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Tax Saving:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = opportunity.potentialSavings.formatIndianCurrency(compact = true),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF4CAF50)
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = if (opportunity.isLongTerm) "LTCG" else "STCG",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (opportunity.isLongTerm) Color(0xFF4CAF50) else Color(0xFFFF9800),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            if (opportunity.isLongTerm)
-                                Color(0xFF4CAF50).copy(alpha = 0.1f)
-                            else
-                                Color(0xFFFF9800).copy(alpha = 0.1f)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Button(
-                    onClick = onHarvest,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text("Harvest", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun RealizedGainsSection(gains: List<RealizedGain>) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Realized Gains",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        if (gains.isEmpty()) {
-            Text(
-                text = "No realized gains this fiscal year",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // Symbol Badge
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFEF4444).copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = opportunity.symbol.take(2),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFEF4444)
+                    )
+                }
+
                 Column {
-                    // Header
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Symbol",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
+                            text = opportunity.symbol,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = "Type",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(60.dp)
-                        )
-                        Text(
-                            text = "Gain",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(80.dp)
+                        TaxBadge(
+                            type = if (opportunity.isLongTerm) "LTCG" else "STCG",
+                            isLongTerm = opportunity.isLongTerm
                         )
                     }
 
-                    gains.take(5).forEach { gain ->
-                        RealizedGainRow(gain = gain)
-                        Divider()
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                    if (gains.size > 5) {
-                        TextButton(
-                            onClick = { /* View all */ },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("View All ${gains.size} Transactions")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Unrealized Loss",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = opportunity.unrealizedLoss.formatIndianCurrency(compact = true),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFEF4444)
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = "Tax Savings",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = opportunity.potentialSavings.formatIndianCurrency(compact = true),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF22C55E)
+                            )
                         }
                     }
                 }
             }
+
+            GradientButton(
+                text = "Harvest",
+                onClick = onHarvest,
+                gradient = Brush.linearGradient(TensorGradients.SuccessGradient),
+                modifier = Modifier.width(90.dp)
+            )
         }
     }
 }
 
 @Composable
-fun RealizedGainRow(gain: RealizedGain) {
-    val gainColor = if (gain.gainAmount >= BigDecimal.ZERO) Color(0xFF4CAF50) else Color(0xFFF44336)
-    val typeColor = if (gain.isLongTerm) Color(0xFF4CAF50) else Color(0xFFFF9800)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = gain.symbol,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = gain.saleDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Text(
-            text = if (gain.isLongTerm) "LTCG" else "STCG",
-            style = MaterialTheme.typography.labelSmall,
-            color = typeColor,
-            modifier = Modifier.width(60.dp)
-        )
-
-        Text(
-            text = gain.gainAmount.formatIndianCurrency(compact = true),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = gainColor,
-            modifier = Modifier.width(80.dp)
-        )
-    }
-}
-
-@Composable
-fun UnrealizedGainsSection(gains: Map<String, BigDecimal>) {
+fun PremiumUnrealizedGainsSection(gains: Map<String, BigDecimal>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Unrealized Gains by Tax Type",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
+        SectionHeader(
+            title = "Unrealized Gains",
+            icon = Icons.Outlined.TrendingUp
         )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            UnrealizedGainCard(
+            val stcg = gains["stcg"] ?: BigDecimal.ZERO
+            val ltcg = gains["ltcg"] ?: BigDecimal.ZERO
+
+            PremiumUnrealizedCard(
                 title = "STCG",
                 subtitle = "< 12 months",
-                amount = gains["stcg"] ?: BigDecimal.ZERO,
-                color = Color(0xFFFF9800),
+                amount = stcg,
+                color = Color(0xFFF59E0B),
                 modifier = Modifier.weight(1f)
             )
-            UnrealizedGainCard(
+            PremiumUnrealizedCard(
                 title = "LTCG",
                 subtitle = "> 12 months",
-                amount = gains["ltcg"] ?: BigDecimal.ZERO,
-                color = Color(0xFF4CAF50),
+                amount = ltcg,
+                color = Color(0xFF22C55E),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -589,22 +648,27 @@ fun UnrealizedGainsSection(gains: Map<String, BigDecimal>) {
 }
 
 @Composable
-fun UnrealizedGainCard(
+fun PremiumUnrealizedCard(
     title: String,
     subtitle: String,
     amount: BigDecimal,
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val textColor = if (amount >= BigDecimal.ZERO) Color(0xFF4CAF50) else Color(0xFFF44336)
+    val isPositive = amount >= BigDecimal.ZERO
+    val valueColor = if (isPositive) Color(0xFF22C55E) else Color(0xFFEF4444)
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = color.copy(alpha = 0.08f)
+        ),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.2f))
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -612,8 +676,8 @@ fun UnrealizedGainCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .size(10.dp)
+                        .clip(CircleShape)
                         .background(color)
                 )
                 Text(
@@ -629,35 +693,66 @@ fun UnrealizedGainCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Text(
-                text = amount.formatIndianCurrency(compact = true),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = textColor
+            AnimatedCounter(
+                value = amount.toDouble(),
+                prefix = "₹",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = valueColor
+                )
             )
         }
     }
 }
 
 @Composable
-fun TaxCalendarSection(deadlines: List<TaxDeadline>) {
+fun PremiumRealizedGainsSection(gains: List<RealizedGain>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Tax Calendar",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
+        SectionHeader(
+            title = "Realized Gains",
+            icon = Icons.Outlined.AttachMoney
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        if (gains.isEmpty()) {
+            EmptyState(
+                icon = Icons.Outlined.AttachMoney,
+                title = "No Realized Gains",
+                message = "Realized gains will appear after you sell holdings"
+            )
+        } else {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
             ) {
-                deadlines.forEach { deadline ->
-                    TaxDeadlineRow(deadline = deadline)
+                Column {
+                    gains.take(5).forEachIndexed { index, gain ->
+                        PremiumRealizedGainRow(gain = gain)
+                        if (index < gains.size - 1 && index < 4) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+
+                    if (gains.size > 5) {
+                        TextButton(
+                            onClick = { /* View all */ },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(8.dp)
+                        ) {
+                            Text("View All ${gains.size} Transactions")
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -665,49 +760,231 @@ fun TaxCalendarSection(deadlines: List<TaxDeadline>) {
 }
 
 @Composable
-fun TaxDeadlineRow(deadline: TaxDeadline) {
-    val isPast = deadline.date.isBefore(LocalDate.now())
-    val isUpcoming = !isPast && deadline.date.isBefore(LocalDate.now().plusDays(30))
+fun PremiumRealizedGainRow(gain: RealizedGain) {
+    val isProfit = gain.gainAmount >= BigDecimal.ZERO
+    val gainColor = if (isProfit) Color(0xFF22C55E) else Color(0xFFEF4444)
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = if (isPast) Icons.Default.CheckCircle else Icons.Default.DateRange,
-            contentDescription = null,
-            tint = when {
-                isPast -> Color(0xFF4CAF50)
-                isUpcoming -> Color(0xFFFF9800)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(20.dp)
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(gainColor.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = gain.symbol.take(2),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = gainColor
+                )
+            }
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = deadline.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isUpcoming) FontWeight.Medium else FontWeight.Normal
-            )
-            Text(
-                text = deadline.description,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = gain.symbol,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TaxBadge(
+                        type = if (gain.isLongTerm) "LTCG" else "STCG",
+                        isLongTerm = gain.isLongTerm
+                    )
+                }
+                Text(
+                    text = gain.saleDate.format(DateTimeFormatter.ofPattern("dd MMM yyyy")),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
-        Text(
-            text = deadline.date.format(DateTimeFormatter.ofPattern("dd MMM")),
-            style = MaterialTheme.typography.labelMedium,
-            color = when {
-                isPast -> MaterialTheme.colorScheme.onSurfaceVariant
-                isUpcoming -> Color(0xFFFF9800)
-                else -> MaterialTheme.colorScheme.onSurface
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = gain.gainAmount.formatIndianCurrency(compact = true),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = gainColor
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (isProfit) Icons.Default.TrendingUp else Icons.Default.TrendingDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = gainColor
+                )
+                Text(
+                    text = if (isProfit) "Profit" else "Loss",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = gainColor
+                )
             }
+        }
+    }
+}
+
+@Composable
+fun PremiumTaxCalendarSection(deadlines: List<TaxDeadline>) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader(
+            title = "Tax Calendar",
+            icon = Icons.Outlined.CalendarMonth
         )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                deadlines.forEachIndexed { index, deadline ->
+                    TaxTimelineItem(
+                        deadline = deadline,
+                        isLast = index == deadlines.size - 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TaxTimelineItem(
+    deadline: TaxDeadline,
+    isLast: Boolean
+) {
+    val today = LocalDate.now()
+    val isPast = deadline.date.isBefore(today)
+    val isUpcoming = !isPast && deadline.date.isBefore(today.plusDays(30))
+    val daysUntil = ChronoUnit.DAYS.between(today, deadline.date)
+
+    val statusColor = when {
+        isPast -> Color(0xFF22C55E)
+        isUpcoming -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Row(modifier = Modifier.fillMaxWidth()) {
+        // Timeline indicator
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(40.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isPast) statusColor
+                        else statusColor.copy(alpha = 0.2f)
+                    )
+                    .then(
+                        if (!isPast) Modifier.border(
+                            width = 2.dp,
+                            color = statusColor,
+                            shape = CircleShape
+                        ) else Modifier
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isPast) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = Color.White
+                    )
+                }
+            }
+
+            if (!isLast) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .height(60.dp)
+                        .background(
+                            if (isPast) statusColor.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
+                )
+            }
+        }
+
+        // Content
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, bottom = if (isLast) 0.dp else 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = deadline.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isUpcoming) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isPast)
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = deadline.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = deadline.date.format(DateTimeFormatter.ofPattern("dd MMM")),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = statusColor
+                    )
+
+                    if (!isPast && daysUntil <= 30) {
+                        Surface(
+                            color = statusColor.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = if (daysUntil == 0L) "Today" else "${daysUntil}d left",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

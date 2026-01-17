@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
+import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -15,9 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -31,20 +32,66 @@ import com.tensorportfolio.presentation.screens.broker.BrokerConnectionScreen
 import com.tensorportfolio.presentation.screens.dashboard.DashboardScreen
 import com.tensorportfolio.presentation.screens.kyc.KYCScreen
 import com.tensorportfolio.presentation.screens.optimize.OptimizationScreen
-// import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailScreen  // Commented out - needs refactoring
+import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailScreen
 import com.tensorportfolio.presentation.screens.portfolio.PortfolioScreen
 import com.tensorportfolio.presentation.screens.settings.SettingsScreen
-// import com.tensorportfolio.presentation.screens.trade.TradeScreen  // Commented out - needs TradeSide enum
+import com.tensorportfolio.presentation.screens.trade.TradeScreen
+import com.tensorportfolio.presentation.screens.trade.TradeSide
 import com.tensorportfolio.presentation.theme.TensorPortfolioTheme
-import org.koin.androidx.compose.koinViewModel
+import android.content.Intent
+import android.net.Uri
+import com.tensorportfolio.presentation.screens.broker.BrokerConnectionViewModel
+import org.koin.androidx.viewmodel.ext.android.viewModel
+
+/**
+ * Data class to hold OAuth callback information.
+ */
+data class OAuthCallback(
+    val broker: String,
+    val code: String,
+    val state: String?
+)
 
 class MainActivity : ComponentActivity() {
+    private val brokerViewModel: BrokerConnectionViewModel by viewModel()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Handle OAuth callback from intent
+        handleOAuthIntent(intent)
+
         enableEdgeToEdge()
         setContent {
             TensorPortfolioTheme {
                 TensorPortfolioApp()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Handle OAuth callback when app is already running
+        handleOAuthIntent(intent)
+    }
+
+    /**
+     * Parse OAuth callback from deep link intent.
+     * Handles: tensorportfolio://callback/broker?code=xxx&state=yyy
+     */
+    private fun handleOAuthIntent(intent: Intent?) {
+        intent?.data?.let { uri ->
+            if (uri.scheme == "tensorportfolio" && uri.host == "callback") {
+                val pathSegments = uri.pathSegments
+                if (pathSegments.isNotEmpty()) {
+                    val broker = pathSegments[0]  // e.g., "zerodha", "upstox"
+                    val code = uri.getQueryParameter("code")
+                    val state = uri.getQueryParameter("state")
+
+                    if (code != null) {
+                        brokerViewModel.handleOAuthCallback(broker, code, state)
+                    }
+                }
             }
         }
     }
@@ -169,25 +216,33 @@ fun TensorPortfolioApp() {
                 )
             }
 
-            // TODO: HoldingDetailScreen needs refactoring to load holding by ID
-            // composable(
-            //     route = Screen.HoldingDetail.route,
-            //     arguments = listOf(navArgument("holdingId") { type = NavType.StringType })
-            // ) { backStackEntry ->
-            //     val holdingId = backStackEntry.arguments?.getString("holdingId") ?: ""
-            //     HoldingDetailScreen(...)
-            // }
+            composable(
+                route = Screen.HoldingDetail.route,
+                arguments = listOf(navArgument("holdingId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val holdingId = backStackEntry.arguments?.getString("holdingId") ?: ""
+                HoldingDetailScreen(
+                    holdingId = holdingId,
+                    onNavigateBack = { navController.popBackStack() },
+                    onBuy = { symbol ->
+                        navController.navigate(Screen.Trade.createRoute(symbol, "buy"))
+                    },
+                    onSell = { symbol ->
+                        navController.navigate(Screen.Trade.createRoute(symbol, "sell"))
+                    }
+                )
+            }
 
             composable(Screen.Optimize.route) {
                 OptimizationScreen(
-                    onNavigateToTrade = { recommendations ->
+                    onNavigateToTrade = { _ ->
                         // Navigate with recommendations to execute trades
                     }
                 )
             }
 
             composable(Screen.Analytics.route) {
-                AnalyticsTabScreen(navController = navController)
+                AnalyticsTabScreen()
             }
 
             composable(Screen.RiskAnalytics.route) {
@@ -219,24 +274,34 @@ fun TensorPortfolioApp() {
                 )
             }
 
-            // TODO: TradeScreen needs TradeSide enum instead of String
-            // composable(
-            //     route = Screen.Trade.route,
-            //     arguments = listOf(
-            //         navArgument("symbol") { type = NavType.StringType },
-            //         navArgument("side") { type = NavType.StringType }
-            //     )
-            // ) { backStackEntry ->
-            //     val symbol = backStackEntry.arguments?.getString("symbol") ?: ""
-            //     val side = backStackEntry.arguments?.getString("side") ?: "buy"
-            //     TradeScreen(...)
-            // }
+            composable(
+                route = Screen.Trade.route,
+                arguments = listOf(
+                    navArgument("symbol") { type = NavType.StringType },
+                    navArgument("side") { type = NavType.StringType }
+                )
+            ) { backStackEntry ->
+                val symbol = backStackEntry.arguments?.getString("symbol") ?: ""
+                val sideString = backStackEntry.arguments?.getString("side") ?: "buy"
+                val side = when (sideString.lowercase()) {
+                    "sell" -> TradeSide.SELL
+                    else -> TradeSide.BUY
+                }
+                TradeScreen(
+                    symbol = symbol,
+                    side = side,
+                    onBack = { navController.popBackStack() },
+                    onSuccess = {
+                        navController.popBackStack()
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-fun AnalyticsTabScreen(navController: NavHostController) {
+fun AnalyticsTabScreen() {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Risk", "Tax")
 
@@ -281,8 +346,8 @@ val bottomNavItems = listOf(
     BottomNavItem(
         route = Screen.Optimize.route,
         label = "Optimize",
-        selectedIcon = Icons.Filled.TrendingUp,
-        unselectedIcon = Icons.Outlined.TrendingUp
+        selectedIcon = Icons.AutoMirrored.Filled.TrendingUp,
+        unselectedIcon = Icons.AutoMirrored.Outlined.TrendingUp
     ),
     BottomNavItem(
         route = Screen.Analytics.route,

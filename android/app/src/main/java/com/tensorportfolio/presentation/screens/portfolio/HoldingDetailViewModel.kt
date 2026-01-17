@@ -18,6 +18,7 @@ import java.time.temporal.ChronoUnit
 data class HoldingDetailUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val holding: com.tensorportfolio.domain.entities.Holding? = null,
     val taxLots: List<TaxLot> = emptyList(),
     val portfolioWeight: BigDecimal? = null,
     val avgHoldingPeriod: String? = null,
@@ -33,9 +34,62 @@ class HoldingDetailViewModel(
     val uiState: StateFlow<HoldingDetailUiState> = _uiState.asStateFlow()
 
     private var currentSymbol: String? = null
+    private var currentHoldingId: String? = null
+
+    /**
+     * Load holding by ID - fetches the holding data from the repository
+     */
+    fun loadHoldingById(holdingId: String) {
+        currentHoldingId = holdingId
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+            val portfolioId = sharedPreferences.getString(
+                Constants.SharedPrefs.ACTIVE_PORTFOLIO_ID,
+                null
+            )
+
+            if (portfolioId == null) {
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = "No active portfolio found")
+                }
+                return@launch
+            }
+
+            // Fetch holdings and find the one matching the ID
+            val result = portfolioRepository.getHoldings(portfolioId)
+            result.fold(
+                onSuccess = { holdings ->
+                    val holding = holdings.find { it.id == holdingId }
+                    if (holding != null) {
+                        currentSymbol = holding.symbol
+                        _uiState.update { it.copy(holding = holding) }
+                        // Now load additional details
+                        loadTaxLots(holdingId)
+                        loadMetrics(holdingId)
+                    } else {
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = "Holding not found")
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Failed to load holding"
+                        )
+                    }
+                }
+            )
+
+            _uiState.update { it.copy(isLoading = false) }
+        }
+    }
 
     fun loadHoldingDetails(holdingId: String, symbol: String? = null) {
         currentSymbol = symbol
+        currentHoldingId = holdingId
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
 

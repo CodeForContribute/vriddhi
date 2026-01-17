@@ -75,7 +75,7 @@ class TradeViewModel(
 
         // Load quote if not provided
         if (holding?.currentPrice == null) {
-            loadQuote(symbol)
+            loadQuote()
         }
 
         // Load connected broker
@@ -101,10 +101,27 @@ class TradeViewModel(
         }
     }
 
-    private fun loadQuote(symbol: String) {
+    private fun loadQuote() {
+        val symbol = _uiState.value.symbol
+        if (symbol.isBlank()) return
+
         viewModelScope.launch {
-            // API call to get current quote
-            // For now, leave currentPrice as null if not provided
+            try {
+                val response = apiService.getQuote(symbol)
+                if (response.isSuccessful && response.body() != null) {
+                    val quote = response.body()!!
+                    _uiState.update {
+                        it.copy(
+                            currentPrice = quote.currentPrice,
+                            dayChange = quote.dayChange,
+                            dayChangePercent = quote.dayChangePercent
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // Quote fetch failed - price will remain null
+                // User can still proceed with limit orders
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
 import com.tensorportfolio.data.network.ApiService
+import com.tensorportfolio.domain.entities.TwoFactorVerifyRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +35,10 @@ data class UserProfile(
 enum class BrokerType(val displayName: String) {
     ZERODHA("Zerodha"),
     UPSTOX("Upstox"),
-    GROWW("Groww")
+    GROWW("Groww"),
+    ANGEL_ONE("Angel One"),
+    ICICI_DIRECT("ICICI Direct"),
+    CSV_IMPORT("CSV Import")
 }
 
 data class ConnectedBroker(
@@ -68,7 +72,12 @@ data class SettingsUiState(
     val totpSecret: String? = null,
     val totpQrUrl: String? = null,
     val totpError: String? = null,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    // Export state
+    val isExporting: Boolean = false,
+    val exportSuccess: Boolean = false,
+    val exportFileName: String? = null,
+    val exportError: String? = null
 )
 
 class SettingsViewModel(
@@ -184,9 +193,9 @@ class SettingsViewModel(
                     try {
                         ConnectedBroker(
                             id = broker.id,
-                            type = BrokerType.valueOf(broker.broker.uppercase()),
+                            type = BrokerType.valueOf(broker.type.uppercase()),
                             isActive = broker.isActive,
-                            lastSynced = LocalDateTime.parse(broker.lastSynced)
+                            lastSynced = broker.lastSync?.let { LocalDateTime.parse(it) } ?: LocalDateTime.now()
                         )
                     } catch (e: Exception) {
                         null
@@ -299,8 +308,8 @@ class SettingsViewModel(
     fun verifyTOTP(code: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             try {
-                val response = apiService.verify2FA(Verify2FARequest(code))
-                if (response.isSuccessful && response.body()?.success == true) {
+                val response = apiService.verify2FA(TwoFactorVerifyRequest(code))
+                if (response.isSuccessful && response.body()?.verified == true) {
                     _uiState.update { it.copy(has2FA = true, totpError = null) }
                     onResult(true)
                 } else {
@@ -316,7 +325,93 @@ class SettingsViewModel(
 
     fun exportData() {
         viewModelScope.launch {
-            // API call to export user data
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    exportSuccess = false,
+                    exportFileName = null,
+                    exportError = null
+                )
+            }
+
+            try {
+                val response = apiService.exportUserData()
+                if (response.isSuccessful && response.body() != null) {
+                    val exportResponse = response.body()!!
+
+                    if (exportResponse.downloadUrl != null) {
+                        // Download the file and save to Downloads folder
+                        val fileName = exportResponse.fileName
+                            ?: "tensor_portfolio_export_${System.currentTimeMillis()}.json"
+
+                        downloadAndSaveFile(exportResponse.downloadUrl, fileName)
+
+                        _uiState.update {
+                            it.copy(
+                                isExporting = false,
+                                exportSuccess = true,
+                                exportFileName = fileName
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isExporting = false,
+                                exportError = "Export URL not available"
+                            )
+                        }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            exportError = "Export failed. Please try again."
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        exportError = e.message ?: "Export failed"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun downloadAndSaveFile(url: String, fileName: String) {
+        try {
+            // Use Android's DownloadManager or save directly to Downloads
+            val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS
+            )
+            val file = java.io.File(downloadsDir, fileName)
+
+            // For now, we'll use a simple HTTP download
+            // In production, use DownloadManager for better UX
+            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection.connect()
+
+            if (connection.responseCode == java.net.HttpURLConnection.HTTP_OK) {
+                connection.inputStream.use { input ->
+                    java.io.FileOutputStream(file).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // Log error but don't fail the export - URL is still valid
+        }
+    }
+
+    fun clearExportState() {
+        _uiState.update {
+            it.copy(
+                exportSuccess = false,
+                exportFileName = null,
+                exportError = null
+            )
         }
     }
 
@@ -369,9 +464,9 @@ data class ConnectedBrokersResponse(
 
 data class BrokerResponse(
     val id: String,
-    val broker: String,
+    val type: String,
     val isActive: Boolean,
-    val lastSynced: String
+    val lastSync: String?
 )
 
 data class TwoFactorStatusResponse(

@@ -3,6 +3,7 @@ package com.tensorportfolio.core.di
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.tensorportfolio.core.utils.Constants
+import com.tensorportfolio.data.local.database.AppDatabase
 import com.tensorportfolio.data.local.secure.BiometricAuthManager
 import com.tensorportfolio.data.local.secure.SecureStorage
 import com.tensorportfolio.data.network.ApiService
@@ -10,6 +11,8 @@ import com.tensorportfolio.data.network.interceptors.AuthInterceptor
 import com.tensorportfolio.data.network.interceptors.CertificatePinningInterceptor
 import com.tensorportfolio.data.repositories.AuthRepositoryImpl
 import com.tensorportfolio.data.repositories.PortfolioRepositoryImpl
+import com.tensorportfolio.data.sync.SyncManager
+import com.tensorportfolio.data.network.websocket.WebSocketManager
 import com.tensorportfolio.domain.repositories.AuthRepository
 import com.tensorportfolio.domain.repositories.PortfolioRepository
 import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
@@ -46,6 +49,18 @@ val appModule = module {
             android.content.Context.MODE_PRIVATE
         )
     }
+
+    // Database
+    single { AppDatabase.getInstance(androidContext()) }
+
+    // DAOs
+    single { get<AppDatabase>().portfolioDao() }
+    single { get<AppDatabase>().holdingDao() }
+    single { get<AppDatabase>().taxLotDao() }
+    single { get<AppDatabase>().notificationDao() }
+    single { get<AppDatabase>().marketDataDao() }
+    single { get<AppDatabase>().brokerDao() }
+    single { get<AppDatabase>().syncDao() }
 }
 
 val networkModule = module {
@@ -97,11 +112,15 @@ val networkModule = module {
 
     // API Service
     single { get<Retrofit>().create(ApiService::class.java) }
+
+    // WebSocket Manager
+    single { WebSocketManager(get(), get(), get()) }
 }
 
 val repositoryModule = module {
     single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
-    single<PortfolioRepository> { PortfolioRepositoryImpl(get()) }
+    single<PortfolioRepository> { PortfolioRepositoryImpl(get(), get(), get(), get(), get()) }
+    single { SyncManager(androidContext(), get(), get(), get()) }
 }
 
 val viewModelModule = module {
