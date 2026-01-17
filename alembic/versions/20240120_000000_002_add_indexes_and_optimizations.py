@@ -76,11 +76,9 @@ def upgrade() -> None:
     )
 
     # Prices - time-series queries (hypertable already has time index)
-    op.create_index(
-        "ix_prices_security_date",
-        "prices",
-        ["security_id", "date DESC"]
-    )
+    op.execute("""
+        CREATE INDEX ix_prices_security_date ON prices (security_id, date DESC)
+    """)
 
     # Corporate actions - upcoming and unprocessed actions
     op.create_index(
@@ -104,16 +102,12 @@ def upgrade() -> None:
     )
 
     # Trades - common query patterns
-    op.create_index(
-        "ix_trades_portfolio_date",
-        "trades",
-        ["portfolio_id", "trade_date DESC"]
-    )
-    op.create_index(
-        "ix_trades_security_date",
-        "trades",
-        ["security_id", "trade_date DESC"]
-    )
+    op.execute("""
+        CREATE INDEX ix_trades_portfolio_date ON trades (portfolio_id, trade_date DESC)
+    """)
+    op.execute("""
+        CREATE INDEX ix_trades_security_date ON trades (security_id, trade_date DESC)
+    """)
     op.create_index(
         "ix_trades_status",
         "trades",
@@ -134,11 +128,9 @@ def upgrade() -> None:
     )
 
     # Holdings - portfolio composition queries
-    op.create_index(
-        "ix_holdings_portfolio_weight",
-        "holdings",
-        ["portfolio_id", "current_weight DESC"]
-    )
+    op.execute("""
+        CREATE INDEX ix_holdings_portfolio_weight ON holdings (portfolio_id, current_weight DESC NULLS LAST)
+    """)
 
     # Tax lots - open lots for FIFO and tax-loss harvesting
     op.create_index(
@@ -155,11 +147,9 @@ def upgrade() -> None:
     )
 
     # Optimization runs - recent runs and status
-    op.create_index(
-        "ix_optimization_runs_portfolio_recent",
-        "optimization_runs",
-        ["portfolio_id", "created_at DESC"]
-    )
+    op.execute("""
+        CREATE INDEX ix_optimization_runs_portfolio_recent ON optimization_runs (portfolio_id, created_at DESC)
+    """)
     op.create_index(
         "ix_optimization_runs_status",
         "optimization_runs",
@@ -168,18 +158,14 @@ def upgrade() -> None:
     )
 
     # Factor exposures - lookup by date
-    op.create_index(
-        "ix_factor_exposures_date",
-        "factor_exposures",
-        ["as_of_date DESC"]
-    )
+    op.execute("""
+        CREATE INDEX ix_factor_exposures_date ON factor_exposures (as_of_date DESC)
+    """)
 
     # Audit logs - compliance queries
-    op.create_index(
-        "ix_audit_logs_date_range",
-        "audit_logs",
-        ["created_at DESC", "action"]
-    )
+    op.execute("""
+        CREATE INDEX ix_audit_logs_date_range ON audit_logs (created_at DESC, action)
+    """)
 
     # ==========================================================================
     # Full-Text Search Indexes

@@ -57,6 +57,16 @@ class UserResponse(BaseModel):
         from_attributes = True
 
 
+class RegisterResponse(BaseModel):
+    """User registration response with tokens."""
+
+    user: UserResponse
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
 class Token(BaseModel):
     """JWT token response."""
 
@@ -225,12 +235,13 @@ async def get_current_user(
 
 
 # Routes
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
 async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     """
     Register a new user.
 
     Creates a new user account with the provided credentials.
+    Returns user info along with access and refresh tokens for immediate use.
     """
     # Check if email already exists
     existing_result = await db.execute(
@@ -261,15 +272,24 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     await db.flush()
     await db.refresh(new_user)
 
+    # Create tokens for immediate authentication
+    access_token = create_access_token(data={"sub": str(new_user.id), "email": new_user.email})
+    refresh_token = create_refresh_token(data={"sub": str(new_user.id)})
+
     logger.info("user_registered", email=user.email, user_id=str(new_user.id))
 
-    return UserResponse(
-        id=str(new_user.id),
-        email=new_user.email,
-        full_name=new_user.full_name,
-        is_active=new_user.is_active,
-        is_verified=new_user.is_verified,
-        created_at=new_user.created_at,
+    return RegisterResponse(
+        user=UserResponse(
+            id=str(new_user.id),
+            email=new_user.email,
+            full_name=new_user.full_name,
+            is_active=new_user.is_active,
+            is_verified=new_user.is_verified,
+            created_at=new_user.created_at,
+        ),
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.jwt.access_token_expire_minutes * 60,
     )
 
 

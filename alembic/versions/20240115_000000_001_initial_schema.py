@@ -170,12 +170,17 @@ def upgrade() -> None:
     )
     op.create_index("ix_prices_date", "prices", ["date"])
 
-    # Convert prices to hypertable
-    op.execute(
-        "SELECT create_hypertable('prices', 'date', "
-        "chunk_time_interval => INTERVAL '1 month', "
-        "if_not_exists => TRUE)"
-    )
+    # Convert prices to hypertable (only if TimescaleDB is available)
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+                PERFORM create_hypertable('prices', 'date',
+                    chunk_time_interval => INTERVAL '1 month',
+                    if_not_exists => TRUE);
+            END IF;
+        END $$;
+    """)
 
     # Corporate actions table
     op.create_table(
@@ -452,11 +457,16 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
-    op.execute(
-        "SELECT create_hypertable('fii_dii_flows', 'date', "
-        "chunk_time_interval => INTERVAL '1 month', "
-        "if_not_exists => TRUE)"
-    )
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+                PERFORM create_hypertable('fii_dii_flows', 'date',
+                    chunk_time_interval => INTERVAL '1 month',
+                    if_not_exists => TRUE);
+            END IF;
+        END $$;
+    """)
 
     # Market regime states table (hypertable)
     op.create_table(
@@ -479,11 +489,16 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
-    op.execute(
-        "SELECT create_hypertable('market_regime_states', 'date', "
-        "chunk_time_interval => INTERVAL '1 month', "
-        "if_not_exists => TRUE)"
-    )
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+                PERFORM create_hypertable('market_regime_states', 'date',
+                    chunk_time_interval => INTERVAL '1 month',
+                    if_not_exists => TRUE);
+            END IF;
+        END $$;
+    """)
 
     # Factor exposures table
     op.create_table(
@@ -540,11 +555,16 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
-    op.execute(
-        "SELECT create_hypertable('factor_returns', 'date', "
-        "chunk_time_interval => INTERVAL '1 month', "
-        "if_not_exists => TRUE)"
-    )
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+                PERFORM create_hypertable('factor_returns', 'date',
+                    chunk_time_interval => INTERVAL '1 month',
+                    if_not_exists => TRUE);
+            END IF;
+        END $$;
+    """)
 
     # Audit logs table
     op.create_table(

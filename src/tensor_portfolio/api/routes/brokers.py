@@ -270,6 +270,21 @@ async def handle_broker_callback(
     )
 
 
+@router.post("/{broker_type}/connect", response_model=BrokerConnectResponse)
+async def connect_broker_by_type(
+    broker_type: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Initiate OAuth connection to a specific broker (path-based).
+
+    Alternative endpoint that takes broker type from path instead of body.
+    """
+    request = BrokerConnectRequest(broker_type=broker_type)
+    return await initiate_broker_connection(request, current_user, db)
+
+
 @router.delete("/{broker_type}")
 async def disconnect_broker(
     broker_type: str,
