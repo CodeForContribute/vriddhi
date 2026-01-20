@@ -47,7 +47,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="tensorportfolio"
-                    android:host="callback" />
+                    android:host="callback"
+                    android:pathPattern="/.*" />
             </intent-filter>
 
             <!-- HTTPS deep links -->

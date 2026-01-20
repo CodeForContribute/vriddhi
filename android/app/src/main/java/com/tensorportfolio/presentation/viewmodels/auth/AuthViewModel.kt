@@ -118,12 +118,16 @@ class AuthViewModel(
             )
 
             result.fold(
-                onSuccess = {
-                    // Auto-login after registration
-                    email.value = registerEmail.value
-                    password.value = registerPassword.value
-                    login()
+                onSuccess = { response ->
+                    // Tokens are now stored during registration, no need to login again
                     clearRegisterForm()
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isAuthenticated = true,
+                            errorMessage = null
+                        )
+                    }
                 },
                 onFailure = { error ->
                     _uiState.update {

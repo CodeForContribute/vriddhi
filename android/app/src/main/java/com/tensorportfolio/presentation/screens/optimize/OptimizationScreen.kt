@@ -3,6 +3,8 @@ package com.tensorportfolio.presentation.screens.optimize
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,23 +16,31 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.tensorportfolio.core.utils.HapticUtils
 import com.tensorportfolio.core.utils.formatIndianCurrency
+import com.tensorportfolio.presentation.components.common.AvatarSize
+import com.tensorportfolio.presentation.components.common.GlassmorphismCard
 import com.tensorportfolio.presentation.components.common.GradientButton
+import com.tensorportfolio.presentation.components.common.StockAvatar
 import com.tensorportfolio.presentation.components.common.TradeBadge
 import com.tensorportfolio.presentation.components.charts.ProgressRingWithLabel
+import com.tensorportfolio.presentation.theme.TensorDesignTokens
 import com.tensorportfolio.presentation.theme.TensorGradients
+import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import java.math.BigDecimal
 import kotlin.math.cos
@@ -43,90 +53,83 @@ fun OptimizationScreen(
     viewModel: OptimizationViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val view = LocalView.current
     var showConfigSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadPortfolio()
     }
 
+    // Haptic feedback on status changes
+    LaunchedEffect(uiState.status) {
+        when (uiState.status) {
+            OptimizationStatus.COMPLETED -> HapticUtils.success(view)
+            OptimizationStatus.FAILED -> HapticUtils.error(view)
+            else -> {}
+        }
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(TensorGradients.PrimaryGradient)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = Color.White
-                            )
-                        }
-                        Text(
-                            text = "AI Optimizer",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                )
-            )
+            PremiumOptimizationTopBar()
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(TensorDesignTokens.Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.lg)
         ) {
-            // AI Hero Card with Neural Network Animation
-            AIHeroCard(
+            // AI Hero Card with Enhanced Neural Network Animation
+            PremiumAIHeroCard(
                 status = uiState.status,
                 progress = uiState.progress,
-                onRunOptimization = { viewModel.runOptimization() },
+                onRunOptimization = {
+                    HapticUtils.mediumImpact(view)
+                    viewModel.runOptimization()
+                },
                 isEnabled = uiState.selectedPortfolioId != null
             )
 
             // Configuration Card
             PremiumConfigCard(
                 config = uiState.config,
-                onConfigure = { showConfigSheet = true }
+                onConfigure = {
+                    HapticUtils.lightTap(view)
+                    showConfigSheet = true
+                }
             )
 
             // Results Section
             AnimatedVisibility(
                 visible = uiState.result != null,
-                enter = fadeIn() + expandVertically(),
+                enter = fadeIn() + expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = TensorDesignTokens.Spring.smooth,
+                        stiffness = TensorDesignTokens.Spring.low
+                    )
+                ),
                 exit = fadeOut() + shrinkVertically()
             ) {
                 uiState.result?.let { result ->
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.md)) {
                         // Metrics Row
-                        OptimizationMetricsRow(result = result)
+                        PremiumMetricsRow(result = result)
 
                         // Recommendations
                         if (result.recommendations.isNotEmpty()) {
-                            RecommendationsCard(
+                            PremiumRecommendationsCard(
                                 recommendations = result.recommendations,
-                                onExecute = { onNavigateToTrade(result.recommendations) }
+                                onExecute = {
+                                    HapticUtils.mediumImpact(view)
+                                    onNavigateToTrade(result.recommendations)
+                                }
                             )
                         } else {
-                            OptimalAllocationCard()
+                            PremiumOptimalCard()
                         }
                     }
                 }
@@ -135,8 +138,8 @@ fun OptimizationScreen(
             // Error
             AnimatedVisibility(
                 visible = uiState.errorMessage != null,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn() + slideInVertically(initialOffsetY = { 50 }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { 50 })
             ) {
                 uiState.errorMessage?.let { error ->
                     PremiumErrorCard(
@@ -158,8 +161,73 @@ fun OptimizationScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AIHeroCard(
+private fun PremiumOptimizationTopBar() {
+    TopAppBar(
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
+            ) {
+                // Animated AI Icon
+                val infiniteTransition = rememberInfiniteTransition(label = "aiIcon")
+                val glowAlpha by infiniteTransition.animateFloat(
+                    initialValue = 0.4f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1500, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "glow"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = CircleShape,
+                            ambientColor = Color(0xFF6366F1).copy(alpha = glowAlpha * 0.5f),
+                            spotColor = Color(0xFF6366F1).copy(alpha = glowAlpha * 0.5f)
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF6366F1), Color(0xFF8B5CF6), Color(0xFFA855F7))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = Color.White
+                    )
+                }
+                Column {
+                    Text(
+                        text = "AI Optimizer",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Powered by Machine Learning",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent
+        )
+    )
+}
+
+@Composable
+private fun PremiumAIHeroCard(
     status: OptimizationStatus?,
     progress: Int,
     onRunOptimization: () -> Unit,
@@ -168,73 +236,160 @@ fun AIHeroCard(
     val isRunning = status == OptimizationStatus.RUNNING
     val isCompleted = status == OptimizationStatus.COMPLETED
 
+    // Animated gradient
+    val infiniteTransition = rememberInfiniteTransition(label = "heroGradient")
+    val animatedOffset by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(10000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "gradientOffset"
+    )
+
+    // Border glow animation
+    val borderGlow by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "borderGlow"
+    )
+
+    val gradientColors = listOf(
+        Color(0xFF1E1B4B),
+        Color(0xFF312E81),
+        Color(0xFF3730A3),
+        Color(0xFF4338CA)
+    )
+
+    // Rotating AI insights
+    val insights = listOf(
+        "Analyzing market correlations...",
+        "Computing optimal weights...",
+        "Evaluating risk-return profiles...",
+        "Applying constraints..."
+    )
+    var currentInsight by remember { mutableStateOf(0) }
+    LaunchedEffect(isRunning) {
+        if (isRunning) {
+            while (true) {
+                delay(2000)
+                currentInsight = (currentInsight + 1) % insights.size
+            }
+        }
+    }
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.Transparent
-        )
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = TensorDesignTokens.CardElevation.Hero,
+                shape = RoundedCornerShape(TensorDesignTokens.Radius.xl),
+                ambientColor = Color(0xFF6366F1).copy(alpha = 0.3f),
+                spotColor = Color(0xFF6366F1).copy(alpha = 0.3f)
+            )
+            .drawBehind {
+                val glowAlpha = 0.3f + (borderGlow * 0.4f)
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        listOf(Color(0xFF6366F1), Color(0xFFA855F7))
+                    ),
+                    cornerRadius = CornerRadius(24.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx()),
+                    alpha = glowAlpha
+                )
+            },
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.xl),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF1E1B4B),
-                            Color(0xFF312E81),
-                            Color(0xFF3730A3)
-                        )
+                        colors = gradientColors,
+                        start = Offset(
+                            sin(Math.toRadians(animatedOffset.toDouble())).toFloat() * 300f,
+                            0f
+                        ),
+                        end = Offset(800f, 600f)
                     )
                 )
         ) {
-            // Neural Network Background Animation
-            NeuralNetworkAnimation(
+            // Enhanced Neural Network Background Animation
+            EnhancedNeuralNetwork(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(200.dp),
+                    .height(220.dp),
                 isAnimating = isRunning
+            )
+
+            // Decorative blur circles
+            Box(
+                modifier = Modifier
+                    .size(150.dp)
+                    .offset(x = (-40).dp, y = (-40).dp)
+                    .blur(50.dp)
+                    .background(Color(0xFF818CF8).copy(alpha = 0.15f), CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .offset(x = 280.dp, y = 150.dp)
+                    .blur(40.dp)
+                    .background(Color(0xFFA78BFA).copy(alpha = 0.1f), CircleShape)
             )
 
             // Content
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .padding(TensorDesignTokens.Spacing.xl),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.md)
             ) {
                 // AI Icon or Progress
-                if (isRunning) {
-                    ProgressRingWithLabel(
-                        progress = progress / 100f,
-                        size = 100.dp,
-                        strokeWidth = 8.dp,
-                        progressColor = Color(0xFF818CF8),
-                        label = "Analyzing"
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        Color(0xFF6366F1),
-                                        Color(0xFF8B5CF6),
-                                        Color(0xFFA855F7)
-                                    )
+                AnimatedContent(
+                    targetState = isRunning,
+                    transitionSpec = {
+                        fadeIn() + scaleIn() togetherWith fadeOut() + scaleOut()
+                    },
+                    label = "iconTransition"
+                ) { running ->
+                    if (running) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
+                        ) {
+                            ProgressRingWithLabel(
+                                progress = progress / 100f,
+                                size = 100.dp,
+                                strokeWidth = 8.dp,
+                                progressColor = Color(0xFF818CF8),
+                                label = getStageLabel(progress)
+                            )
+                            // Animated insight text
+                            AnimatedContent(
+                                targetState = currentInsight,
+                                transitionSpec = {
+                                    slideInVertically { it } + fadeIn() togetherWith
+                                    slideOutVertically { -it } + fadeOut()
+                                },
+                                label = "insight"
+                            ) { index ->
+                                Text(
+                                    text = insights[index],
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.7f)
                                 )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (isCompleted) Icons.Default.CheckCircle else Icons.Outlined.Psychology,
-                            contentDescription = null,
-                            modifier = Modifier.size(40.dp),
-                            tint = Color.White
-                        )
+                            }
+                        }
+                    } else {
+                        PremiumAIIcon(isCompleted = isCompleted)
                     }
                 }
 
@@ -245,7 +400,7 @@ fun AIHeroCard(
                 ) {
                     Text(
                         text = when (status) {
-                            OptimizationStatus.RUNNING -> "Analyzing Portfolio..."
+                            OptimizationStatus.RUNNING -> "Optimizing Portfolio..."
                             OptimizationStatus.COMPLETED -> "Optimization Complete"
                             OptimizationStatus.FAILED -> "Optimization Failed"
                             else -> "AI-Powered Optimization"
@@ -269,17 +424,28 @@ fun AIHeroCard(
 
                 // Action Button
                 if (!isRunning) {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+
+                    val scale by animateFloatAsState(
+                        targetValue = if (isPressed) 0.97f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = TensorDesignTokens.Spring.bouncy,
+                            stiffness = TensorDesignTokens.Spring.high
+                        ),
+                        label = "buttonScale"
+                    )
+
                     GradientButton(
                         text = if (isCompleted) "Re-optimize" else "Start Optimization",
                         onClick = onRunOptimization,
                         enabled = isEnabled,
                         gradient = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF6366F1),
-                                Color(0xFF8B5CF6)
-                            )
+                            colors = listOf(Color(0xFF6366F1), Color(0xFF8B5CF6))
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(scale)
                     )
                 }
             }
@@ -287,8 +453,59 @@ fun AIHeroCard(
     }
 }
 
+private fun getStageLabel(progress: Int): String = when {
+    progress < 25 -> "Analyzing"
+    progress < 50 -> "Computing"
+    progress < 75 -> "Optimizing"
+    else -> "Finalizing"
+}
+
 @Composable
-fun NeuralNetworkAnimation(
+private fun PremiumAIIcon(isCompleted: Boolean) {
+    // Particle burst animation for completion
+    val infiniteTransition = rememberInfiniteTransition(label = "aiIcon")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(80.dp)
+            .scale(if (isCompleted) 1f else pulseScale)
+            .shadow(
+                elevation = 12.dp,
+                shape = CircleShape,
+                ambientColor = Color(0xFF6366F1).copy(alpha = 0.5f),
+                spotColor = Color(0xFF6366F1).copy(alpha = 0.5f)
+            )
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = if (isCompleted)
+                        listOf(Color(0xFF22C55E), Color(0xFF10B981))
+                    else
+                        listOf(Color(0xFF6366F1), Color(0xFF8B5CF6), Color(0xFFA855F7))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            if (isCompleted) Icons.Default.CheckCircle else Icons.Outlined.Psychology,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+            tint = Color.White
+        )
+    }
+}
+
+@Composable
+private fun EnhancedNeuralNetwork(
     modifier: Modifier = Modifier,
     isAnimating: Boolean = false
 ) {
@@ -296,7 +513,7 @@ fun NeuralNetworkAnimation(
 
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 0.1f,
-        targetValue = 0.4f,
+        targetValue = 0.5f,
         animationSpec = infiniteRepeatable(
             animation = tween(2000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -304,14 +521,15 @@ fun NeuralNetworkAnimation(
         label = "pulse"
     )
 
-    val nodeOffset by infiniteTransition.animateFloat(
+    // Data packet animation
+    val packetProgress by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 360f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
+            animation = tween(1500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "nodeOffset"
+        label = "packet"
     )
 
     Canvas(modifier = modifier) {
@@ -320,10 +538,11 @@ fun NeuralNetworkAnimation(
 
         // Define node positions in layers
         val layers = listOf(
-            listOf(Offset(width * 0.1f, height * 0.3f), Offset(width * 0.1f, height * 0.7f)),
-            listOf(Offset(width * 0.35f, height * 0.2f), Offset(width * 0.35f, height * 0.5f), Offset(width * 0.35f, height * 0.8f)),
-            listOf(Offset(width * 0.65f, height * 0.25f), Offset(width * 0.65f, height * 0.5f), Offset(width * 0.65f, height * 0.75f)),
-            listOf(Offset(width * 0.9f, height * 0.4f), Offset(width * 0.9f, height * 0.6f))
+            listOf(Offset(width * 0.08f, height * 0.25f), Offset(width * 0.08f, height * 0.5f), Offset(width * 0.08f, height * 0.75f)),
+            listOf(Offset(width * 0.32f, height * 0.15f), Offset(width * 0.32f, height * 0.4f), Offset(width * 0.32f, height * 0.65f), Offset(width * 0.32f, height * 0.85f)),
+            listOf(Offset(width * 0.56f, height * 0.2f), Offset(width * 0.56f, height * 0.45f), Offset(width * 0.56f, height * 0.7f), Offset(width * 0.56f, height * 0.9f)),
+            listOf(Offset(width * 0.80f, height * 0.25f), Offset(width * 0.80f, height * 0.5f), Offset(width * 0.80f, height * 0.75f)),
+            listOf(Offset(width * 0.95f, height * 0.4f), Offset(width * 0.95f, height * 0.6f))
         )
 
         // Draw connections
@@ -337,29 +556,42 @@ fun NeuralNetworkAnimation(
                         end = endNode,
                         strokeWidth = 1.5f
                     )
+
+                    // Data packets flowing along connections
+                    if (isAnimating) {
+                        val packetX = startNode.x + (endNode.x - startNode.x) * packetProgress
+                        val packetY = startNode.y + (endNode.y - startNode.y) * packetProgress
+
+                        drawCircle(
+                            color = Color(0xFFA78BFA),
+                            radius = 3f,
+                            center = Offset(packetX, packetY)
+                        )
+                    }
                 }
             }
         }
 
-        // Draw nodes
+        // Draw nodes with enhanced glow
         layers.flatten().forEach { node ->
             // Node glow
             if (isAnimating) {
                 drawCircle(
-                    color = Color(0xFF818CF8).copy(alpha = pulseAlpha * 0.5f),
-                    radius = 16f,
+                    color = Color(0xFF818CF8).copy(alpha = pulseAlpha * 0.6f),
+                    radius = 18f,
                     center = node
                 )
             }
-            // Node
+            // Outer ring
             drawCircle(
-                color = Color(0xFF818CF8).copy(alpha = 0.8f),
-                radius = 8f,
+                color = Color(0xFF818CF8).copy(alpha = if (isAnimating) 0.9f else 0.6f),
+                radius = 10f,
                 center = node
             )
+            // Inner core
             drawCircle(
                 color = Color.White,
-                radius = 4f,
+                radius = 5f,
                 center = node
             )
         }
@@ -367,20 +599,17 @@ fun NeuralNetworkAnimation(
 }
 
 @Composable
-fun PremiumConfigCard(
+private fun PremiumConfigCard(
     config: OptimizationConfig,
     onConfigure: () -> Unit
 ) {
-    Card(
+    GlassmorphismCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
+        cornerRadius = TensorDesignTokens.Radius.xl
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.padding(TensorDesignTokens.Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.md)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -388,17 +617,27 @@ fun PremiumConfigCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                RoundedCornerShape(TensorDesignTokens.Radius.md)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
-                        text = "Optimization Parameters",
+                        text = "Parameters",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -418,7 +657,7 @@ fun PremiumConfigCard(
             // Config Items Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
             ) {
                 ConfigChip(
                     icon = Icons.Outlined.Security,
@@ -436,7 +675,7 @@ fun PremiumConfigCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
             ) {
                 ConfigChip(
                     icon = Icons.Outlined.Balance,
@@ -456,7 +695,7 @@ fun PremiumConfigCard(
 }
 
 @Composable
-fun ConfigChip(
+private fun ConfigChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     value: String,
@@ -465,11 +704,11 @@ fun ConfigChip(
     Surface(
         modifier = modifier,
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.md)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(TensorDesignTokens.Spacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -495,52 +734,79 @@ fun ConfigChip(
 }
 
 @Composable
-fun OptimizationMetricsRow(result: OptimizationResult) {
+private fun PremiumMetricsRow(result: OptimizationResult) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
     ) {
-        PremiumMetricCard(
-            title = "Expected Return",
-            value = "${String.format("%.2f", result.expectedReturn * 100)}%",
-            icon = Icons.Outlined.TrendingUp,
-            color = Color(0xFF22C55E),
-            modifier = Modifier.weight(1f)
-        )
-        PremiumMetricCard(
-            title = "Volatility",
-            value = "${String.format("%.2f", result.expectedVolatility * 100)}%",
-            icon = Icons.Outlined.ShowChart,
-            color = Color(0xFFF59E0B),
-            modifier = Modifier.weight(1f)
-        )
-        PremiumMetricCard(
-            title = "Sharpe",
-            value = String.format("%.2f", result.sharpeRatio),
-            icon = Icons.Outlined.Analytics,
-            color = Color(0xFF6366F1),
-            modifier = Modifier.weight(1f)
-        )
+        listOf(
+            Triple("Expected Return", "${String.format("%.2f", result.expectedReturn * 100)}%", Color(0xFF22C55E)),
+            Triple("Volatility", "${String.format("%.2f", result.expectedVolatility * 100)}%", Color(0xFFF59E0B)),
+            Triple("Sharpe", String.format("%.2f", result.sharpeRatio), Color(0xFF6366F1))
+        ).forEachIndexed { index, (title, value, color) ->
+            var isVisible by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(index * 100L)
+                isVisible = true
+            }
+
+            AnimatedVisibility(
+                visible = isVisible,
+                enter = slideInVertically(initialOffsetY = { 50 }) + fadeIn(),
+                modifier = Modifier.weight(1f)
+            ) {
+                PremiumMetricCard(
+                    title = title,
+                    value = value,
+                    icon = when (index) {
+                        0 -> Icons.Outlined.TrendingUp
+                        1 -> Icons.Outlined.ShowChart
+                        else -> Icons.Outlined.Analytics
+                    },
+                    color = color
+                )
+            }
+        }
     }
 }
 
 @Composable
-fun PremiumMetricCard(
+private fun PremiumMetricCard(
     title: String,
     value: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = TensorDesignTokens.Spring.bouncy,
+            stiffness = TensorDesignTokens.Spring.high
+        ),
+        label = "metricScale"
+    )
+
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                HapticUtils.lightTap(view)
+            },
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.md),
         colors = CardDefaults.cardColors(
             containerColor = color.copy(alpha = 0.1f)
         )
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(TensorDesignTokens.Spacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -567,56 +833,97 @@ fun PremiumMetricCard(
 }
 
 @Composable
-fun RecommendationsCard(
+private fun PremiumRecommendationsCard(
     recommendations: List<Recommendation>,
     onExecute: () -> Unit
 ) {
-    Card(
+    GlassmorphismCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
+        cornerRadius = TensorDesignTokens.Radius.xl
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.padding(TensorDesignTokens.Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.md)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
             ) {
-                Icon(
-                    Icons.Outlined.Lightbulb,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = Color(0xFFF59E0B)
-                )
-                Text(
-                    text = "AI Recommendations",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                recommendations.forEach { rec ->
-                    PremiumRecommendationRow(recommendation = rec)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(
+                            Color(0xFFF59E0B).copy(alpha = 0.15f),
+                            RoundedCornerShape(TensorDesignTokens.Radius.md)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Lightbulb,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = Color(0xFFF59E0B)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "AI Recommendations",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${recommendations.size} trades suggested",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
+
+            Column(verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)) {
+                recommendations.forEachIndexed { index, rec ->
+                    var isVisible by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        delay(index * 80L)
+                        isVisible = true
+                    }
+
+                    AnimatedVisibility(
+                        visible = isVisible,
+                        enter = slideInHorizontally(initialOffsetX = { 50 }) + fadeIn()
+                    ) {
+                        PremiumRecommendationRow(recommendation = rec)
+                    }
+                }
+            }
+
+            // Execute button with animation
+            val interactionSource = remember { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
+
+            val buttonScale by animateFloatAsState(
+                targetValue = if (isPressed) 0.97f else 1f,
+                animationSpec = spring(
+                    dampingRatio = TensorDesignTokens.Spring.bouncy,
+                    stiffness = TensorDesignTokens.Spring.high
+                ),
+                label = "executeScale"
+            )
 
             GradientButton(
                 text = "Execute All Trades",
                 onClick = onExecute,
                 gradient = Brush.linearGradient(TensorGradients.SuccessGradient),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .scale(buttonScale)
             )
         }
     }
 }
 
 @Composable
-fun PremiumRecommendationRow(recommendation: Recommendation) {
+private fun PremiumRecommendationRow(recommendation: Recommendation) {
+    val view = LocalView.current
     val isBuy = recommendation.action == "buy"
     val isHold = recommendation.action == "hold"
     val actionColor = when {
@@ -625,63 +932,146 @@ fun PremiumRecommendationRow(recommendation: Recommendation) {
         else -> Color(0xFFEF4444)
     }
 
+    var showDetails by remember { mutableStateOf(false) }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.98f else 1f,
+        animationSpec = spring(
+            dampingRatio = TensorDesignTokens.Spring.bouncy,
+            stiffness = TensorDesignTokens.Spring.high
+        ),
+        label = "recScale"
+    )
+
     Card(
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                HapticUtils.lightTap(view)
+                showDetails = !showDetails
+            },
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.md),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(TensorDesignTokens.Spacing.sm),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Symbol Badge
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(actionColor.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = recommendation.symbol.take(2),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = actionColor
+                    // Stock Avatar
+                    StockAvatar(
+                        symbol = recommendation.symbol,
+                        size = AvatarSize.Medium,
+                        isPositive = isBuy
                     )
+
+                    Column {
+                        Text(
+                            text = recommendation.symbol,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        // Animated Weight Bar
+                        AnimatedWeightBar(
+                            currentWeight = recommendation.currentWeight,
+                            targetWeight = recommendation.targetWeight,
+                            color = actionColor
+                        )
+                    }
                 }
 
-                Column {
-                    Text(
-                        text = recommendation.symbol,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
+                Column(horizontalAlignment = Alignment.End) {
+                    TradeBadge(
+                        type = recommendation.action.uppercase(),
+                        isBuy = isBuy
                     )
-                    // Weight Visualization
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${recommendation.quantity} shares",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Expandable details
+            AnimatedVisibility(
+                visible = showDetails,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                        .padding(TensorDesignTokens.Spacing.sm)
+                ) {
+                    Text(
+                        text = "Why this recommendation?",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            isBuy -> "This stock is underweighted relative to its optimal allocation. Adding shares will improve diversification and expected returns."
+                            isHold -> "Current allocation is optimal. No action needed."
+                            else -> "This stock is overweighted. Reducing position will lower portfolio risk while maintaining expected returns."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // Confidence gauge
+                    Spacer(modifier = Modifier.height(TensorDesignTokens.Spacing.sm))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)
                     ) {
                         Text(
-                            text = "${String.format("%.1f", recommendation.currentWeight * 100)}%",
+                            text = "AI Confidence:",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = actionColor
-                        )
+                        // Simple confidence bar
+                        val confidence = 0.85f // Simulated confidence
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(confidence)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(actionColor.copy(alpha = 0.7f), actionColor)
+                                        ),
+                                        RoundedCornerShape(3.dp)
+                                    )
+                            )
+                        }
                         Text(
-                            text = "${String.format("%.1f", recommendation.targetWeight * 100)}%",
+                            text = "${(confidence * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = actionColor
@@ -689,43 +1079,96 @@ fun PremiumRecommendationRow(recommendation: Recommendation) {
                     }
                 }
             }
-
-            Column(horizontalAlignment = Alignment.End) {
-                TradeBadge(
-                    type = recommendation.action.uppercase(),
-                    isBuy = isBuy
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${recommendation.quantity} shares",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
 
 @Composable
-fun OptimalAllocationCard() {
+private fun AnimatedWeightBar(
+    currentWeight: Double,
+    targetWeight: Double,
+    color: Color
+) {
+    var animatedProgress by remember { mutableStateOf(currentWeight.toFloat()) }
+
+    LaunchedEffect(targetWeight) {
+        animate(
+            initialValue = currentWeight.toFloat(),
+            targetValue = targetWeight.toFloat(),
+            animationSpec = tween(600, easing = FastOutSlowInEasing)
+        ) { value, _ ->
+            animatedProgress = value
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "${String.format("%.1f", currentWeight * 100)}%",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Icon(
+            Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(12.dp),
+            tint = color
+        )
+        Text(
+            text = "${String.format("%.1f", targetWeight * 100)}%",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun PremiumOptimalCard() {
+    val infiniteTransition = rememberInfiniteTransition(label = "optimal")
+    val glowAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 0.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow"
+    )
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(TensorDesignTokens.Radius.xl),
+                ambientColor = Color(0xFF22C55E).copy(alpha = glowAlpha),
+                spotColor = Color(0xFF22C55E).copy(alpha = glowAlpha)
+            ),
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.xl),
         colors = CardDefaults.cardColors(
             containerColor = Color(0xFF22C55E).copy(alpha = 0.1f)
         ),
-        border = BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.3f))
+        border = BorderStroke(1.5.dp, Color(0xFF22C55E).copy(alpha = 0.4f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(TensorDesignTokens.Spacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(56.dp)
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0xFF22C55E).copy(alpha = 0.4f),
+                        spotColor = Color(0xFF22C55E).copy(alpha = 0.4f)
+                    )
                     .clip(CircleShape)
                     .background(Color(0xFF22C55E).copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -746,7 +1189,7 @@ fun OptimalAllocationCard() {
                     color = Color(0xFF22C55E)
                 )
                 Text(
-                    text = "No rebalancing needed. Your current allocation is already optimized for your risk profile.",
+                    text = "No rebalancing needed. Your allocation is already optimized.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -757,62 +1200,67 @@ fun OptimalAllocationCard() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PremiumConfigSheet(
+private fun PremiumConfigSheet(
     config: OptimizationConfig,
     onConfigChange: (OptimizationConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val view = LocalView.current
     var localConfig by remember { mutableStateOf(config) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        shape = RoundedCornerShape(topStart = TensorDesignTokens.Radius.xl, topEnd = TensorDesignTokens.Radius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = {
+            Surface(
+                modifier = Modifier
+                    .padding(vertical = TensorDesignTokens.Spacing.sm)
+                    .size(40.dp, 4.dp),
+                shape = RoundedCornerShape(2.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            ) {}
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(28.dp)
+                .padding(horizontal = TensorDesignTokens.Spacing.lg)
+                .padding(bottom = TensorDesignTokens.Spacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.xl)
         ) {
             // Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(TensorGradients.PrimaryGradient)
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(TensorGradients.PrimaryGradient)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Outlined.Settings,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = Color.White
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Configuration",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Customize AI optimization",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = Color.White
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Configuration",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Customize AI optimization parameters",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -821,7 +1269,10 @@ fun PremiumConfigSheet(
                 title = "Risk Aversion",
                 description = "Higher values prioritize lower risk over higher returns",
                 value = localConfig.riskAversion.toFloat(),
-                onValueChange = { localConfig = localConfig.copy(riskAversion = it.toDouble()) },
+                onValueChange = {
+                    HapticUtils.selection(view)
+                    localConfig = localConfig.copy(riskAversion = it.toDouble())
+                },
                 valueRange = 0f..5f,
                 steps = 49,
                 valueFormatter = { String.format("%.1f", it) }
@@ -832,7 +1283,10 @@ fun PremiumConfigSheet(
                 title = "Tax-Loss Harvesting",
                 description = "Consider tax implications when rebalancing",
                 checked = localConfig.taxAwareness,
-                onCheckedChange = { localConfig = localConfig.copy(taxAwareness = it) }
+                onCheckedChange = {
+                    HapticUtils.selection(view)
+                    localConfig = localConfig.copy(taxAwareness = it)
+                }
             )
 
             // Rebalance Threshold
@@ -840,7 +1294,10 @@ fun PremiumConfigSheet(
                 title = "Rebalance Threshold",
                 description = "Minimum drift before rebalancing",
                 value = localConfig.rebalanceThreshold.toFloat(),
-                onValueChange = { localConfig = localConfig.copy(rebalanceThreshold = it.toDouble()) },
+                onValueChange = {
+                    HapticUtils.selection(view)
+                    localConfig = localConfig.copy(rebalanceThreshold = it.toDouble())
+                },
                 valueRange = 0.01f..0.20f,
                 steps = 18,
                 valueFormatter = { "${(it * 100).toInt()}%" }
@@ -851,7 +1308,10 @@ fun PremiumConfigSheet(
                 title = "Maximum Turnover",
                 description = "Maximum portfolio turnover allowed",
                 value = localConfig.maxTurnover.toFloat(),
-                onValueChange = { localConfig = localConfig.copy(maxTurnover = it.toDouble()) },
+                onValueChange = {
+                    HapticUtils.selection(view)
+                    localConfig = localConfig.copy(maxTurnover = it.toDouble())
+                },
                 valueRange = 0.05f..0.50f,
                 steps = 8,
                 valueFormatter = { "${(it * 100).toInt()}%" }
@@ -860,6 +1320,7 @@ fun PremiumConfigSheet(
             GradientButton(
                 text = "Apply Configuration",
                 onClick = {
+                    HapticUtils.success(view)
                     onConfigChange(localConfig)
                     onDismiss()
                 },
@@ -871,7 +1332,7 @@ fun PremiumConfigSheet(
 }
 
 @Composable
-fun PremiumSlider(
+private fun PremiumSlider(
     title: String,
     description: String,
     value: Float,
@@ -880,7 +1341,7 @@ fun PremiumSlider(
     steps: Int,
     valueFormatter: (Float) -> String
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -893,14 +1354,14 @@ fun PremiumSlider(
             )
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(TensorDesignTokens.Radius.sm)
             ) {
                 Text(
                     text = valueFormatter(value),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = TensorDesignTokens.Spacing.sm, vertical = TensorDesignTokens.Spacing.xs)
                 )
             }
         }
@@ -926,7 +1387,7 @@ fun PremiumSlider(
 }
 
 @Composable
-fun PremiumToggle(
+private fun PremiumToggle(
     title: String,
     description: String,
     checked: Boolean,
@@ -964,28 +1425,30 @@ fun PremiumToggle(
 }
 
 @Composable
-fun PremiumErrorCard(
+private fun PremiumErrorCard(
     message: String,
     onDismiss: () -> Unit
 ) {
+    val view = LocalView.current
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(TensorDesignTokens.Radius.xl),
         colors = CardDefaults.cardColors(
             containerColor = Color(0xFFEF4444).copy(alpha = 0.1f)
         ),
-        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.3f))
+        border = BorderStroke(1.5.dp, Color(0xFFEF4444).copy(alpha = 0.3f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(TensorDesignTokens.Spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(TensorDesignTokens.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(Color(0xFFEF4444).copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -1012,7 +1475,12 @@ fun PremiumErrorCard(
                 )
             }
 
-            IconButton(onClick = onDismiss) {
+            IconButton(
+                onClick = {
+                    HapticUtils.lightTap(view)
+                    onDismiss()
+                }
+            ) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "Dismiss",

@@ -4,7 +4,7 @@ import com.tensorportfolio.domain.entities.*
 
 interface AuthRepository {
     suspend fun login(email: String, password: String): Result<AuthToken>
-    suspend fun register(email: String, password: String, fullName: String, phone: String?): Result<User>
+    suspend fun register(email: String, password: String, fullName: String, phone: String?): Result<RegisterResponse>
     suspend fun refreshToken(): Result<AuthToken>
     suspend fun getCurrentUser(): Result<User>
     suspend fun getKycStatus(): Result<KycStatus>

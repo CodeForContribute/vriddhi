@@ -16,7 +16,7 @@ interface ApiService {
     ): Response<AuthToken>
 
     @POST("auth/register")
-    suspend fun register(@Body request: RegisterRequest): Response<User>
+    suspend fun register(@Body request: RegisterRequest): Response<RegisterResponse>
 
     @POST("auth/refresh")
     suspend fun refreshToken(@Body request: RefreshTokenRequest): Response<AuthToken>
@@ -72,6 +72,12 @@ interface ApiService {
 
     @GET("portfolio/{portfolioId}/holdings")
     suspend fun getHoldings(@Path("portfolioId") portfolioId: String): Response<List<Holding>>
+
+    @POST("portfolio/{portfolioId}/holdings")
+    suspend fun addHolding(
+        @Path("portfolioId") portfolioId: String,
+        @Body request: AddHoldingRequest
+    ): Response<Holding>
 
     @GET("mobile/portfolio/{portfolioId}/summary")
     suspend fun getPortfolioSummary(@Path("portfolioId") portfolioId: String): Response<PortfolioSummary>
@@ -596,4 +602,14 @@ data class BrokerAuthCallbackResponse(
     val broker: String,
     @com.squareup.moshi.Json(name = "broker_user_id") val brokerUserId: String?,
     val message: String?
+)
+
+// Add Holding Request
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class AddHoldingRequest(
+    val symbol: String,
+    val exchange: String = "NSE",
+    val quantity: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "average_cost") val averageCost: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "purchase_date") val purchaseDate: String? = null
 )

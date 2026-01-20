@@ -19,6 +19,7 @@ import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
 import com.tensorportfolio.presentation.screens.dashboard.DashboardViewModel
 import com.tensorportfolio.presentation.screens.portfolio.PortfolioViewModel
 import com.tensorportfolio.presentation.screens.portfolio.HoldingDetailViewModel
+import com.tensorportfolio.presentation.screens.portfolio.AddHoldingViewModel
 import com.tensorportfolio.presentation.screens.trade.TradeViewModel
 import com.tensorportfolio.presentation.screens.kyc.KYCViewModel
 import com.tensorportfolio.presentation.screens.settings.SettingsViewModel
@@ -131,6 +132,7 @@ val viewModelModule = module {
     viewModel { DashboardViewModel(get(), get(), get()) }  // PortfolioRepository, SharedPreferences, ApiService
     viewModel { PortfolioViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
     viewModel { HoldingDetailViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
+    viewModel { AddHoldingViewModel(get(), get()) }  // ApiService, SharedPreferences
     viewModel { TradeViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // KYC

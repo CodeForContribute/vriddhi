@@ -59,6 +59,16 @@ data class RegisterRequest(
     val phone: String? = null
 )
 
+// Register Response (includes user and tokens)
+@JsonClass(generateAdapter = true)
+data class RegisterResponse(
+    val user: User,
+    @Json(name = "access_token") val accessToken: String,
+    @Json(name = "refresh_token") val refreshToken: String,
+    @Json(name = "token_type") val tokenType: String,
+    @Json(name = "expires_in") val expiresIn: Int
+)
+
 // Two Factor Authentication
 @JsonClass(generateAdapter = true)
 data class TwoFactorSetup(
