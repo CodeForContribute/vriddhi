@@ -73,11 +73,11 @@ interface ApiService {
     @GET("portfolio/{portfolioId}/holdings")
     suspend fun getHoldings(@Path("portfolioId") portfolioId: String): Response<List<Holding>>
 
-    @POST("portfolio/{portfolioId}/holdings")
+    @POST("portfolio/{portfolioId}/holdings/add")
     suspend fun addHolding(
         @Path("portfolioId") portfolioId: String,
         @Body request: AddHoldingRequest
-    ): Response<Holding>
+    ): Response<AddHoldingResponse>
 
     @GET("mobile/portfolio/{portfolioId}/summary")
     suspend fun getPortfolioSummary(@Path("portfolioId") portfolioId: String): Response<PortfolioSummary>
@@ -212,11 +212,11 @@ interface ApiService {
 
     // ==================== User Profile ====================
 
-    @GET("user/profile")
+    @GET("auth/me")
     suspend fun getUserProfile(): Response<UserProfileResponse>
 
-    @GET("brokers/connected")
-    suspend fun getConnectedBrokers(): Response<ConnectedBrokersResponse>
+    @GET("brokers/")
+    suspend fun getConnectedBrokers(): Response<List<BrokerConnection>>
 
     @GET("auth/2fa/status")
     suspend fun get2FAStatus(): Response<TwoFactorStatusResponse>
@@ -395,10 +395,12 @@ data class HarvestOpportunity(
 
 @com.squareup.moshi.JsonClass(generateAdapter = true)
 data class BrokerConnection(
-    val id: String,
     @com.squareup.moshi.Json(name = "broker_type") val brokerType: String,
-    @com.squareup.moshi.Json(name = "is_active") val isActive: Boolean,
-    @com.squareup.moshi.Json(name = "connected_at") val connectedAt: java.time.Instant
+    @com.squareup.moshi.Json(name = "is_connected") val isConnected: Boolean,
+    @com.squareup.moshi.Json(name = "broker_user_id") val brokerUserId: String? = null,
+    @com.squareup.moshi.Json(name = "broker_user_name") val brokerUserName: String? = null,
+    @com.squareup.moshi.Json(name = "connected_at") val connectedAt: String? = null,
+    @com.squareup.moshi.Json(name = "expires_at") val expiresAt: String? = null
 )
 
 @com.squareup.moshi.JsonClass(generateAdapter = true)
@@ -471,9 +473,10 @@ data class AppNotification(
 data class UserProfileResponse(
     val id: String,
     val email: String,
-    val name: String,
-    val phone: String? = null,
-    @com.squareup.moshi.Json(name = "kyc_level") val kycLevel: String? = null
+    @com.squareup.moshi.Json(name = "full_name") val name: String,
+    @com.squareup.moshi.Json(name = "is_active") val isActive: Boolean = true,
+    @com.squareup.moshi.Json(name = "is_verified") val isVerified: Boolean = false,
+    @com.squareup.moshi.Json(name = "created_at") val createdAt: String? = null
 )
 
 @com.squareup.moshi.JsonClass(generateAdapter = true)
@@ -610,14 +613,45 @@ data class BrokerAuthCallbackResponse(
     val message: String?
 )
 
-// Add Holding Request
+// Add Holding Request - matches backend schema
 @com.squareup.moshi.JsonClass(generateAdapter = true)
 data class AddHoldingRequest(
     val symbol: String,
-    val exchange: String = "NSE",
     val quantity: java.math.BigDecimal,
-    @com.squareup.moshi.Json(name = "average_cost") val averageCost: java.math.BigDecimal,
-    @com.squareup.moshi.Json(name = "purchase_date") val purchaseDate: String? = null
+    @com.squareup.moshi.Json(name = "purchase_price") val purchasePrice: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "purchase_date") val purchaseDate: String, // Required: YYYY-MM-DD format
+    val exchange: String = "NSE",
+    val brokerage: java.math.BigDecimal? = null,
+    val stt: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "stamp_duty") val stampDuty: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "other_charges") val otherCharges: java.math.BigDecimal? = null,
+    val notes: String? = null,
+    @com.squareup.moshi.Json(name = "fmv_jan31_2018") val fmvJan312018: java.math.BigDecimal? = null
+)
+
+// Add Holding Response - matches backend schema
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class AddHoldingResponse(
+    val id: String,
+    @com.squareup.moshi.Json(name = "portfolio_id") val portfolioId: String,
+    val symbol: String,
+    @com.squareup.moshi.Json(name = "security_name") val securityName: String,
+    val quantity: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "purchase_price") val purchasePrice: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "purchase_date") val purchaseDate: String,
+    @com.squareup.moshi.Json(name = "cost_basis") val costBasis: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "cost_per_unit") val costPerUnit: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "trade_value") val tradeValue: java.math.BigDecimal,
+    val brokerage: java.math.BigDecimal,
+    val stt: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "stamp_duty") val stampDuty: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "other_charges") val otherCharges: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "total_charges") val totalCharges: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "is_ltcg_eligible") val isLtcgEligible: Boolean,
+    @com.squareup.moshi.Json(name = "holding_days") val holdingDays: Int,
+    @com.squareup.moshi.Json(name = "days_to_ltcg") val daysToLtcg: Int?,
+    @com.squareup.moshi.Json(name = "fmv_grandfathering") val fmvGrandfathering: java.math.BigDecimal?,
+    @com.squareup.moshi.Json(name = "created_at") val createdAt: String
 )
 
 // Update Holding Request

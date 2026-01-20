@@ -177,7 +177,7 @@ val viewModelModule = module {
     viewModel { DashboardViewModel(get(), get(), get()) }  // PortfolioRepository, SharedPreferences, ApiService
     viewModel { PortfolioViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
     viewModel { HoldingDetailViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
-    viewModel { AddHoldingViewModel(get<PortfolioRepository>(), get(), get()) }  // PortfolioRepository, ApiService, SharedPreferences
+    viewModel { AddHoldingViewModel(get<PortfolioRepository>(), get<BrokerRepository>(), get(), get()) }  // PortfolioRepository, BrokerRepository, ApiService, SharedPreferences
     viewModel { TradeViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // KYC

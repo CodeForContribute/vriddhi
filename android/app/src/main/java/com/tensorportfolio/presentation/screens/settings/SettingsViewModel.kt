@@ -2,6 +2,10 @@ package com.tensorportfolio.presentation.screens.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
@@ -12,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 import java.time.LocalDateTime
 
 data class UserProfile(
@@ -54,10 +59,16 @@ enum class AppTheme(val displayName: String) {
     DARK("Dark")
 }
 
+enum class NumberFormat(val displayName: String, val subtitle: String) {
+    INDIAN("Indian", "Lakhs, Crores"),
+    INTERNATIONAL("International", "Millions, Billions")
+}
+
 data class SettingsUiState(
     val user: UserProfile? = null,
     val connectedBrokers: List<ConnectedBroker> = emptyList(),
     val biometricEnabled: Boolean = false,
+    val biometricAvailable: Boolean = false,
     val hasPIN: Boolean = false,
     val has2FA: Boolean = false,
     val pushNotificationsEnabled: Boolean = true,
@@ -66,6 +77,7 @@ data class SettingsUiState(
     val marketUpdates: Boolean = false,
     val taxReminders: Boolean = true,
     val selectedTheme: AppTheme = AppTheme.SYSTEM,
+    val selectedNumberFormat: NumberFormat = NumberFormat.INDIAN,
     val useIndianFormat: Boolean = true,
     val appVersion: String = "1.0.0",
     val buildNumber: String = "1",
@@ -77,7 +89,9 @@ data class SettingsUiState(
     val isExporting: Boolean = false,
     val exportSuccess: Boolean = false,
     val exportFileName: String? = null,
-    val exportError: String? = null
+    val exportError: String? = null,
+    // PIN state
+    val pinError: String? = null
 )
 
 class SettingsViewModel(
@@ -89,9 +103,25 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    // Logout state - when true, triggers navigation to login
+    private val _loggedOut = MutableStateFlow(false)
+    val loggedOut: StateFlow<Boolean> = _loggedOut.asStateFlow()
+
     init {
         loadLocalSettings()
         loadAppInfo()
+        checkBiometricAvailability()
+    }
+
+    private fun checkBiometricAvailability() {
+        val biometricManager = BiometricManager.from(context)
+        val canAuthenticate = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        )
+        _uiState.update {
+            it.copy(biometricAvailable = canAuthenticate == BiometricManager.BIOMETRIC_SUCCESS)
+        }
     }
 
     fun loadSettings() {
@@ -120,7 +150,8 @@ class SettingsViewModel(
         val marketUpdates = sharedPreferences.getBoolean("market_updates", false)
         val taxReminders = sharedPreferences.getBoolean("tax_reminders", true)
         val themeStr = sharedPreferences.getString("app_theme", AppTheme.SYSTEM.name)
-        val useIndian = sharedPreferences.getBoolean("use_indian_format", true)
+        val numberFormatStr = sharedPreferences.getString("number_format", NumberFormat.INDIAN.name)
+        val useIndian = numberFormatStr == NumberFormat.INDIAN.name
 
         _uiState.update {
             it.copy(
@@ -132,6 +163,7 @@ class SettingsViewModel(
                 marketUpdates = marketUpdates,
                 taxReminders = taxReminders,
                 selectedTheme = AppTheme.valueOf(themeStr ?: AppTheme.SYSTEM.name),
+                selectedNumberFormat = NumberFormat.valueOf(numberFormatStr ?: NumberFormat.INDIAN.name),
                 useIndianFormat = useIndian
             )
         }
@@ -162,8 +194,8 @@ class SettingsViewModel(
                                 id = data.id,
                                 email = data.email,
                                 name = data.name,
-                                phone = data.phone,
-                                kycLevel = data.kycLevel
+                                phone = null, // Not returned by /auth/me endpoint
+                                kycLevel = if (data.isVerified) "verified" else "basic"
                             )
                         )
                     }
@@ -189,19 +221,21 @@ class SettingsViewModel(
         try {
             val response = apiService.getConnectedBrokers()
             if (response.isSuccessful) {
-                response.body()?.let { data ->
-                    val brokers = data.brokers.mapNotNull { broker ->
+                response.body()?.let { brokerList ->
+                    val brokers = brokerList.mapNotNull { broker ->
                         try {
                             ConnectedBroker(
-                                id = broker.id,
-                                type = BrokerType.valueOf(broker.type.uppercase()),
-                                isActive = broker.isActive,
-                                lastSynced = broker.lastSync?.let { LocalDateTime.parse(it) } ?: LocalDateTime.now()
+                                id = broker.brokerType,
+                                type = BrokerType.valueOf(broker.brokerType.uppercase()),
+                                isActive = broker.isConnected,
+                                lastSynced = broker.connectedAt?.let {
+                                    try { LocalDateTime.parse(it) } catch (e: Exception) { LocalDateTime.now() }
+                                } ?: LocalDateTime.now()
                             )
                         } catch (e: Exception) {
                             null
                         }
-                    }
+                    }.filter { it.isActive } // Only show connected brokers
                     _uiState.update { it.copy(connectedBrokers = brokers) }
                 }
             }
@@ -211,7 +245,7 @@ class SettingsViewModel(
                 it.copy(
                     connectedBrokers = listOf(
                         ConnectedBroker(
-                            id = "1",
+                            id = "zerodha",
                             type = BrokerType.ZERODHA,
                             isActive = true,
                             lastSynced = LocalDateTime.now().minusHours(2)
@@ -276,13 +310,92 @@ class SettingsViewModel(
     }
 
     fun toggleNumberFormat() {
-        val newValue = !_uiState.value.useIndianFormat
-        sharedPreferences.edit().putBoolean("use_indian_format", newValue).apply()
-        _uiState.update { it.copy(useIndianFormat = newValue) }
+        val newFormat = if (_uiState.value.selectedNumberFormat == NumberFormat.INDIAN) {
+            NumberFormat.INTERNATIONAL
+        } else {
+            NumberFormat.INDIAN
+        }
+        setNumberFormat(newFormat)
+    }
+
+    fun setNumberFormat(format: NumberFormat) {
+        sharedPreferences.edit().putString("number_format", format.name).apply()
+        _uiState.update {
+            it.copy(
+                selectedNumberFormat = format,
+                useIndianFormat = format == NumberFormat.INDIAN
+            )
+        }
     }
 
     fun onPINSet() {
         _uiState.update { it.copy(hasPIN = true) }
+    }
+
+    fun savePIN(pin: String) {
+        val hashedPIN = hashPIN(pin)
+        sharedPreferences.edit()
+            .putString(Constants.SharedPrefs.PIN_HASH, hashedPIN)
+            .apply()
+        _uiState.update { it.copy(hasPIN = true, pinError = null) }
+    }
+
+    fun verifyPIN(pin: String): Boolean {
+        val storedHash = sharedPreferences.getString(Constants.SharedPrefs.PIN_HASH, null)
+        val inputHash = hashPIN(pin)
+        return storedHash == inputHash
+    }
+
+    fun clearPIN() {
+        sharedPreferences.edit()
+            .remove(Constants.SharedPrefs.PIN_HASH)
+            .apply()
+        _uiState.update { it.copy(hasPIN = false) }
+    }
+
+    private fun hashPIN(pin: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun showBiometricPrompt(
+        activity: FragmentActivity,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val executor = ContextCompat.getMainExecutor(context)
+        val biometricPrompt = BiometricPrompt(activity, executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        onError(errString.toString())
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    onError("Authentication failed")
+                }
+            })
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Biometric Authentication")
+            .setSubtitle("Use your fingerprint or face to authenticate")
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            .build()
+
+        biometricPrompt.authenticate(promptInfo)
     }
 
     fun on2FAEnabled() {
@@ -421,25 +534,36 @@ class SettingsViewModel(
     }
 
     fun logout() {
-        // Clear all stored data
-        sharedPreferences.edit()
+        // Get FCM token BEFORE clearing (for unregistration)
+        val fcmToken = sharedPreferences.getString(Constants.SharedPrefs.FCM_TOKEN, null)
+
+        // Clear all stored data synchronously using commit()
+        val success = sharedPreferences.edit()
             .remove(Constants.SharedPrefs.ACCESS_TOKEN)
             .remove(Constants.SharedPrefs.REFRESH_TOKEN)
             .remove(Constants.SharedPrefs.USER_ID)
             .remove(Constants.SharedPrefs.FCM_TOKEN)
-            .apply()
+            .commit() // Use commit() for synchronous write
 
-        // Unregister device from push notifications
-        viewModelScope.launch {
-            try {
-                val fcmToken = sharedPreferences.getString(Constants.SharedPrefs.FCM_TOKEN, null)
-                fcmToken?.let {
-                    apiService.unregisterDevice(it)
+        // Signal that logout is complete
+        if (success) {
+            _loggedOut.value = true
+        }
+
+        // Unregister device from push notifications in background
+        fcmToken?.let { token ->
+            viewModelScope.launch {
+                try {
+                    apiService.unregisterDevice(token)
+                } catch (e: Exception) {
+                    // Ignore errors - user is logging out anyway
                 }
-            } catch (e: Exception) {
-                // Ignore errors
             }
         }
+    }
+
+    fun resetLogoutState() {
+        _loggedOut.value = false
     }
 
     fun deleteAccount() {

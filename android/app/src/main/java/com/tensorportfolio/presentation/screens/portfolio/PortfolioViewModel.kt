@@ -78,9 +78,20 @@ class PortfolioViewModel(
     private suspend fun loadPortfolioDetails(portfolioId: String) {
         // Load portfolio
         val portfolioResult = portfolioRepository.getPortfolio(portfolioId)
-        portfolioResult.onSuccess { portfolio ->
-            _uiState.update { it.copy(selectedPortfolio = portfolio) }
-        }
+        portfolioResult.fold(
+            onSuccess = { portfolio ->
+                _uiState.update { it.copy(selectedPortfolio = portfolio) }
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = error.message ?: "Failed to load portfolio"
+                    )
+                }
+                return
+            }
+        )
 
         // Load holdings
         val holdingsResult = portfolioRepository.getHoldings(portfolioId)

@@ -236,21 +236,29 @@ class PortfolioRepositoryImpl(
         symbol: String,
         exchange: String,
         quantity: BigDecimal,
-        averageCost: BigDecimal,
-        purchaseDate: String?
+        purchasePrice: BigDecimal,
+        purchaseDate: String
     ): Result<Holding> {
         val request = AddHoldingRequest(
             symbol = symbol,
-            exchange = exchange,
             quantity = quantity,
-            averageCost = averageCost,
-            purchaseDate = purchaseDate
+            purchasePrice = purchasePrice,
+            purchaseDate = purchaseDate,
+            exchange = exchange
         )
 
         return try {
             val response = apiService.addHolding(portfolioId, request)
             if (response.isSuccessful && response.body() != null) {
-                val holding = response.body()!!
+                val addResponse = response.body()!!
+                // Convert AddHoldingResponse to Holding
+                val holding = Holding(
+                    id = addResponse.id,
+                    portfolioId = addResponse.portfolioId,
+                    symbol = addResponse.symbol,
+                    quantity = addResponse.quantity,
+                    averageCost = addResponse.costPerUnit // Use cost per unit as average cost
+                )
                 // Persist to local DB
                 holdingDao.insert(holding.toCached(portfolioId))
                 Result.success(holding)
@@ -272,7 +280,7 @@ class PortfolioRepositoryImpl(
                 portfolioId = portfolioId,
                 symbol = symbol,
                 quantity = quantity,
-                averageCost = averageCost
+                averageCost = purchasePrice
             )
             holdingDao.insert(tempHolding.toCached(portfolioId))
 

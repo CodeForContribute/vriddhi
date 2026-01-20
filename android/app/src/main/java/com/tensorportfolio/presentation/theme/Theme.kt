@@ -4,8 +4,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -88,18 +87,79 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF475569)
 )
 
+/**
+ * Enum representing the app theme preference
+ */
+enum class ThemePreference {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+/**
+ * Composable to read and observe theme preference from SharedPreferences
+ */
+@Composable
+fun rememberThemePreference(): ThemePreference {
+    val context = LocalContext.current
+    val sharedPreferences = remember {
+        context.getSharedPreferences("tensor_portfolio_prefs", android.content.Context.MODE_PRIVATE)
+    }
+
+    var themePreference by remember {
+        mutableStateOf(
+            try {
+                val themeName = sharedPreferences.getString("app_theme", "SYSTEM") ?: "SYSTEM"
+                ThemePreference.valueOf(themeName)
+            } catch (e: Exception) {
+                ThemePreference.SYSTEM
+            }
+        )
+    }
+
+    // Listen for theme preference changes
+    androidx.compose.runtime.DisposableEffect(sharedPreferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "app_theme") {
+                val themeName = sharedPreferences.getString("app_theme", "SYSTEM") ?: "SYSTEM"
+                themePreference = try {
+                    ThemePreference.valueOf(themeName)
+                } catch (e: Exception) {
+                    ThemePreference.SYSTEM
+                }
+            }
+        }
+        sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    return themePreference
+}
+
 @Composable
 fun TensorPortfolioTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    // Read theme preference from SharedPreferences
+    val themePreference = rememberThemePreference()
+
+    // Determine if dark theme should be used based on preference
+    val useDarkTheme = when (themePreference) {
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+        ThemePreference.SYSTEM -> darkTheme
+    }
+
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
+        useDarkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
 
@@ -108,7 +168,7 @@ fun TensorPortfolioTheme(
         SideEffect {
             val window = (view.context as Activity).window
             window.statusBarColor = colorScheme.surface.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDarkTheme
         }
     }
 

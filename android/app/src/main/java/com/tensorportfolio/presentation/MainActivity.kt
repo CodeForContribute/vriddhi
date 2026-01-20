@@ -229,9 +229,61 @@ object PremiumTransitions {
 @Composable
 fun TensorPortfolioApp() {
     val view = LocalView.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+
+    // Check if user is authenticated by looking for access token
+    val sharedPreferences = remember {
+        context.getSharedPreferences(
+            com.tensorportfolio.core.utils.Constants.Prefs.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+    }
+
+    // Get initial auth state
+    val initiallyAuthenticated = remember {
+        sharedPreferences.getString(
+            com.tensorportfolio.core.utils.Constants.Prefs.ACCESS_TOKEN,
+            null
+        ) != null
+    }
+
+    // Make auth state reactive
+    var isAuthenticated by remember { mutableStateOf(initiallyAuthenticated) }
+
+    // Register a listener for SharedPreferences changes to detect logout
+    DisposableEffect(sharedPreferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == com.tensorportfolio.core.utils.Constants.Prefs.ACCESS_TOKEN || key == null) {
+                val token = prefs.getString(
+                    com.tensorportfolio.core.utils.Constants.Prefs.ACCESS_TOKEN,
+                    null
+                )
+                isAuthenticated = token != null
+            }
+        }
+        sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    // Navigate to login when user logs out (auth state changes from true to false)
+    LaunchedEffect(isAuthenticated) {
+        if (!isAuthenticated) {
+            val currentRoute = navController.currentDestination?.route
+            if (currentRoute != null && currentRoute != Screen.Login.route && currentRoute != Screen.Register.route) {
+                navController.navigate(Screen.Login.route) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+        }
+    }
+
+    // Determine start destination based on authentication status
+    val startDestination = if (initiallyAuthenticated) Screen.Dashboard.route else Screen.Login.route
 
     // Main tab routes for bottom bar
     val mainTabRoutes = listOf(
@@ -242,8 +294,11 @@ fun TensorPortfolioApp() {
         Screen.Settings.route
     )
 
-    // Determine if we should show bottom nav
-    val showBottomBar = currentDestination?.route in mainTabRoutes
+    // Auth routes where bottom bar should be hidden
+    val authRoutes = listOf(Screen.Login.route, Screen.Register.route, Screen.KYC.route)
+
+    // Determine if we should show bottom nav (hide on auth screens)
+    val showBottomBar = currentDestination?.route in mainTabRoutes && currentDestination?.route !in authRoutes
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -281,7 +336,7 @@ fun TensorPortfolioApp() {
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = Screen.Dashboard.route,
+            startDestination = startDestination,
             modifier = Modifier.padding(innerPadding),
             enterTransition = { PremiumTransitions.slideInFromRight(this) },
             exitTransition = { PremiumTransitions.slideOutToLeft(this) },
@@ -483,7 +538,7 @@ fun TensorPortfolioApp() {
                     },
                     onNavigateToLogin = {
                         navController.navigate(Screen.Login.route) {
-                            popUpTo(Screen.Dashboard.route) { inclusive = true }
+                            popUpTo(0) { inclusive = true }
                         }
                     }
                 )

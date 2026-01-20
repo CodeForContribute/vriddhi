@@ -39,7 +39,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tensorportfolio.presentation.components.common.GlassmorphismCard
 import com.tensorportfolio.presentation.components.common.GradientButton
-import com.tensorportfolio.presentation.components.common.HorizontalDivider
 import com.tensorportfolio.presentation.components.common.PremiumTextField
 import com.tensorportfolio.presentation.theme.TensorGradients
 import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel

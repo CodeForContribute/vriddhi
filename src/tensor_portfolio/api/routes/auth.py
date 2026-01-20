@@ -672,6 +672,35 @@ async def verify_two_factor(
     )
 
 
+class TwoFactorStatusResponse(BaseModel):
+    """Response for 2FA status check."""
+    enabled: bool
+
+
+@router.get("/2fa/status", response_model=TwoFactorStatusResponse)
+async def get_two_factor_status(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get current 2FA status for the user.
+    """
+    # Fetch user from database to check 2FA status
+    result = await db.execute(
+        select(User).where(User.id == UUID(current_user["user_id"]))
+    )
+    user = result.scalar_one_or_none()
+
+    # Check if user has 2FA enabled (assuming there's a field for this)
+    # For now, return false as 2FA is not fully implemented in the data model
+    enabled = False
+    if user and hasattr(user, 'two_factor_enabled'):
+        enabled = user.two_factor_enabled or False
+
+    logger.info("2fa_status_checked", user_id=current_user.get("user_id"), enabled=enabled)
+    return TwoFactorStatusResponse(enabled=enabled)
+
+
 @router.delete("/2fa")
 async def disable_two_factor(current_user: dict = Depends(get_current_user)):
     """

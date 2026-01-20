@@ -21,8 +21,8 @@ interface PortfolioRepository {
         symbol: String,
         exchange: String,
         quantity: BigDecimal,
-        averageCost: BigDecimal,
-        purchaseDate: String? = null
+        purchasePrice: BigDecimal,
+        purchaseDate: String // Required: YYYY-MM-DD format
     ): Result<Holding>
 
     /**

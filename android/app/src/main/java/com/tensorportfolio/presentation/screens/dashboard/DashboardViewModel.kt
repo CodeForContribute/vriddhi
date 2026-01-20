@@ -91,77 +91,104 @@ class DashboardViewModel(
 
     private suspend fun loadPortfolios() {
         val result = portfolioRepository.getPortfolios()
-        result.onSuccess { portfolios ->
-            _uiState.update { state ->
-                val selectedId = state.selectedPortfolioId ?: portfolios.firstOrNull()?.id
-                state.copy(
-                    portfolios = portfolios,
-                    selectedPortfolioId = selectedId
-                )
+        result.fold(
+            onSuccess = { portfolios ->
+                _uiState.update { state ->
+                    val selectedId = state.selectedPortfolioId ?: portfolios.firstOrNull()?.id
+                    state.copy(
+                        portfolios = portfolios,
+                        selectedPortfolioId = selectedId,
+                        errorMessage = null
+                    )
+                }
+            },
+            onFailure = { error ->
+                _uiState.update { it.copy(errorMessage = error.message ?: "Failed to load portfolios") }
             }
-        }
+        )
     }
 
     private suspend fun loadPortfolioSummary() {
         val portfolioId = _uiState.value.selectedPortfolioId ?: return
 
         val result = portfolioRepository.getPortfolioSummary(portfolioId)
-        result.onSuccess { response ->
-            val summary = PortfolioSummaryData(
-                totalValue = response.totalValue,
-                totalPnl = response.totalPnL,
-                totalPnlPercent = response.totalPnLPercent,
-                dayPnl = response.dayPnL,
-                dayPnlPercent = response.dayPnLPercent,
-                holdingsCount = response.holdingsCount,
-                investedValue = response.totalInvested,
-                currentValue = response.totalValue,
-                topGainer = response.topGainer?.let {
-                    HoldingSummaryData(it.symbol, it.pnlPercent)
-                },
-                topLoser = response.topLoser?.let {
-                    HoldingSummaryData(it.symbol, it.pnlPercent)
+        result.fold(
+            onSuccess = { response ->
+                val summary = PortfolioSummaryData(
+                    totalValue = response.totalValue,
+                    totalPnl = response.totalPnL,
+                    totalPnlPercent = response.totalPnLPercent,
+                    dayPnl = response.dayPnL,
+                    dayPnlPercent = response.dayPnLPercent,
+                    holdingsCount = response.holdingsCount,
+                    investedValue = response.totalInvested,
+                    currentValue = response.totalValue,
+                    topGainer = response.topGainer?.let {
+                        HoldingSummaryData(it.symbol, it.pnlPercent)
+                    },
+                    topLoser = response.topLoser?.let {
+                        HoldingSummaryData(it.symbol, it.pnlPercent)
+                    }
+                )
+                _uiState.update { it.copy(portfolioSummary = summary) }
+            },
+            onFailure = { error ->
+                // Non-critical: don't overwrite existing error, just log
+                if (_uiState.value.errorMessage == null) {
+                    _uiState.update { it.copy(errorMessage = error.message ?: "Failed to load summary") }
                 }
-            )
-            _uiState.update { it.copy(portfolioSummary = summary) }
-        }
+            }
+        )
     }
 
     private suspend fun loadMarketRegime() {
         val result = portfolioRepository.getMarketRegime()
-        result.onSuccess { response ->
-            val color = when (response.regime) {
-                "bull_low_vol" -> Color(0xFF22C55E)  // Green
-                "bull_high_vol" -> Color(0xFFF97316) // Orange
-                "bear_low_vol" -> Color(0xFFEAB308)  // Yellow
-                "bear_high_vol" -> Color(0xFFF97316) // Orange
-                "crisis" -> Color(0xFFEF4444)        // Red
-                else -> Color(0xFF6B7280)            // Gray
-            }
+        result.fold(
+            onSuccess = { response ->
+                val color = when (response.regime) {
+                    "bull_low_vol" -> Color(0xFF22C55E)  // Green
+                    "bull_high_vol" -> Color(0xFFF97316) // Orange
+                    "bear_low_vol" -> Color(0xFFEAB308)  // Yellow
+                    "bear_high_vol" -> Color(0xFFF97316) // Orange
+                    "crisis" -> Color(0xFFEF4444)        // Red
+                    else -> Color(0xFF6B7280)            // Gray
+                }
 
-            val regime = MarketRegimeData(
-                regime = response.regime,
-                displayName = response.regimeDisplay,
-                color = color,
-                confidence = response.confidence,
-                niftyValue = response.niftyValue,
-                niftyChange = response.niftyChangePercent,
-                indiaVix = response.indiaVix
-            )
-            _uiState.update { it.copy(marketRegime = regime) }
-        }
+                val regime = MarketRegimeData(
+                    regime = response.regime,
+                    displayName = response.regimeDisplay,
+                    color = color,
+                    confidence = response.confidence,
+                    niftyValue = response.niftyValue,
+                    niftyChange = response.niftyChangePercent,
+                    indiaVix = response.indiaVix
+                )
+                _uiState.update { it.copy(marketRegime = regime) }
+            },
+            onFailure = {
+                // Market regime is non-critical, leave null if fails
+            }
+        )
     }
 
     private suspend fun loadTopHoldings() {
         val portfolioId = _uiState.value.selectedPortfolioId ?: return
 
         val result = portfolioRepository.getHoldings(portfolioId)
-        result.onSuccess { holdings ->
-            val topHoldings = holdings
-                .sortedByDescending { (it.currentPrice ?: BigDecimal.ZERO) * it.quantity }
-                .take(5)
-            _uiState.update { it.copy(topHoldings = topHoldings) }
-        }
+        result.fold(
+            onSuccess = { holdings ->
+                val topHoldings = holdings
+                    .sortedByDescending { (it.currentPrice ?: BigDecimal.ZERO) * it.quantity }
+                    .take(5)
+                _uiState.update { it.copy(topHoldings = topHoldings) }
+            },
+            onFailure = { error ->
+                // Holdings are important, show error if not already shown
+                if (_uiState.value.errorMessage == null) {
+                    _uiState.update { it.copy(errorMessage = error.message ?: "Failed to load holdings") }
+                }
+            }
+        )
     }
 
     private suspend fun loadRecentNotifications() {

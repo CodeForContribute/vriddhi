@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import com.tensorportfolio.presentation.components.charts.CountdownRing
 import com.tensorportfolio.presentation.components.common.GlassmorphismCard
 import com.tensorportfolio.presentation.components.common.GradientButton
-import com.tensorportfolio.presentation.components.common.HorizontalDivider
 import com.tensorportfolio.presentation.components.common.PremiumTextField
 import com.tensorportfolio.presentation.components.inputs.OTPInput
 import com.tensorportfolio.presentation.theme.TensorGradients

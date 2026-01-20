@@ -87,11 +87,11 @@ class TradeViewModel(
             try {
                 val response = apiService.getConnectedBrokers()
                 if (response.isSuccessful) {
-                    response.body()?.let { body ->
-                        // Find the first active broker connection
-                        val activeBroker = body.brokers.firstOrNull { it.isActive }
+                    response.body()?.let { brokerList ->
+                        // Find the first connected broker
+                        val activeBroker = brokerList.firstOrNull { it.isConnected }
                         _uiState.update {
-                            it.copy(connectedBroker = activeBroker?.type)
+                            it.copy(connectedBroker = activeBroker?.brokerType)
                         }
                     }
                 }

@@ -282,18 +282,29 @@ class AuthViewModel(
     fun fetchUserProfile() {
         viewModelScope.launch {
             val result = authRepository.getCurrentUser()
-            result.onSuccess { user ->
-                _uiState.update { it.copy(user = user) }
-            }
+            result.fold(
+                onSuccess = { user ->
+                    _uiState.update { it.copy(user = user) }
+                },
+                onFailure = {
+                    // Non-critical: user profile fetch failure is silent
+                    // The user can still use the app with cached data
+                }
+            )
         }
     }
 
     fun fetchKycStatus() {
         viewModelScope.launch {
             val result = authRepository.getKycStatus()
-            result.onSuccess { status ->
-                _uiState.update { it.copy(kycStatus = status) }
-            }
+            result.fold(
+                onSuccess = { status ->
+                    _uiState.update { it.copy(kycStatus = status) }
+                },
+                onFailure = {
+                    // Non-critical: KYC status fetch failure is silent
+                }
+            )
         }
     }
 

@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tensorportfolio.core.utils.formatIndianCurrency
-import com.tensorportfolio.presentation.components.common.HorizontalDivider
 import com.tensorportfolio.presentation.components.common.SectionHeader
 import com.tensorportfolio.presentation.components.common.ShimmerBox
 import com.tensorportfolio.presentation.components.charts.RiskGauge

@@ -1,5 +1,8 @@
 package com.tensorportfolio.presentation.screens.portfolio
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -35,6 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +82,21 @@ fun AddHoldingScreen(
     onSuccess: () -> Unit = {}
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val uiState by viewModel.uiState.collectAsState()
+
+    // CSV file picker launcher
+    val csvFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let {
+            context.contentResolver.openInputStream(it)?.use { stream ->
+                val content = stream.bufferedReader().readText()
+                viewModel.importCSV(content)
+            }
+        }
+    }
 
     // Animation states
     var isVisible by remember { mutableStateOf(false) }
@@ -120,9 +137,19 @@ fun AddHoldingScreen(
         }
     }
 
+    // CSV import success handler
+    LaunchedEffect(uiState.csvImportSuccess) {
+        uiState.csvImportSuccess?.let {
+            HapticUtils.success(view)
+            // Clear after showing success feedback
+            delay(3000)
+            viewModel.clearCsvImportSuccess()
+        }
+    }
+
     // Auto-save simulation
-    LaunchedEffect(uiState.symbol, uiState.quantity, uiState.averageCost) {
-        if (uiState.symbol.isNotEmpty() || uiState.averageCost > BigDecimal.ZERO) {
+    LaunchedEffect(uiState.symbol, uiState.quantity, uiState.purchasePrice) {
+        if (uiState.symbol.isNotEmpty() || uiState.purchasePrice > BigDecimal.ZERO) {
             delay(2000)
             showAutoSaveIndicator = true
             delay(2000)
@@ -180,14 +207,24 @@ fun AddHoldingScreen(
                 },
                 actions = {
                     // Import from CSV button
-                    IconButton(onClick = {
-                        HapticUtils.lightTap(view)
-                        // TODO: Implement CSV import
-                    }) {
-                        Icon(
-                            imageVector = Icons.Outlined.FileUpload,
-                            contentDescription = "Import from CSV"
-                        )
+                    IconButton(
+                        onClick = {
+                            HapticUtils.lightTap(view)
+                            csvFileLauncher.launch("text/*")
+                        },
+                        enabled = !uiState.isImportingCSV
+                    ) {
+                        if (uiState.isImportingCSV) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.FileUpload,
+                                contentDescription = "Import from CSV"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -279,7 +316,7 @@ fun AddHoldingScreen(
                     }
                 }
 
-                // Average Cost Section
+                // Purchase Price Section
                 item {
                     AnimatedVisibility(
                         visible = isVisible,
@@ -291,10 +328,10 @@ fun AddHoldingScreen(
                             )
                         )
                     ) {
-                        AverageCostSection(
-                            averageCostText = uiState.averageCostText,
-                            onAverageCostChange = viewModel::updateAverageCost,
-                            averageCostError = uiState.averageCostError,
+                        PurchasePriceSection(
+                            purchasePriceText = uiState.purchasePriceText,
+                            onPurchasePriceChange = viewModel::updatePurchasePrice,
+                            purchasePriceError = uiState.purchasePriceError,
                             currentPrice = uiState.currentPrice
                         )
                     }
@@ -303,7 +340,7 @@ fun AddHoldingScreen(
                 // Investment Calculator
                 item {
                     AnimatedVisibility(
-                        visible = isVisible && uiState.averageCost > BigDecimal.ZERO,
+                        visible = isVisible && uiState.purchasePrice > BigDecimal.ZERO,
                         enter = fadeIn(tween(300, delayMillis = 250)) + expandVertically(
                             animationSpec = spring(
                                 dampingRatio = TensorDesignTokens.Spring.bouncy,
@@ -314,7 +351,7 @@ fun AddHoldingScreen(
                     ) {
                         InvestmentCalculator(
                             quantity = uiState.quantity,
-                            averageCost = uiState.averageCost,
+                            purchasePrice = uiState.purchasePrice,
                             currentPrice = uiState.currentPrice
                         )
                     }
@@ -887,13 +924,13 @@ private fun QuantitySection(
 }
 
 /**
- * Average cost section
+ * Purchase price section
  */
 @Composable
-private fun AverageCostSection(
-    averageCostText: String,
-    onAverageCostChange: (String) -> Unit,
-    averageCostError: String?,
+private fun PurchasePriceSection(
+    purchasePriceText: String,
+    onPurchasePriceChange: (String) -> Unit,
+    purchasePriceError: String?,
     currentPrice: BigDecimal?
 ) {
     val view = LocalView.current
@@ -929,12 +966,12 @@ private fun AverageCostSection(
                 }
                 Column {
                     Text(
-                        text = "Average Cost",
+                        text = "Purchase Price",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Your average purchase price per share",
+                        text = "Price per share at purchase",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -942,10 +979,10 @@ private fun AverageCostSection(
             }
 
             OutlinedTextField(
-                value = averageCostText,
-                onValueChange = onAverageCostChange,
+                value = purchasePriceText,
+                onValueChange = onPurchasePriceChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Enter average cost per share") },
+                placeholder = { Text("Enter purchase price per share") },
                 prefix = {
                     Text(
                         "INR ",
@@ -956,8 +993,8 @@ private fun AverageCostSection(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(TensorDesignTokens.Radius.md),
-                isError = averageCostError != null,
-                supportingText = averageCostError?.let {
+                isError = purchasePriceError != null,
+                supportingText = purchasePriceError?.let {
                     { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             )
@@ -969,7 +1006,7 @@ private fun AverageCostSection(
                         .clip(RoundedCornerShape(TensorDesignTokens.Radius.sm))
                         .clickable {
                             HapticUtils.selection(view)
-                            onAverageCostChange(price.setScale(2, RoundingMode.HALF_UP).toString())
+                            onPurchasePriceChange(price.setScale(2, RoundingMode.HALF_UP).toString())
                         },
                     shape = RoundedCornerShape(TensorDesignTokens.Radius.sm),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
@@ -1016,10 +1053,10 @@ private fun AverageCostSection(
 @Composable
 private fun InvestmentCalculator(
     quantity: BigDecimal,
-    averageCost: BigDecimal,
+    purchasePrice: BigDecimal,
     currentPrice: BigDecimal?
 ) {
-    val totalInvestment = averageCost * quantity
+    val totalInvestment = purchasePrice * quantity
     val currentValue = currentPrice?.multiply(quantity)
     val unrealizedPnL = currentValue?.subtract(totalInvestment)
     val pnlPercent = if (totalInvestment > BigDecimal.ZERO && unrealizedPnL != null) {

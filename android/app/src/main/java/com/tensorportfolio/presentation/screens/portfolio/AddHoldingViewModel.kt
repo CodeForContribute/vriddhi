@@ -4,8 +4,10 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
+import com.tensorportfolio.core.utils.ValidationUtils
 import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.repositories.OfflineSyncedException
+import com.tensorportfolio.domain.repositories.BrokerRepository
 import com.tensorportfolio.domain.repositories.PortfolioRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -15,31 +17,41 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 data class AddHoldingUiState(
     val symbol: String = "",
     val symbolError: String? = null,
     val quantity: BigDecimal = BigDecimal.ONE,
-    val averageCostText: String = "",
-    val averageCost: BigDecimal = BigDecimal.ZERO,
-    val averageCostError: String? = null,
+    val purchasePriceText: String = "",
+    val purchasePrice: BigDecimal = BigDecimal.ZERO,
+    val purchasePriceError: String? = null,
+    val purchaseDate: LocalDate = LocalDate.now(),
     val exchange: String = "NSE",
     val currentPrice: BigDecimal? = null,
     val isLoadingQuote: Boolean = false,
     val isSubmitting: Boolean = false,
     val isSuccess: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // CSV import state
+    val isImportingCSV: Boolean = false,
+    val csvImportSuccess: String? = null
 ) {
     val isFormValid: Boolean
         get() = symbol.isNotBlank() &&
                 symbolError == null &&
                 quantity > BigDecimal.ZERO &&
-                averageCost > BigDecimal.ZERO &&
-                averageCostError == null
+                purchasePrice > BigDecimal.ZERO &&
+                purchasePriceError == null
+
+    val purchaseDateFormatted: String
+        get() = purchaseDate.format(DateTimeFormatter.ISO_LOCAL_DATE) // YYYY-MM-DD
 }
 
 class AddHoldingViewModel(
     private val portfolioRepository: PortfolioRepository,
+    private val brokerRepository: BrokerRepository,
     private val apiService: ApiService,
     private val sharedPreferences: SharedPreferences
 ) : ViewModel() {
@@ -114,23 +126,27 @@ class AddHoldingViewModel(
         _uiState.update { it.copy(quantity = quantity) }
     }
 
-    fun updateAverageCost(costText: String) {
-        val cleanText = costText.filter { it.isDigit() || it == '.' }
-        val parsedCost = cleanText.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    fun updatePurchasePrice(priceText: String) {
+        val cleanText = priceText.filter { it.isDigit() || it == '.' }
+        val parsedPrice = cleanText.toBigDecimalOrNull() ?: BigDecimal.ZERO
 
         val error = when {
-            cleanText.isNotEmpty() && parsedCost <= BigDecimal.ZERO -> "Enter a valid cost"
-            parsedCost > BigDecimal(10000000) -> "Cost seems too high"
+            cleanText.isNotEmpty() && parsedPrice <= BigDecimal.ZERO -> "Enter a valid price"
+            parsedPrice > BigDecimal(10000000) -> "Price seems too high"
             else -> null
         }
 
         _uiState.update {
             it.copy(
-                averageCostText = cleanText,
-                averageCost = parsedCost,
-                averageCostError = error
+                purchasePriceText = cleanText,
+                purchasePrice = parsedPrice,
+                purchasePriceError = error
             )
         }
+    }
+
+    fun updatePurchaseDate(date: LocalDate) {
+        _uiState.update { it.copy(purchaseDate = date) }
     }
 
     fun updateExchange(exchange: String) {
@@ -162,7 +178,8 @@ class AddHoldingViewModel(
                 symbol = _uiState.value.symbol,
                 exchange = _uiState.value.exchange,
                 quantity = _uiState.value.quantity,
-                averageCost = _uiState.value.averageCost
+                purchasePrice = _uiState.value.purchasePrice,
+                purchaseDate = _uiState.value.purchaseDateFormatted
             )
 
             result.fold(
@@ -198,5 +215,54 @@ class AddHoldingViewModel(
                 }
             )
         }
+    }
+
+    /**
+     * Import holdings from CSV file content.
+     */
+    fun importCSV(csvContent: String) {
+        // Validate CSV content
+        val validationError = ValidationUtils.validateCSVContent(csvContent)
+        if (validationError != null) {
+            _uiState.update { it.copy(errorMessage = validationError) }
+            return
+        }
+
+        val portfolioId = sharedPreferences.getString(
+            Constants.SharedPrefs.ACTIVE_PORTFOLIO_ID,
+            null
+        )
+
+        if (portfolioId == null) {
+            _uiState.update { it.copy(errorMessage = "No active portfolio found") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImportingCSV = true, errorMessage = null) }
+
+            brokerRepository.importGrowwCSV(portfolioId, csvContent).fold(
+                onSuccess = { response ->
+                    _uiState.update {
+                        it.copy(
+                            isImportingCSV = false,
+                            csvImportSuccess = "Imported ${response.holdingsImported} holdings successfully"
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isImportingCSV = false,
+                            errorMessage = error.message ?: "Failed to import CSV"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearCsvImportSuccess() {
+        _uiState.update { it.copy(csvImportSuccess = null) }
     }
 }

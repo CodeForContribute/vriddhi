@@ -159,8 +159,15 @@ class SyncManager(
 
             val response = apiService.addHolding(portfolioId, request)
             if (response.isSuccessful && response.body() != null) {
-                val holding = response.body()!!
-                // Save the server-generated holding to local DB (replaces temp holding)
+                val addResponse = response.body()!!
+                // Convert AddHoldingResponse to Holding and save to local DB
+                val holding = com.tensorportfolio.domain.entities.Holding(
+                    id = addResponse.id,
+                    portfolioId = addResponse.portfolioId,
+                    symbol = addResponse.symbol,
+                    quantity = addResponse.quantity,
+                    averageCost = addResponse.costPerUnit
+                )
                 holdingDao.insert(holding.toCached(portfolioId))
                 // Remove the temp holding if it exists
                 val tempId = "${portfolioId}_${request.symbol}_temp"

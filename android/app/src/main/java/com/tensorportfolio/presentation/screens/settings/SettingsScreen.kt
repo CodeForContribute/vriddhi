@@ -36,14 +36,24 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val loggedOut by viewModel.loggedOut.collectAsState()
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showPINSetup by remember { mutableStateOf(false) }
     var showTOTPSetup by remember { mutableStateOf(false) }
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showNumberFormatSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadSettings()
+    }
+
+    // Handle logout navigation
+    LaunchedEffect(loggedOut) {
+        if (loggedOut) {
+            viewModel.resetLogoutState()
+            onNavigateToLogin()
+        }
     }
 
     Scaffold(
@@ -174,11 +184,12 @@ fun SettingsScreen(
                         Column {
                             PremiumToggleRow(
                                 icon = Icons.Outlined.Fingerprint,
-                                iconColor = MaterialTheme.colorScheme.primary,
+                                iconColor = if (uiState.biometricAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Biometric Login",
-                                subtitle = "Use fingerprint or face to unlock",
+                                subtitle = if (uiState.biometricAvailable) "Use fingerprint or face to unlock" else "Not available on this device",
                                 checked = uiState.biometricEnabled,
-                                onCheckedChange = { viewModel.toggleBiometric(it) }
+                                onCheckedChange = { viewModel.toggleBiometric(it) },
+                                enabled = uiState.biometricAvailable
                             )
 
                             HorizontalDivider(
@@ -326,8 +337,8 @@ fun SettingsScreen(
                                 icon = Icons.Outlined.Numbers,
                                 iconColor = Color(0xFF0EA5E9),
                                 title = "Number Format",
-                                subtitle = if (uiState.useIndianFormat) "Indian (Lakhs, Crores)" else "International",
-                                onClick = { viewModel.toggleNumberFormat() }
+                                subtitle = "${uiState.selectedNumberFormat.displayName} (${uiState.selectedNumberFormat.subtitle})",
+                                onClick = { showNumberFormatSheet = true }
                             )
                         }
                     }
@@ -455,9 +466,9 @@ fun SettingsScreen(
     if (showLogoutDialog) {
         PremiumLogoutDialog(
             onConfirm = {
-                viewModel.logout()
                 showLogoutDialog = false
-                onNavigateToLogin()
+                viewModel.logout()
+                // Navigation is handled by LaunchedEffect observing loggedOut state
             },
             onDismiss = { showLogoutDialog = false }
         )
@@ -466,9 +477,9 @@ fun SettingsScreen(
     if (showDeleteAccountDialog) {
         PremiumDeleteAccountDialog(
             onConfirm = {
-                viewModel.deleteAccount()
                 showDeleteAccountDialog = false
-                onNavigateToLogin()
+                viewModel.deleteAccount()
+                // Navigation is handled by LaunchedEffect observing loggedOut state (deleteAccount calls logout)
             },
             onDismiss = { showDeleteAccountDialog = false }
         )
@@ -488,10 +499,21 @@ fun SettingsScreen(
     if (showPINSetup) {
         PremiumPINSetupDialog(
             onDismiss = { showPINSetup = false },
-            onComplete = {
-                viewModel.onPINSet()
+            onComplete = { pin ->
+                viewModel.savePIN(pin)
                 showPINSetup = false
             }
+        )
+    }
+
+    if (showNumberFormatSheet) {
+        PremiumNumberFormatSheet(
+            selectedFormat = uiState.selectedNumberFormat,
+            onSelectFormat = {
+                viewModel.setNumberFormat(it)
+                showNumberFormatSheet = false
+            },
+            onDismiss = { showNumberFormatSheet = false }
         )
     }
 
@@ -721,7 +743,8 @@ fun PremiumToggleRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
@@ -734,14 +757,14 @@ fun PremiumToggleRow(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(iconColor.copy(alpha = 0.1f)),
+                .background(iconColor.copy(alpha = if (enabled) 0.1f else 0.05f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 icon,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = iconColor
+                tint = if (enabled) iconColor else iconColor.copy(alpha = 0.5f)
             )
         }
 
@@ -749,13 +772,14 @@ fun PremiumToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
             )
             subtitle?.let {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 )
             }
         }
@@ -763,9 +787,14 @@ fun PremiumToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = MaterialTheme.colorScheme.primary
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                disabledCheckedThumbColor = Color.White.copy(alpha = 0.5f),
+                disabledCheckedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                disabledUncheckedThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                disabledUncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
             )
         )
     }
@@ -1156,7 +1185,7 @@ fun PremiumDeleteAccountDialog(
 @Composable
 fun PremiumPINSetupDialog(
     onDismiss: () -> Unit,
-    onComplete: () -> Unit
+    onComplete: (String) -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
@@ -1259,7 +1288,7 @@ fun PremiumPINSetupDialog(
                                                     confirmPin += char
                                                     if (confirmPin.length == 6) {
                                                         if (pin == confirmPin) {
-                                                            onComplete()
+                                                            onComplete(pin)
                                                         } else {
                                                             error = "PINs do not match"
                                                             confirmPin = ""
@@ -1289,6 +1318,102 @@ fun PremiumPINSetupDialog(
 
                 TextButton(onClick = onDismiss) {
                     Text("Cancel")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PremiumNumberFormatSheet(
+    selectedFormat: NumberFormat,
+    onSelectFormat: (NumberFormat) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Number Format",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = "Choose how numbers are displayed throughout the app",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            NumberFormat.entries.forEach { format ->
+                val isSelected = selectedFormat == format
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectFormat(format) },
+                    color = if (isSelected)
+                        MaterialTheme.colorScheme.primaryContainer
+                    else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                when (format) {
+                                    NumberFormat.INDIAN -> Icons.Outlined.CurrencyRupee
+                                    NumberFormat.INTERNATIONAL -> Icons.Outlined.AttachMoney
+                                },
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = format.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(
+                                text = when (format) {
+                                    NumberFormat.INDIAN -> "1,00,000 = 1 Lakh | 1,00,00,000 = 1 Crore"
+                                    NumberFormat.INTERNATIONAL -> "1,000,000 = 1 Million | 1,000,000,000 = 1 Billion"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }
