@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
-import com.tensorportfolio.data.network.ApiService
+import com.tensorportfolio.domain.repositories.BrokerRepository
 import com.tensorportfolio.presentation.components.common.GradientButton
 import com.tensorportfolio.presentation.components.common.ShimmerBox
 import com.tensorportfolio.presentation.theme.TensorGradients
@@ -99,7 +99,7 @@ object BrokerBrandColors {
 // MARK: - ViewModel
 
 class BrokerConnectionViewModel(
-    private val apiService: ApiService
+    private val brokerRepository: BrokerRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BrokerConnectionUiState())
@@ -113,11 +113,8 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            try {
-                val response = apiService.getConnectedBrokers()
-                if (response.isSuccessful) {
-                    val connectedBrokers = response.body()?.brokers ?: emptyList()
-
+            brokerRepository.getConnectedBrokers().fold(
+                onSuccess = { connectedBrokers ->
                     val brokers = listOf(
                         BrokerInfo(
                             type = BrokerType.ZERODHA,
@@ -125,7 +122,9 @@ class BrokerConnectionViewModel(
                             description = "India's largest stockbroker. Connect via OAuth.",
                             isConnected = connectedBrokers.any { it.type == "zerodha" },
                             lastSync = connectedBrokers.find { it.type == "zerodha" }?.lastSync?.let {
-                                LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                try {
+                                    LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                } catch (e: Exception) { null }
                             },
                             holdingsCount = connectedBrokers.find { it.type == "zerodha" }?.holdingsCount ?: 0
                         ),
@@ -135,7 +134,9 @@ class BrokerConnectionViewModel(
                             description = "Popular discount broker. Connect via OAuth.",
                             isConnected = connectedBrokers.any { it.type == "upstox" },
                             lastSync = connectedBrokers.find { it.type == "upstox" }?.lastSync?.let {
-                                LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                try {
+                                    LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                } catch (e: Exception) { null }
                             },
                             holdingsCount = connectedBrokers.find { it.type == "upstox" }?.holdingsCount ?: 0
                         ),
@@ -145,7 +146,9 @@ class BrokerConnectionViewModel(
                             description = "Import holdings via CSV export from Groww app.",
                             isConnected = connectedBrokers.any { it.type == "groww" },
                             lastSync = connectedBrokers.find { it.type == "groww" }?.lastSync?.let {
-                                LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                try {
+                                    LocalDateTime.parse(it, DateTimeFormatter.ISO_DATE_TIME)
+                                } catch (e: Exception) { null }
                             },
                             holdingsCount = connectedBrokers.find { it.type == "groww" }?.holdingsCount ?: 0
                         )
@@ -157,13 +160,11 @@ class BrokerConnectionViewModel(
                             isLoading = false
                         )
                     }
-                } else {
-                    // Set default brokers on error
+                },
+                onFailure = {
                     setDefaultBrokers()
                 }
-            } catch (e: Exception) {
-                setDefaultBrokers()
-            }
+            )
         }
     }
 
@@ -201,34 +202,24 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isAuthenticating = brokerType.apiValue) }
 
-            try {
-                val response = apiService.connectBroker(brokerType.apiValue)
-                if (response.isSuccessful) {
-                    val authUrl = response.body()?.authUrl
-                    if (authUrl != null) {
-                        _uiState.update {
-                            it.copy(
-                                authUrl = authUrl,
-                                isAuthenticating = null
-                            )
-                        }
+            brokerRepository.connectBroker(brokerType.apiValue).fold(
+                onSuccess = { response ->
+                    _uiState.update {
+                        it.copy(
+                            authUrl = response.authUrl,
+                            isAuthenticating = null
+                        )
                     }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             isAuthenticating = null,
-                            errorMessage = "Failed to initiate broker connection"
+                            errorMessage = error.message ?: "Failed to initiate broker connection"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isAuthenticating = null,
-                        errorMessage = e.message ?: "Connection failed"
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -236,29 +227,22 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            try {
-                val response = apiService.disconnectBroker(brokerType.apiValue)
-                if (response.isSuccessful) {
+            brokerRepository.disconnectBroker(brokerType.apiValue).fold(
+                onSuccess = {
                     loadBrokers()
                     _uiState.update {
                         it.copy(successMessage = "${brokerType.name} disconnected successfully")
                     }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "Failed to disconnect broker"
+                            errorMessage = error.message ?: "Failed to disconnect broker"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message ?: "Disconnection failed"
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -266,9 +250,8 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = brokerType.apiValue) }
 
-            try {
-                val response = apiService.syncBroker(brokerType.apiValue, portfolioId)
-                if (response.isSuccessful) {
+            brokerRepository.syncBrokerHoldings(brokerType.apiValue, portfolioId).fold(
+                onSuccess = {
                     loadBrokers()
                     _uiState.update {
                         it.copy(
@@ -276,22 +259,16 @@ class BrokerConnectionViewModel(
                             successMessage = "Holdings synced successfully"
                         )
                     }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             isSyncing = null,
-                            errorMessage = "Sync failed"
+                            errorMessage = error.message ?: "Sync failed"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isSyncing = null,
-                        errorMessage = e.message ?: "Sync failed"
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -299,9 +276,8 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, showGrowwImport = false) }
 
-            try {
-                val response = apiService.importGrowwCSV(portfolioId, csvContent)
-                if (response.isSuccessful) {
+            brokerRepository.importGrowwCSV(portfolioId, csvContent).fold(
+                onSuccess = {
                     loadBrokers()
                     _uiState.update {
                         it.copy(
@@ -309,22 +285,16 @@ class BrokerConnectionViewModel(
                             successMessage = "Groww holdings imported successfully"
                         )
                     }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "CSV import failed"
+                            errorMessage = error.message ?: "CSV import failed"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message ?: "Import failed"
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -352,10 +322,8 @@ class BrokerConnectionViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            try {
-                val response = apiService.exchangeBrokerAuthCode(broker, code, state)
-                if (response.isSuccessful) {
-                    // Reload brokers to reflect the new connection
+            brokerRepository.exchangeAuthCode(broker, code, state).fold(
+                onSuccess = {
                     loadBrokers()
                     _uiState.update {
                         it.copy(
@@ -363,23 +331,16 @@ class BrokerConnectionViewModel(
                             successMessage = "Successfully connected to ${broker.replaceFirstChar { c -> c.uppercase() }}"
                         )
                     }
-                } else {
-                    val errorBody = response.errorBody()?.string()
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "Failed to complete broker connection: $errorBody"
+                            errorMessage = error.message ?: "Failed to complete broker connection"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message ?: "Failed to complete broker connection"
-                    )
-                }
-            }
+            )
         }
     }
 }

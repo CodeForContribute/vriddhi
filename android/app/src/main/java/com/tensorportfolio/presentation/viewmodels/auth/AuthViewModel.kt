@@ -309,46 +309,53 @@ class AuthViewModel(
         get() = biometricAuthManager.isBiometricAvailable
 
     private fun validateLoginForm(): Boolean {
-        when {
-            email.value.isEmpty() -> {
-                _uiState.update { it.copy(errorMessage = "Please enter your email") }
-                return false
-            }
-            !email.value.contains("@") -> {
-                _uiState.update { it.copy(errorMessage = "Please enter a valid email") }
-                return false
-            }
-            password.value.isEmpty() -> {
-                _uiState.update { it.copy(errorMessage = "Please enter your password") }
-                return false
-            }
+        // Validate email
+        val emailError = com.tensorportfolio.core.utils.ValidationUtils.validateEmail(email.value)
+        if (emailError != null) {
+            _uiState.update { it.copy(errorMessage = emailError) }
+            return false
         }
+
+        // Validate password
+        if (password.value.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Please enter your password") }
+            return false
+        }
+
         return true
     }
 
     private fun validateRegisterForm(): Boolean {
-        when {
-            registerFullName.value.isEmpty() -> {
-                _uiState.update { it.copy(errorMessage = "Please enter your full name") }
-                return false
-            }
-            registerEmail.value.isEmpty() || !registerEmail.value.contains("@") -> {
-                _uiState.update { it.copy(errorMessage = "Please enter a valid email") }
-                return false
-            }
-            registerPassword.value.length < 8 -> {
-                _uiState.update { it.copy(errorMessage = "Password must be at least 8 characters") }
-                return false
-            }
-            registerPassword.value != registerConfirmPassword.value -> {
-                _uiState.update { it.copy(errorMessage = "Passwords don't match") }
-                return false
-            }
-            !isPasswordStrong(registerPassword.value) -> {
-                _uiState.update { it.copy(errorMessage = "Password must contain uppercase, lowercase, number, and special character") }
-                return false
-            }
+        // Validate name
+        if (registerFullName.value.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Please enter your full name") }
+            return false
         }
+        if (registerFullName.value.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Name must be at least 2 characters") }
+            return false
+        }
+
+        // Validate email
+        val emailError = com.tensorportfolio.core.utils.ValidationUtils.validateEmail(registerEmail.value)
+        if (emailError != null) {
+            _uiState.update { it.copy(errorMessage = emailError) }
+            return false
+        }
+
+        // Validate password
+        val passwordError = com.tensorportfolio.core.utils.ValidationUtils.validatePassword(registerPassword.value)
+        if (passwordError != null) {
+            _uiState.update { it.copy(errorMessage = passwordError) }
+            return false
+        }
+
+        // Confirm password match
+        if (registerPassword.value != registerConfirmPassword.value) {
+            _uiState.update { it.copy(errorMessage = "Passwords don't match") }
+            return false
+        }
+
         return true
     }
 

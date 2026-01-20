@@ -10,10 +10,14 @@ import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.network.interceptors.AuthInterceptor
 import com.tensorportfolio.data.network.interceptors.CertificatePinningInterceptor
 import com.tensorportfolio.data.repositories.AuthRepositoryImpl
+import com.tensorportfolio.data.repositories.BrokerRepositoryImpl
+import com.tensorportfolio.data.repositories.OptimizationRepositoryImpl
 import com.tensorportfolio.data.repositories.PortfolioRepositoryImpl
 import com.tensorportfolio.data.sync.SyncManager
 import com.tensorportfolio.data.network.websocket.WebSocketManager
 import com.tensorportfolio.domain.repositories.AuthRepository
+import com.tensorportfolio.domain.repositories.BrokerRepository
+import com.tensorportfolio.domain.repositories.OptimizationRepository
 import com.tensorportfolio.domain.repositories.PortfolioRepository
 import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
 import com.tensorportfolio.presentation.screens.dashboard.DashboardViewModel
@@ -97,8 +101,12 @@ val networkModule = module {
             .writeTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addInterceptor(get<HttpLoggingInterceptor>())
             .addInterceptor(get<AuthInterceptor>())
-            // Certificate pinning disabled in debug for development
-            // .addInterceptor(get<CertificatePinningInterceptor>())
+            .apply {
+                // Enable certificate pinning in release builds for security
+                if (!com.tensorportfolio.BuildConfig.DEBUG) {
+                    addInterceptor(get<CertificatePinningInterceptor>())
+                }
+            }
             .build()
     }
 
@@ -120,8 +128,45 @@ val networkModule = module {
 
 val repositoryModule = module {
     single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
-    single<PortfolioRepository> { PortfolioRepositoryImpl(get(), get(), get(), get(), get()) }
-    single { SyncManager(androidContext(), get(), get(), get()) }
+
+    // SyncManager needs to be created before PortfolioRepository
+    single {
+        SyncManager(
+            context = androidContext(),
+            syncDao = get(),
+            apiService = get(),
+            moshi = get(),
+            holdingDao = get(),
+            portfolioDao = get()
+        )
+    }
+
+    single<PortfolioRepository> {
+        PortfolioRepositoryImpl(
+            apiService = get(),
+            portfolioDao = get(),
+            holdingDao = get(),
+            taxLotDao = get(),
+            marketDataDao = get(),
+            syncManager = get()
+        )
+    }
+
+    single<BrokerRepository> {
+        BrokerRepositoryImpl(
+            apiService = get(),
+            brokerDao = get(),
+            portfolioRepository = get()
+        )
+    }
+
+    single<OptimizationRepository> {
+        OptimizationRepositoryImpl(
+            apiService = get(),
+            moshi = get(),
+            sharedPreferences = get()
+        )
+    }
 }
 
 val viewModelModule = module {
@@ -132,7 +177,7 @@ val viewModelModule = module {
     viewModel { DashboardViewModel(get(), get(), get()) }  // PortfolioRepository, SharedPreferences, ApiService
     viewModel { PortfolioViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
     viewModel { HoldingDetailViewModel(get(), get()) }  // PortfolioRepository, SharedPreferences
-    viewModel { AddHoldingViewModel(get(), get()) }  // ApiService, SharedPreferences
+    viewModel { AddHoldingViewModel(get<PortfolioRepository>(), get(), get()) }  // PortfolioRepository, ApiService, SharedPreferences
     viewModel { TradeViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // KYC
@@ -142,10 +187,10 @@ val viewModelModule = module {
     viewModel { SettingsViewModel(get(), get(), androidContext()) }  // ApiService, SharedPreferences, Context
 
     // Optimization & Analytics
-    viewModel { OptimizationViewModel(get(), get()) }  // ApiService, SharedPreferences
+    viewModel { OptimizationViewModel(get<OptimizationRepository>(), get()) }  // OptimizationRepository, SharedPreferences
     viewModel { RiskAnalyticsViewModel(get(), get()) }  // ApiService, SharedPreferences
     viewModel { TaxCenterViewModel(get(), get()) }  // ApiService, SharedPreferences
 
     // Broker
-    viewModel { BrokerConnectionViewModel(get()) }
+    viewModel { BrokerConnectionViewModel(get<BrokerRepository>()) }  // BrokerRepository
 }

@@ -86,12 +86,13 @@ class TradeViewModel(
         viewModelScope.launch {
             try {
                 val response = apiService.getConnectedBrokers()
-                if (response.isSuccessful && response.body() != null) {
-                    val brokers = response.body()!!.brokers
-                    // Find the first active broker connection
-                    val activeBroker = brokers.firstOrNull { it.isActive }
-                    _uiState.update {
-                        it.copy(connectedBroker = activeBroker?.type)
+                if (response.isSuccessful) {
+                    response.body()?.let { body ->
+                        // Find the first active broker connection
+                        val activeBroker = body.brokers.firstOrNull { it.isActive }
+                        _uiState.update {
+                            it.copy(connectedBroker = activeBroker?.type)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -108,14 +109,15 @@ class TradeViewModel(
         viewModelScope.launch {
             try {
                 val response = apiService.getQuote(symbol)
-                if (response.isSuccessful && response.body() != null) {
-                    val quote = response.body()!!
-                    _uiState.update {
-                        it.copy(
-                            currentPrice = quote.currentPrice,
-                            dayChange = quote.dayChange,
-                            dayChangePercent = quote.dayChangePercent
-                        )
+                if (response.isSuccessful) {
+                    response.body()?.let { quote ->
+                        _uiState.update {
+                            it.copy(
+                                currentPrice = quote.currentPrice,
+                                dayChange = quote.dayChange,
+                                dayChangePercent = quote.dayChangePercent
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -170,29 +172,37 @@ class TradeViewModel(
                 )
 
                 val response = apiService.previewTrade(request)
-                if (response.isSuccessful && response.body() != null) {
-                    val result = response.body()!!
-                    val preview = TradePreviewData(
-                        tradeValue = result.tradeValue,
-                        brokerage = result.charges.brokerage,
-                        stt = result.charges.stt,
-                        exchangeCharges = result.charges.exchangeCharges,
-                        gst = result.charges.gst,
-                        stampDuty = result.charges.stampDuty,
-                        sebiFees = result.charges.sebiFees,
-                        totalCharges = result.charges.totalCharges,
-                        totalAmount = result.totalAmount,
-                        taxImpact = result.taxImpact?.let { tax ->
-                            TaxImpactData(
-                                taxType = tax.taxType,
-                                taxTypeDisplay = tax.taxTypeDisplay,
-                                gainAmount = tax.gainAmount,
-                                estimatedTax = tax.estimatedTax,
-                                holdingPeriodDays = tax.holdingPeriodDays
+                if (response.isSuccessful) {
+                    response.body()?.let { result ->
+                        val preview = TradePreviewData(
+                            tradeValue = result.tradeValue,
+                            brokerage = result.charges.brokerage,
+                            stt = result.charges.stt,
+                            exchangeCharges = result.charges.exchangeCharges,
+                            gst = result.charges.gst,
+                            stampDuty = result.charges.stampDuty,
+                            sebiFees = result.charges.sebiFees,
+                            totalCharges = result.charges.totalCharges,
+                            totalAmount = result.totalAmount,
+                            taxImpact = result.taxImpact?.let { tax ->
+                                TaxImpactData(
+                                    taxType = tax.taxType,
+                                    taxTypeDisplay = tax.taxTypeDisplay,
+                                    gainAmount = tax.gainAmount,
+                                    estimatedTax = tax.estimatedTax,
+                                    holdingPeriodDays = tax.holdingPeriodDays
+                                )
+                            }
+                        )
+                        _uiState.update { it.copy(isLoading = false, preview = preview) }
+                    } ?: run {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = "Failed to preview trade"
                             )
                         }
-                    )
-                    _uiState.update { it.copy(isLoading = false, preview = preview) }
+                    }
                 } else {
                     _uiState.update {
                         it.copy(
@@ -214,7 +224,8 @@ class TradeViewModel(
 
     fun executeTrade(totpCode: String, onResult: (Boolean) -> Unit) {
         val state = _uiState.value
-        if (state.preview == null || portfolioId == null) {
+        val currentPortfolioId = portfolioId
+        if (state.preview == null || currentPortfolioId == null) {
             onResult(false)
             return
         }
@@ -243,19 +254,28 @@ class TradeViewModel(
                 )
 
                 val request = TradeExecuteRequest(
-                    portfolioId = portfolioId!!,
+                    portfolioId = currentPortfolioId,
                     broker = broker,
                     orders = listOf(order),
                     totpCode = totpCode
                 )
 
                 val response = apiService.executeTrade(request)
-                if (response.isSuccessful && response.body() != null) {
-                    val result = response.body()!!
-                    if (result.successfulOrders > 0) {
-                        _uiState.update { it.copy(isLoading = false) }
-                        onResult(true)
-                    } else {
+                if (response.isSuccessful) {
+                    response.body()?.let { result ->
+                        if (result.successfulOrders > 0) {
+                            _uiState.update { it.copy(isLoading = false) }
+                            onResult(true)
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    errorMessage = "Trade execution failed"
+                                )
+                            }
+                            onResult(false)
+                        }
+                    } ?: run {
                         _uiState.update {
                             it.copy(
                                 isLoading = false,

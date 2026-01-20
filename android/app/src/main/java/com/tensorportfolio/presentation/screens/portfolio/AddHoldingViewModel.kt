@@ -5,7 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
 import com.tensorportfolio.data.network.ApiService
-import com.tensorportfolio.data.network.AddHoldingRequest
+import com.tensorportfolio.data.repositories.OfflineSyncedException
+import com.tensorportfolio.domain.repositories.PortfolioRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,7 @@ data class AddHoldingUiState(
 }
 
 class AddHoldingViewModel(
+    private val portfolioRepository: PortfolioRepository,
     private val apiService: ApiService,
     private val sharedPreferences: SharedPreferences
 ) : ViewModel() {
@@ -71,14 +73,23 @@ class AddHoldingViewModel(
         _uiState.update { it.copy(isLoadingQuote = true) }
         try {
             val response = apiService.getQuote(symbol)
-            if (response.isSuccessful && response.body() != null) {
-                val quote = response.body()!!
-                _uiState.update {
-                    it.copy(
-                        isLoadingQuote = false,
-                        currentPrice = quote.currentPrice,
-                        symbolError = null
-                    )
+            if (response.isSuccessful) {
+                response.body()?.let { quote ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingQuote = false,
+                            currentPrice = quote.currentPrice,
+                            symbolError = null
+                        )
+                    }
+                } ?: run {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingQuote = false,
+                            currentPrice = null,
+                            symbolError = "Symbol not found"
+                        )
+                    }
                 }
             } else {
                 _uiState.update {
@@ -146,40 +157,46 @@ class AddHoldingViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
 
-            try {
-                val request = AddHoldingRequest(
-                    symbol = _uiState.value.symbol,
-                    exchange = _uiState.value.exchange,
-                    quantity = _uiState.value.quantity,
-                    averageCost = _uiState.value.averageCost
-                )
+            val result = portfolioRepository.addHolding(
+                portfolioId = portfolioId,
+                symbol = _uiState.value.symbol,
+                exchange = _uiState.value.exchange,
+                quantity = _uiState.value.quantity,
+                averageCost = _uiState.value.averageCost
+            )
 
-                val response = apiService.addHolding(portfolioId, request)
-
-                if (response.isSuccessful) {
+            result.fold(
+                onSuccess = {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             isSuccess = true
                         )
                     }
-                } else {
-                    val errorBody = response.errorBody()?.string()
-                    _uiState.update {
-                        it.copy(
-                            isSubmitting = false,
-                            errorMessage = errorBody ?: "Failed to add holding"
-                        )
+                },
+                onFailure = { error ->
+                    when (error) {
+                        is OfflineSyncedException -> {
+                            // Holding was saved locally and queued for sync
+                            _uiState.update {
+                                it.copy(
+                                    isSubmitting = false,
+                                    isSuccess = true,
+                                    errorMessage = "Saved offline. Will sync when online."
+                                )
+                            }
+                        }
+                        else -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSubmitting = false,
+                                    errorMessage = error.message ?: "Failed to add holding"
+                                )
+                            }
+                        }
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isSubmitting = false,
-                        errorMessage = e.message ?: "An error occurred"
-                    )
-                }
-            }
+            )
         }
     }
 }

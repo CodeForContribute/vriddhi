@@ -34,23 +34,23 @@ class KYCViewModel(
         viewModelScope.launch {
             try {
                 val response = apiService.getKycStatus()
-                if (response.isSuccessful && response.body() != null) {
-                    val status = response.body()!!
+                if (response.isSuccessful) {
+                    response.body()?.let { status ->
+                        val currentStep = when {
+                            !status.emailVerified -> KYCStep.EMAIL
+                            !status.phoneVerified -> KYCStep.PHONE
+                            !status.panVerified -> KYCStep.PAN
+                            else -> KYCStep.COMPLETE
+                        }
 
-                    val currentStep = when {
-                        !status.emailVerified -> KYCStep.EMAIL
-                        !status.phoneVerified -> KYCStep.PHONE
-                        !status.panVerified -> KYCStep.PAN
-                        else -> KYCStep.COMPLETE
-                    }
-
-                    _uiState.update {
-                        it.copy(
-                            currentStep = currentStep,
-                            emailVerified = status.emailVerified,
-                            phoneVerified = status.phoneVerified,
-                            panVerified = status.panVerified
-                        )
+                        _uiState.update {
+                            it.copy(
+                                currentStep = currentStep,
+                                emailVerified = status.emailVerified,
+                                phoneVerified = status.phoneVerified,
+                                panVerified = status.panVerified
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {

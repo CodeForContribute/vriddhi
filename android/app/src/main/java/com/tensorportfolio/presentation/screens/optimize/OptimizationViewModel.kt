@@ -4,8 +4,8 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tensorportfolio.core.utils.Constants
-import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.network.RecommendationItem
+import com.tensorportfolio.domain.repositories.OptimizationRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +53,7 @@ data class OptimizationUiState(
 )
 
 class OptimizationViewModel(
-    private val apiService: ApiService,
+    private val optimizationRepository: OptimizationRepository,
     private val sharedPreferences: SharedPreferences
 ) : ViewModel() {
 
@@ -65,6 +65,37 @@ class OptimizationViewModel(
     fun loadPortfolio() {
         val portfolioId = sharedPreferences.getString(Constants.SharedPrefs.ACTIVE_PORTFOLIO_ID, null)
         _uiState.update { it.copy(selectedPortfolioId = portfolioId) }
+
+        // Try to load cached result
+        portfolioId?.let { loadCachedResult(it) }
+    }
+
+    private fun loadCachedResult(portfolioId: String) {
+        viewModelScope.launch {
+            val cachedResult = optimizationRepository.getCachedResult(portfolioId)
+            if (cachedResult != null) {
+                val result = OptimizationResult(
+                    expectedReturn = cachedResult.expectedReturn,
+                    expectedVolatility = cachedResult.expectedVolatility,
+                    sharpeRatio = cachedResult.sharpeRatio,
+                    recommendations = cachedResult.recommendations.map { rec ->
+                        Recommendation(
+                            symbol = rec.symbol,
+                            currentWeight = rec.currentWeight,
+                            targetWeight = rec.targetWeight,
+                            action = rec.action,
+                            quantity = rec.quantity
+                        )
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        result = result,
+                        status = OptimizationStatus.COMPLETED
+                    )
+                }
+            }
+        }
     }
 
     fun updateConfig(config: OptimizationConfig) {
@@ -84,55 +115,39 @@ class OptimizationViewModel(
                 )
             }
 
-            try {
-                // Start optimization
-                val config = _uiState.value.config
-                val response = apiService.runOptimization(
-                    portfolioId = portfolioId,
-                    riskAversion = config.riskAversion,
-                    taxAwareness = config.taxAwareness
-                )
-
-                if (response.isSuccessful && response.body() != null) {
-                    jobId = response.body()!!.jobId
-                    pollStatus()
-                } else {
+            val config = _uiState.value.config
+            optimizationRepository.runOptimization(portfolioId, config).fold(
+                onSuccess = { newJobId ->
+                    jobId = newJobId
+                    pollStatus(portfolioId)
+                },
+                onFailure = { error ->
                     _uiState.update {
                         it.copy(
                             status = OptimizationStatus.FAILED,
-                            errorMessage = "Failed to start optimization"
+                            errorMessage = error.message ?: "Failed to start optimization"
                         )
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        status = OptimizationStatus.FAILED,
-                        errorMessage = e.message ?: "Network error"
-                    )
-                }
-            }
+            )
         }
     }
 
-    private suspend fun pollStatus() {
+    private suspend fun pollStatus(portfolioId: String) {
         val currentJobId = jobId ?: return
 
         while (_uiState.value.status == OptimizationStatus.RUNNING) {
             delay(2000) // 2 seconds
 
-            try {
-                val response = apiService.getOptimizationStatus(currentJobId)
-                if (response.isSuccessful && response.body() != null) {
-                    val statusResponse = response.body()!!
-
+            optimizationRepository.getOptimizationStatus(currentJobId).fold(
+                onSuccess = { statusResponse ->
                     _uiState.update {
                         it.copy(progress = statusResponse.progress ?: 0)
                     }
 
                     when (statusResponse.status) {
                         "completed" -> {
-                            fetchResult()
+                            fetchResult(portfolioId)
                             _uiState.update { it.copy(status = OptimizationStatus.COMPLETED) }
                         }
                         "failed" -> {
@@ -144,20 +159,21 @@ class OptimizationViewModel(
                             }
                         }
                     }
+                },
+                onFailure = {
+                    // Continue polling on error
                 }
-            } catch (e: Exception) {
-                // Continue polling
-            }
+            )
         }
     }
 
-    private suspend fun fetchResult() {
+    private suspend fun fetchResult(portfolioId: String) {
         val currentJobId = jobId ?: return
 
-        try {
-            val response = apiService.getOptimizationResult(currentJobId)
-            if (response.isSuccessful && response.body() != null) {
-                val resultResponse = response.body()!!
+        optimizationRepository.getOptimizationResult(currentJobId).fold(
+            onSuccess = { resultResponse ->
+                // Cache the result
+                optimizationRepository.cacheResult(portfolioId, resultResponse)
 
                 val result = OptimizationResult(
                     expectedReturn = resultResponse.expectedReturn,
@@ -175,12 +191,13 @@ class OptimizationViewModel(
                 )
 
                 _uiState.update { it.copy(result = result) }
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(errorMessage = error.message ?: "Failed to fetch result")
+                }
             }
-        } catch (e: Exception) {
-            _uiState.update {
-                it.copy(errorMessage = e.message ?: "Failed to fetch result")
-            }
-        }
+        )
     }
 
     fun clearError() {

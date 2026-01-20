@@ -154,18 +154,19 @@ class SettingsViewModel(
     private suspend fun loadUserProfile() {
         try {
             val response = apiService.getUserProfile()
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                _uiState.update {
-                    it.copy(
-                        user = UserProfile(
-                            id = data.id,
-                            email = data.email,
-                            name = data.name,
-                            phone = data.phone,
-                            kycLevel = data.kycLevel
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    _uiState.update {
+                        it.copy(
+                            user = UserProfile(
+                                id = data.id,
+                                email = data.email,
+                                name = data.name,
+                                phone = data.phone,
+                                kycLevel = data.kycLevel
+                            )
                         )
-                    )
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -187,21 +188,22 @@ class SettingsViewModel(
     private suspend fun loadConnectedBrokers() {
         try {
             val response = apiService.getConnectedBrokers()
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                val brokers = data.brokers.mapNotNull { broker ->
-                    try {
-                        ConnectedBroker(
-                            id = broker.id,
-                            type = BrokerType.valueOf(broker.type.uppercase()),
-                            isActive = broker.isActive,
-                            lastSynced = broker.lastSync?.let { LocalDateTime.parse(it) } ?: LocalDateTime.now()
-                        )
-                    } catch (e: Exception) {
-                        null
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    val brokers = data.brokers.mapNotNull { broker ->
+                        try {
+                            ConnectedBroker(
+                                id = broker.id,
+                                type = BrokerType.valueOf(broker.type.uppercase()),
+                                isActive = broker.isActive,
+                                lastSynced = broker.lastSync?.let { LocalDateTime.parse(it) } ?: LocalDateTime.now()
+                            )
+                        } catch (e: Exception) {
+                            null
+                        }
                     }
+                    _uiState.update { it.copy(connectedBrokers = brokers) }
                 }
-                _uiState.update { it.copy(connectedBrokers = brokers) }
             }
         } catch (e: Exception) {
             // Generate sample data on error
@@ -223,8 +225,10 @@ class SettingsViewModel(
     private suspend fun check2FAStatus() {
         try {
             val response = apiService.get2FAStatus()
-            if (response.isSuccessful && response.body() != null) {
-                _uiState.update { it.copy(has2FA = response.body()!!.enabled) }
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    _uiState.update { it.copy(has2FA = data.enabled) }
+                }
             }
         } catch (e: Exception) {
             // Keep default value
@@ -289,14 +293,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 val response = apiService.setup2FA()
-                if (response.isSuccessful && response.body() != null) {
-                    val data = response.body()!!
-                    _uiState.update {
-                        it.copy(
-                            totpSecret = data.secret,
-                            totpQrUrl = data.qrCodeUrl,
-                            totpError = null
-                        )
+                if (response.isSuccessful) {
+                    response.body()?.let { data ->
+                        _uiState.update {
+                            it.copy(
+                                totpSecret = data.secret,
+                                totpQrUrl = data.qrCodeUrl,
+                                totpError = null
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -336,29 +341,29 @@ class SettingsViewModel(
 
             try {
                 val response = apiService.exportUserData()
-                if (response.isSuccessful && response.body() != null) {
-                    val exportResponse = response.body()!!
+                if (response.isSuccessful) {
+                    response.body()?.let { exportResponse ->
+                        if (exportResponse.downloadUrl != null) {
+                            // Download the file and save to Downloads folder
+                            val fileName = exportResponse.fileName
+                                ?: "tensor_portfolio_export_${System.currentTimeMillis()}.json"
 
-                    if (exportResponse.downloadUrl != null) {
-                        // Download the file and save to Downloads folder
-                        val fileName = exportResponse.fileName
-                            ?: "tensor_portfolio_export_${System.currentTimeMillis()}.json"
+                            downloadAndSaveFile(exportResponse.downloadUrl, fileName)
 
-                        downloadAndSaveFile(exportResponse.downloadUrl, fileName)
-
-                        _uiState.update {
-                            it.copy(
-                                isExporting = false,
-                                exportSuccess = true,
-                                exportFileName = fileName
-                            )
-                        }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isExporting = false,
-                                exportError = "Export URL not available"
-                            )
+                            _uiState.update {
+                                it.copy(
+                                    isExporting = false,
+                                    exportSuccess = true,
+                                    exportFileName = fileName
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isExporting = false,
+                                    exportError = "Export URL not available"
+                                )
+                            }
                         }
                     }
                 } else {

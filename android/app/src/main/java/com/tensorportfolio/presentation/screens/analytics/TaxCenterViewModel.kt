@@ -96,16 +96,17 @@ class TaxCenterViewModel(
     private suspend fun loadTaxSummary(portfolioId: String) {
         try {
             val response = apiService.getTaxSummary(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                val summary = TaxSummary(
-                    stcgAmount = data.stcgAmount,
-                    stcgTax = data.stcgTax,
-                    ltcgAmount = data.ltcgAmount,
-                    ltcgTax = data.ltcgTax,
-                    ltcgExemptionUsed = data.ltcgExemptionUsed
-                )
-                _uiState.update { it.copy(taxSummary = summary) }
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    val summary = TaxSummary(
+                        stcgAmount = data.stcgAmount,
+                        stcgTax = data.stcgTax,
+                        ltcgAmount = data.ltcgAmount,
+                        ltcgTax = data.ltcgTax,
+                        ltcgExemptionUsed = data.ltcgExemptionUsed
+                    )
+                    _uiState.update { it.copy(taxSummary = summary) }
+                }
             }
         } catch (e: Exception) {
             // Generate sample data on error
@@ -123,18 +124,19 @@ class TaxCenterViewModel(
     private suspend fun loadHarvestOpportunities(portfolioId: String) {
         try {
             val response = apiService.getHarvestOpportunities(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                val opportunities = data.map { opp: com.tensorportfolio.data.network.HarvestOpportunity ->
-                    TaxHarvestOpportunity(
-                        symbol = opp.symbol,
-                        unrealizedLoss = opp.unrealizedLoss,
-                        potentialSavings = opp.taxSavings,
-                        isLongTerm = (opp.daysUntilWashSaleClear ?: 0) > 365,
-                        holdingId = opp.symbol  // Use symbol as ID
-                    )
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    val opportunities = data.map { opp: com.tensorportfolio.data.network.HarvestOpportunity ->
+                        TaxHarvestOpportunity(
+                            symbol = opp.symbol,
+                            unrealizedLoss = opp.unrealizedLoss,
+                            potentialSavings = opp.taxSavings,
+                            isLongTerm = (opp.daysUntilWashSaleClear ?: 0) > 365,
+                            holdingId = opp.symbol  // Use symbol as ID
+                        )
+                    }
+                    _uiState.update { it.copy(harvestOpportunities = opportunities) }
                 }
-                _uiState.update { it.copy(harvestOpportunities = opportunities) }
             }
         } catch (e: Exception) {
             // Generate sample data on error
@@ -161,17 +163,18 @@ class TaxCenterViewModel(
     private suspend fun loadRealizedGains(portfolioId: String) {
         try {
             val response = apiService.getRealizedGains(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                val gains = data.gains.map { gain ->
-                    RealizedGain(
-                        symbol = gain.symbol,
-                        saleDate = LocalDate.parse(gain.saleDate),
-                        gainAmount = gain.gainAmount,
-                        isLongTerm = gain.isLongTerm
-                    )
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    val gains = data.gains.map { gain ->
+                        RealizedGain(
+                            symbol = gain.symbol,
+                            saleDate = LocalDate.parse(gain.saleDate),
+                            gainAmount = gain.gainAmount,
+                            isLongTerm = gain.isLongTerm
+                        )
+                    }
+                    _uiState.update { it.copy(realizedGains = gains) }
                 }
-                _uiState.update { it.copy(realizedGains = gains) }
             }
         } catch (e: Exception) {
             // Generate sample data on error
@@ -202,15 +205,16 @@ class TaxCenterViewModel(
     private suspend fun loadUnrealizedGains(portfolioId: String) {
         try {
             val response = apiService.getUnrealizedGains(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                _uiState.update {
-                    it.copy(
-                        unrealizedGainsByType = mapOf(
-                            "stcg" to data.stcgUnrealized,
-                            "ltcg" to data.ltcgUnrealized
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    _uiState.update {
+                        it.copy(
+                            unrealizedGainsByType = mapOf(
+                                "stcg" to data.stcgUnrealized,
+                                "ltcg" to data.ltcgUnrealized
+                            )
                         )
-                    )
+                    }
                 }
             }
         } catch (e: Exception) {

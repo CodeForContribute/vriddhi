@@ -90,25 +90,26 @@ class RiskAnalyticsViewModel(
     private suspend fun loadRiskMetrics(portfolioId: String) {
         try {
             val response = apiService.getRiskMetrics(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                // Calculate risk score based on various metrics (0-100 scale)
-                val riskScore = calculateRiskScore(
-                    var95 = data.var95,
-                    volatility = data.volatility,
-                    beta = data.beta,
-                    maxDrawdown = data.maxDrawdown ?: 0.15
-                )
-                val metrics = RiskMetrics(
-                    var95 = data.var95,
-                    cvar95 = data.cvar95,
-                    volatility = data.volatility,
-                    beta = data.beta,
-                    sharpeRatio = data.sharpeRatio,
-                    maxDrawdown = data.maxDrawdown ?: 0.15,
-                    riskScore = riskScore
-                )
-                _uiState.update { it.copy(riskMetrics = metrics) }
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    // Calculate risk score based on various metrics (0-100 scale)
+                    val riskScore = calculateRiskScore(
+                        var95 = data.var95,
+                        volatility = data.volatility,
+                        beta = data.beta,
+                        maxDrawdown = data.maxDrawdown ?: 0.15
+                    )
+                    val metrics = RiskMetrics(
+                        var95 = data.var95,
+                        cvar95 = data.cvar95,
+                        volatility = data.volatility,
+                        beta = data.beta,
+                        sharpeRatio = data.sharpeRatio,
+                        maxDrawdown = data.maxDrawdown ?: 0.15,
+                        riskScore = riskScore
+                    )
+                    _uiState.update { it.copy(riskMetrics = metrics) }
+                }
             }
         } catch (e: Exception) {
             // Log error
@@ -135,15 +136,16 @@ class RiskAnalyticsViewModel(
     private suspend fun loadFactorExposures(portfolioId: String) {
         try {
             val response = apiService.getFactorExposures(portfolioId)
-            if (response.isSuccessful && response.body() != null) {
-                val data = response.body()!!
-                val exposures = data.exposures.map { (key, value) ->
-                    FactorExposure(
-                        factor = key.replace("_", " ").replaceFirstChar { it.uppercase() },
-                        value = value
-                    )
-                }.sortedBy { it.factor }
-                _uiState.update { it.copy(factorExposures = exposures) }
+            if (response.isSuccessful) {
+                response.body()?.let { data ->
+                    val exposures = data.exposures.map { (key, value) ->
+                        FactorExposure(
+                            factor = key.replace("_", " ").replaceFirstChar { it.uppercase() },
+                            value = value
+                        )
+                    }.sortedBy { it.factor }
+                    _uiState.update { it.copy(factorExposures = exposures) }
+                }
             }
         } catch (e: Exception) {
             // Log error

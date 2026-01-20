@@ -5,14 +5,18 @@ import com.tensorportfolio.data.local.database.dao.MarketDataDao
 import com.tensorportfolio.data.local.database.dao.PortfolioDao
 import com.tensorportfolio.data.local.database.dao.TaxLotDao
 import com.tensorportfolio.data.local.database.mappers.*
+import com.tensorportfolio.data.network.AddHoldingRequest
 import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.network.CreatePortfolioRequest
+import com.tensorportfolio.data.network.UpdateHoldingRequest
+import com.tensorportfolio.data.sync.SyncManager
 import com.tensorportfolio.domain.entities.Holding
 import com.tensorportfolio.domain.entities.MarketRegimeResponse
 import com.tensorportfolio.domain.entities.Portfolio
 import com.tensorportfolio.domain.entities.PortfolioSummary
 import com.tensorportfolio.domain.entities.TaxLot
 import com.tensorportfolio.domain.repositories.PortfolioRepository
+import java.math.BigDecimal
 import java.time.Duration
 
 class PortfolioRepositoryImpl(
@@ -20,7 +24,8 @@ class PortfolioRepositoryImpl(
     private val portfolioDao: PortfolioDao,
     private val holdingDao: HoldingDao,
     private val taxLotDao: TaxLotDao,
-    private val marketDataDao: MarketDataDao
+    private val marketDataDao: MarketDataDao,
+    private val syncManager: SyncManager? = null
 ) : PortfolioRepository {
 
     private val portfolioCacheConfig = CacheConfig(
@@ -226,6 +231,113 @@ class PortfolioRepositoryImpl(
         )
     }
 
+    override suspend fun addHolding(
+        portfolioId: String,
+        symbol: String,
+        exchange: String,
+        quantity: BigDecimal,
+        averageCost: BigDecimal,
+        purchaseDate: String?
+    ): Result<Holding> {
+        val request = AddHoldingRequest(
+            symbol = symbol,
+            exchange = exchange,
+            quantity = quantity,
+            averageCost = averageCost,
+            purchaseDate = purchaseDate
+        )
+
+        return try {
+            val response = apiService.addHolding(portfolioId, request)
+            if (response.isSuccessful && response.body() != null) {
+                val holding = response.body()!!
+                // Persist to local DB
+                holdingDao.insert(holding.toCached(portfolioId))
+                Result.success(holding)
+            } else {
+                Result.failure(Exception(response.errorBody()?.string() ?: "Failed to add holding"))
+            }
+        } catch (e: Exception) {
+            // Queue for offline sync if network fails
+            syncManager?.queueSync(
+                operationType = "create_holding",
+                entityType = "holding",
+                entityId = portfolioId,
+                payload = request
+            )
+
+            // Create a temporary local holding
+            val tempHolding = Holding(
+                id = "${portfolioId}_${symbol}_temp",
+                portfolioId = portfolioId,
+                symbol = symbol,
+                quantity = quantity,
+                averageCost = averageCost
+            )
+            holdingDao.insert(tempHolding.toCached(portfolioId))
+
+            Result.failure(OfflineSyncedException("Holding queued for sync when online", tempHolding))
+        }
+    }
+
+    override suspend fun updateHolding(
+        holdingId: String,
+        quantity: BigDecimal?,
+        averageCost: BigDecimal?
+    ): Result<Holding> {
+        val request = UpdateHoldingRequest(
+            quantity = quantity,
+            averageCost = averageCost
+        )
+
+        return try {
+            val response = apiService.updateHolding(holdingId, request)
+            if (response.isSuccessful && response.body() != null) {
+                val holding = response.body()!!
+                // Update local DB
+                holdingDao.getById(holdingId)?.let { cached ->
+                    holdingDao.insert(holding.toCached(cached.portfolioId))
+                }
+                Result.success(holding)
+            } else {
+                Result.failure(Exception(response.errorBody()?.string() ?: "Failed to update holding"))
+            }
+        } catch (e: Exception) {
+            // Queue for offline sync
+            syncManager?.queueSync(
+                operationType = "update_holding",
+                entityType = "holding",
+                entityId = holdingId,
+                payload = request
+            )
+            Result.failure(OfflineSyncedException("Update queued for sync when online"))
+        }
+    }
+
+    override suspend fun deleteHolding(holdingId: String): Result<Unit> {
+        return try {
+            val response = apiService.deleteHolding(holdingId)
+            if (response.isSuccessful) {
+                // Delete from local DB
+                holdingDao.deleteById(holdingId)
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(response.errorBody()?.string() ?: "Failed to delete holding"))
+            }
+        } catch (e: Exception) {
+            // Queue for offline sync
+            syncManager?.queueSync(
+                operationType = "delete_holding",
+                entityType = "holding",
+                entityId = holdingId,
+                payload = mapOf("holdingId" to holdingId)
+            )
+            // Optimistically delete from local DB
+            holdingDao.deleteById(holdingId)
+            Result.failure(OfflineSyncedException("Delete queued for sync when online"))
+        }
+    }
+
     /**
      * Force refresh from network, bypassing cache.
      */
@@ -247,7 +359,7 @@ class PortfolioRepositoryImpl(
     /**
      * Force refresh holdings from network.
      */
-    suspend fun refreshHoldings(portfolioId: String): Result<List<Holding>> {
+    override suspend fun refreshHoldings(portfolioId: String): Result<List<Holding>> {
         return try {
             val response = apiService.getHoldings(portfolioId)
             if (response.isSuccessful && response.body() != null) {
@@ -280,3 +392,11 @@ class PortfolioRepositoryImpl(
         marketDataDao.clearMarketRegime()
     }
 }
+
+/**
+ * Exception indicating the operation was queued for offline sync.
+ */
+class OfflineSyncedException(
+    message: String,
+    val pendingData: Any? = null
+) : Exception(message)

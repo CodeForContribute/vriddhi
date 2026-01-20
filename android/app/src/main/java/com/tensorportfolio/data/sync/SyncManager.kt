@@ -6,9 +6,16 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.squareup.moshi.Moshi
+import com.tensorportfolio.data.local.database.dao.HoldingDao
+import com.tensorportfolio.data.local.database.dao.PortfolioDao
 import com.tensorportfolio.data.local.database.dao.SyncDao
 import com.tensorportfolio.data.local.database.entities.PendingSync
+import com.tensorportfolio.data.local.database.mappers.toCached
+import com.tensorportfolio.data.local.database.mappers.toCachedPortfolios
+import com.tensorportfolio.data.network.AddHoldingRequest
 import com.tensorportfolio.data.network.ApiService
+import com.tensorportfolio.data.network.CreatePortfolioRequest
+import com.tensorportfolio.data.network.UpdateHoldingRequest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +32,9 @@ class SyncManager(
     private val context: Context,
     private val syncDao: SyncDao,
     private val apiService: ApiService,
-    private val moshi: Moshi
+    private val moshi: Moshi,
+    private val holdingDao: HoldingDao,
+    private val portfolioDao: PortfolioDao
 ) {
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var periodicSyncJob: Job? = null
@@ -143,24 +152,93 @@ class SyncManager(
     }
 
     private suspend fun processCreateHolding(sync: PendingSync): Boolean {
-        // Implement actual API call based on payload
-        return true
+        return try {
+            val request = moshi.adapter(AddHoldingRequest::class.java).fromJson(sync.payload)
+                ?: return false
+            val portfolioId = sync.entityId ?: return false
+
+            val response = apiService.addHolding(portfolioId, request)
+            if (response.isSuccessful && response.body() != null) {
+                val holding = response.body()!!
+                // Save the server-generated holding to local DB (replaces temp holding)
+                holdingDao.insert(holding.toCached(portfolioId))
+                // Remove the temp holding if it exists
+                val tempId = "${portfolioId}_${request.symbol}_temp"
+                holdingDao.deleteById(tempId)
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private suspend fun processUpdateHolding(sync: PendingSync): Boolean {
-        return true
+        return try {
+            val request = moshi.adapter(UpdateHoldingRequest::class.java).fromJson(sync.payload)
+                ?: return false
+            val holdingId = sync.entityId ?: return false
+
+            val response = apiService.updateHolding(holdingId, request)
+            if (response.isSuccessful && response.body() != null) {
+                val holding = response.body()!!
+                // Update local DB
+                holdingDao.getById(holdingId)?.let { cached ->
+                    holdingDao.insert(holding.toCached(cached.portfolioId))
+                }
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private suspend fun processDeleteHolding(sync: PendingSync): Boolean {
-        return true
+        return try {
+            val holdingId = sync.entityId ?: return false
+
+            val response = apiService.deleteHolding(holdingId)
+            if (response.isSuccessful) {
+                // Ensure deleted from local DB
+                holdingDao.deleteById(holdingId)
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private suspend fun processCreatePortfolio(sync: PendingSync): Boolean {
-        return true
+        return try {
+            val request = moshi.adapter(CreatePortfolioRequest::class.java).fromJson(sync.payload)
+                ?: return false
+
+            val response = apiService.createPortfolio(request)
+            if (response.isSuccessful && response.body() != null) {
+                val portfolio = response.body()!!
+                portfolioDao.insert(portfolio.toCached())
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private suspend fun processUpdateNotification(sync: PendingSync): Boolean {
-        return true
+        return try {
+            val notificationId = sync.entityId ?: return false
+            val response = apiService.markNotificationRead(notificationId)
+            response.isSuccessful
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**

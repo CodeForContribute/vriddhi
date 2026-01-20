@@ -82,6 +82,15 @@ interface ApiService {
     @GET("mobile/portfolio/{portfolioId}/summary")
     suspend fun getPortfolioSummary(@Path("portfolioId") portfolioId: String): Response<PortfolioSummary>
 
+    @PUT("holdings/{holdingId}")
+    suspend fun updateHolding(
+        @Path("holdingId") holdingId: String,
+        @Body request: UpdateHoldingRequest
+    ): Response<Holding>
+
+    @DELETE("holdings/{holdingId}")
+    suspend fun deleteHolding(@Path("holdingId") holdingId: String): Response<Unit>
+
     // ==================== Market ====================
 
     @GET("mobile/market/regime")
@@ -106,9 +115,6 @@ interface ApiService {
     ): Response<TradeHistoryResponse>
 
     // ==================== Optimization ====================
-
-    @POST("optimize/")
-    suspend fun runOptimization(@Body request: OptimizationRequest): Response<OptimizationResponse>
 
     @POST("optimize/")
     suspend fun runOptimization(
@@ -612,4 +618,11 @@ data class AddHoldingRequest(
     val quantity: java.math.BigDecimal,
     @com.squareup.moshi.Json(name = "average_cost") val averageCost: java.math.BigDecimal,
     @com.squareup.moshi.Json(name = "purchase_date") val purchaseDate: String? = null
+)
+
+// Update Holding Request
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class UpdateHoldingRequest(
+    val quantity: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "average_cost") val averageCost: java.math.BigDecimal? = null
 )

@@ -167,20 +167,21 @@ class DashboardViewModel(
     private suspend fun loadRecentNotifications() {
         try {
             val response = apiService.getNotifications(page = 1, pageSize = 5, unreadOnly = false)
-            if (response.isSuccessful && response.body() != null) {
-                val notificationList = response.body()!!
-                val notifications = notificationList.notifications.map { notification ->
-                    AppNotificationData(
-                        id = notification.id,
-                        title = notification.title,
-                        body = notification.body,
-                        type = notification.notificationType,
-                        isRead = notification.isRead,
-                        createdAt = notification.createdAt.atZone(java.time.ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("MMM dd, HH:mm"))
-                    )
+            if (response.isSuccessful) {
+                response.body()?.let { notificationList ->
+                    val notifications = notificationList.notifications.map { notification ->
+                        AppNotificationData(
+                            id = notification.id,
+                            title = notification.title,
+                            body = notification.body,
+                            type = notification.notificationType,
+                            isRead = notification.isRead,
+                            createdAt = notification.createdAt.atZone(java.time.ZoneId.systemDefault())
+                                .format(DateTimeFormatter.ofPattern("MMM dd, HH:mm"))
+                        )
+                    }
+                    _uiState.update { it.copy(recentNotifications = notifications) }
                 }
-                _uiState.update { it.copy(recentNotifications = notifications) }
             }
         } catch (e: Exception) {
             // If notification loading fails, leave the list empty
