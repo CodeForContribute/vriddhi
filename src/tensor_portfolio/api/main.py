@@ -16,11 +16,13 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from tensor_portfolio import __version__
 from tensor_portfolio.config import settings
 from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports, notifications, mobile, brokers
 from tensor_portfolio.api.middleware.rate_limit import RateLimitMiddleware
+from tensor_portfolio.api.dependencies import get_engine, get_redis
 
 logger = structlog.get_logger(__name__)
 
@@ -281,11 +283,26 @@ async def ready_check():
 
     Verifies all dependencies (database, Redis) are accessible.
     """
-    # TODO: Add actual dependency checks
-    checks = {
-        "database": "ok",
-        "redis": "ok",
-    }
+    checks = {}
+
+    # Check database connection
+    try:
+        engine = get_engine()
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as e:
+        logger.warning("database_health_check_failed", error=str(e))
+        checks["database"] = f"error: {type(e).__name__}"
+
+    # Check Redis connection
+    try:
+        redis_client = await get_redis()
+        await redis_client.ping()
+        checks["redis"] = "ok"
+    except Exception as e:
+        logger.warning("redis_health_check_failed", error=str(e))
+        checks["redis"] = f"error: {type(e).__name__}"
 
     all_ok = all(v == "ok" for v in checks.values())
 

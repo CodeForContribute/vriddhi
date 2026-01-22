@@ -33,12 +33,15 @@ from tensor_portfolio.data.models import (
     Trade,
     MarketRegimeState,
     BrokerConnection,
+    TaxLot as TaxLotModel,
 )
 from tensor_portfolio.services.otp_service import get_otp_service
 from tensor_portfolio.services.email_service import get_email_service
 from tensor_portfolio.services.sms_service import get_sms_service
-from tensor_portfolio.utils.encryption import encrypt_value
+from tensor_portfolio.utils.encryption import encrypt_value, decrypt_value
 from tensor_portfolio.config import get_settings
+from tensor_portfolio.execution.brokers.base import Exchange as BrokerExchange
+from tensor_portfolio.tax.lot_tracker import TaxLot
 from tensor_portfolio.api.schemas.mobile import (
     DeviceListResponse,
     DeviceRegistration,
@@ -739,6 +742,7 @@ async def get_market_regime(
 @router.post("/trade/preview", response_model=TradePreviewResponse)
 async def preview_trade(
     request: TradePreviewRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -747,9 +751,90 @@ async def preview_trade(
     Returns breakdown of brokerage, STT, stamp duty, and other charges.
     Does not execute the trade.
     """
-    # Get market price (mock for development)
-    # TODO: Fetch actual price from broker API
-    market_price = request.price or Decimal("2500.00")
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    settings = get_settings()
+
+    # Fetch market price from database or use provided price
+    market_price = request.price
+    if not market_price:
+        # Look up security and its latest price from database
+        security_result = await db.execute(
+            select(Security).where(Security.symbol == request.symbol)
+        )
+        security = security_result.scalar_one_or_none()
+
+        if security:
+            # Get latest price from database
+            price_result = await db.execute(
+                select(Price)
+                .where(Price.security_id == security.id)
+                .order_by(Price.date.desc())
+                .limit(1)
+            )
+            price_record = price_result.scalar_one_or_none()
+            if price_record:
+                market_price = Decimal(str(price_record.close))
+
+        # If still no price, try to fetch from connected broker
+        if not market_price:
+            broker_result = await db.execute(
+                select(BrokerConnection).where(
+                    BrokerConnection.user_id == UUID(user_id),
+                    BrokerConnection.is_active == True,
+                ).limit(1)
+            )
+            broker_conn = broker_result.scalar_one_or_none()
+
+            if broker_conn and broker_conn.access_token_encrypted:
+                try:
+                    from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+                    from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+                    from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+
+                    # Create appropriate adapter based on broker type
+                    adapter = None
+                    if broker_conn.broker == "zerodha":
+                        adapter = ZerodhaAdapter(
+                            api_key=settings.brokers.zerodha_api_key,
+                            api_secret=settings.brokers.zerodha_api_secret,
+                        )
+                    elif broker_conn.broker == "upstox":
+                        adapter = UpstoxAdapter(
+                            client_id=settings.brokers.upstox_client_id,
+                            client_secret=settings.brokers.upstox_client_secret,
+                        )
+
+                    if adapter:
+                        # Decrypt and set auth token
+                        access_token = decrypt_value(
+                            broker_conn.access_token_encrypted,
+                            settings.security.encryption_key.get_secret_value()
+                        )
+                        adapter.auth_token = AuthToken(
+                            access_token=access_token,
+                            refresh_token=None,
+                            broker=BrokerType(broker_conn.broker.upper()),
+                            user_id=broker_conn.broker_user_id or "",
+                            user_name="",
+                            email="",
+                            expires_at=broker_conn.token_expires_at or datetime.utcnow(),
+                            scopes=[],
+                        )
+
+                        # Fetch live quote
+                        exchange = BrokerExchange.NSE if request.exchange.upper() == "NSE" else BrokerExchange.BSE
+                        quote = await adapter.get_quote(request.symbol, exchange)
+                        market_price = quote.last_price
+                        await adapter.close()
+                except Exception as e:
+                    logger.warning("broker_price_fetch_failed", error=str(e), symbol=request.symbol)
+
+        # Fallback if still no price available
+        if not market_price:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unable to fetch market price for {request.symbol}. Please provide a price.",
+            )
 
     trade_value = market_price * request.quantity
 
@@ -779,17 +864,114 @@ async def preview_trade(
     else:
         total_amount = trade_value - total_charges
 
-    # Calculate tax impact for sells
+    # Calculate tax impact for sells based on actual tax lots
     tax_impact = None
     if request.side == "sell":
-        # TODO: Calculate actual tax impact based on tax lots
-        tax_impact = TaxImpact(
-            tax_type="ltcg",
-            tax_type_display="Long Term Capital Gains",
-            gain_amount=Decimal("5000.00"),
-            estimated_tax=Decimal("500.00"),
-            holding_period_days=400,
+        # Find the security
+        security_result = await db.execute(
+            select(Security).where(Security.symbol == request.symbol)
         )
+        security = security_result.scalar_one_or_none()
+
+        if security:
+            # Fetch user's portfolios and tax lots for this security
+            portfolio_result = await db.execute(
+                select(Portfolio).where(Portfolio.user_id == UUID(user_id))
+            )
+            portfolios = portfolio_result.scalars().all()
+
+            if portfolios:
+                portfolio_ids = [p.id for p in portfolios]
+
+                # Fetch tax lots for this security (FIFO order)
+                lots_result = await db.execute(
+                    select(TaxLotModel)
+                    .where(
+                        TaxLotModel.security_id == security.id,
+                        TaxLotModel.portfolio_id.in_(portfolio_ids),
+                        TaxLotModel.remaining_quantity > 0,
+                    )
+                    .order_by(TaxLotModel.purchase_date.asc())
+                )
+                db_lots = lots_result.scalars().all()
+
+                if db_lots:
+                    # Calculate tax impact using FIFO
+                    remaining_to_sell = request.quantity
+                    total_cost_basis = Decimal("0")
+                    total_proceeds = Decimal("0")
+                    weighted_holding_days = 0
+                    total_qty_used = Decimal("0")
+                    has_ltcg = False
+                    has_stcg = False
+
+                    today = datetime.utcnow().date()
+
+                    for lot in db_lots:
+                        if remaining_to_sell <= 0:
+                            break
+
+                        qty_from_lot = min(Decimal(str(lot.remaining_quantity)), remaining_to_sell)
+                        cost_per_unit = Decimal(str(lot.cost_per_unit))
+
+                        # Calculate holding period
+                        holding_days = (today - lot.purchase_date).days
+
+                        # Check if LTCG eligible (>12 months for equity)
+                        is_ltcg = holding_days >= 365
+
+                        if is_ltcg:
+                            has_ltcg = True
+                        else:
+                            has_stcg = True
+
+                        lot_cost = qty_from_lot * cost_per_unit
+                        lot_proceeds = qty_from_lot * market_price
+
+                        total_cost_basis += lot_cost
+                        total_proceeds += lot_proceeds
+                        weighted_holding_days += int(qty_from_lot) * holding_days
+                        total_qty_used += qty_from_lot
+
+                        remaining_to_sell -= qty_from_lot
+
+                    if total_qty_used > 0:
+                        gain_amount = total_proceeds - total_cost_basis
+                        avg_holding_days = int(weighted_holding_days / int(total_qty_used)) if total_qty_used > 0 else 0
+
+                        # Determine tax type
+                        if has_ltcg and not has_stcg:
+                            tax_type = "ltcg"
+                            tax_type_display = "Long Term Capital Gains"
+                            # LTCG: 10% above Rs 1 lakh exemption
+                            if gain_amount > 0:
+                                estimated_tax = max(Decimal("0"), gain_amount * Decimal("0.10"))
+                            else:
+                                estimated_tax = Decimal("0")
+                        elif has_stcg and not has_ltcg:
+                            tax_type = "stcg"
+                            tax_type_display = "Short Term Capital Gains"
+                            # STCG: 15%
+                            if gain_amount > 0:
+                                estimated_tax = gain_amount * Decimal("0.15")
+                            else:
+                                estimated_tax = Decimal("0")
+                        else:
+                            tax_type = "mixed"
+                            tax_type_display = "Mixed (STCG + LTCG)"
+                            # Simplified: use 15% for mixed
+                            if gain_amount > 0:
+                                estimated_tax = gain_amount * Decimal("0.125")  # Avg of 10% and 15%
+                            else:
+                                estimated_tax = Decimal("0")
+
+                        tax_impact = TaxImpact(
+                            tax_type=tax_type,
+                            tax_type_display=tax_type_display,
+                            gain_amount=round(gain_amount, 2),
+                            estimated_tax=round(estimated_tax, 2),
+                            holding_period_days=avg_holding_days,
+                        )
 
     return TradePreviewResponse(
         symbol=request.symbol,
