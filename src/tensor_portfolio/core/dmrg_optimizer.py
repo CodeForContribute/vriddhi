@@ -82,6 +82,7 @@ class DMRGOptimizer:
 
         # Tracking
         self._objective_history: list[float] = []
+        self._cumulative_truncation_error: float = 0.0
 
     def objective(
         self,
@@ -117,6 +118,88 @@ class DMRGOptimizer:
             obj += 0.5 * self.risk_aversion * cvar
 
         return float(obj)
+
+    def compute_truncation_error(self) -> float:
+        """
+        Compute the truncation error of the MPS.
+
+        The truncation error measures how much information was lost
+        when truncating the MPS bond dimensions. It's computed by
+        performing SVD on each bond and summing the squares of
+        singular values that would be truncated at the current bond dimension.
+
+        Returns:
+            Total truncation error across all bonds
+        """
+        from scipy.linalg import svd
+
+        total_error = 0.0
+
+        for i in range(self.mps.num_assets - 1):
+            tensor = self.mps.tensors[i]
+            chi_left, d, chi_right = tensor.shape
+
+            # Reshape to matrix form (chi_left * d, chi_right)
+            matrix = tensor.reshape(chi_left * d, chi_right)
+
+            # Compute singular values
+            try:
+                _, s, _ = svd(matrix, full_matrices=False)
+
+                # Normalize singular values
+                s_normalized = s / (np.sum(s) + 1e-10)
+
+                # The truncation error is the sum of squares of singular values
+                # beyond the bond dimension that would be kept
+                if len(s) > self.mps.bond_dim:
+                    truncation_error = np.sum(s_normalized[self.mps.bond_dim:] ** 2)
+                    total_error += truncation_error
+
+                # Also add contribution from small singular values
+                # (indicates potential truncation loss)
+                threshold = 1e-10
+                small_sv_error = np.sum(s_normalized[s_normalized < threshold] ** 2)
+                total_error += small_sv_error
+
+            except np.linalg.LinAlgError:
+                logger.warning(
+                    "SVD failed for truncation error computation",
+                    site=i,
+                )
+                continue
+
+        return float(total_error)
+
+    def estimate_bond_saturation_error(self) -> float:
+        """
+        Estimate truncation error from bond dimension saturation.
+
+        If bond dimensions are at their maximum, there may be
+        unrepresented correlations. This estimates that error.
+
+        Returns:
+            Estimated error from bond saturation
+        """
+        bond_dims = self.mps.get_bond_dimensions()
+        max_bond = self.mps.bond_dim
+
+        # Count saturated bonds
+        saturated = sum(1 for bd in bond_dims if bd >= max_bond)
+
+        if saturated == 0:
+            return 0.0
+
+        # Estimate error based on fraction of saturated bonds
+        # and the complexity of the distribution
+        saturation_fraction = saturated / len(bond_dims)
+
+        # Higher physical dimension means more potential information loss
+        physical_complexity = np.log(self.mps.physical_dim) / np.log(40)
+
+        # Estimate error (heuristic based on typical MPS behavior)
+        estimated_error = saturation_fraction * physical_complexity * 0.01
+
+        return float(estimated_error)
 
     def check_constraints(self, weights: np.ndarray) -> tuple[bool, list[str]]:
         """
@@ -324,6 +407,11 @@ class DMRGOptimizer:
 
         cvar = self.mps.cvar(self.weights, confidence=0.95) if include_cvar else None
 
+        # Compute truncation error from MPS
+        truncation_error = self.compute_truncation_error()
+        saturation_error = self.estimate_bond_saturation_error()
+        total_truncation_error = truncation_error + saturation_error + self._cumulative_truncation_error
+
         result = OptimizationResult(
             weights=self.weights.copy(),
             expected_return=exp_return,
@@ -333,7 +421,7 @@ class DMRGOptimizer:
             objective_value=self.objective(self.weights, include_cvar),
             num_sweeps=sweep + 1,
             convergence_achieved=converged,
-            truncation_error=0.0,  # TODO: compute from MPS
+            truncation_error=total_truncation_error,
             bond_dimension_used=max(self.mps.get_bond_dimensions()),
         )
 

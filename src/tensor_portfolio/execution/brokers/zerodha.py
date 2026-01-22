@@ -491,6 +491,124 @@ class ZerodhaAdapter(BrokerAdapter):
             "collateral": equity.get("available", {}).get("collateral", 0),
         }
 
+    async def get_market_hours(self, exchange: Exchange = Exchange.NSE) -> dict:
+        """
+        Get market trading hours for an exchange.
+
+        Args:
+            exchange: The exchange to get hours for
+
+        Returns:
+            Dictionary with market hours information:
+            - is_open: Whether market is currently open
+            - pre_open_start: Pre-open session start time
+            - pre_open_end: Pre-open session end time
+            - market_open: Regular trading start time
+            - market_close: Regular trading end time
+            - next_open: Next market open time (if currently closed)
+        """
+        from zoneinfo import ZoneInfo
+        from datetime import time as dt_time
+
+        ist = ZoneInfo("Asia/Kolkata")
+        now = datetime.now(ist)
+        current_time = now.time()
+        weekday = now.weekday()  # 0 = Monday, 6 = Sunday
+
+        # NSE/BSE market hours (IST)
+        market_hours = {
+            Exchange.NSE: {
+                "pre_open_start": dt_time(9, 0),
+                "pre_open_end": dt_time(9, 8),
+                "market_open": dt_time(9, 15),
+                "market_close": dt_time(15, 30),
+                "post_close_end": dt_time(16, 0),
+            },
+            Exchange.BSE: {
+                "pre_open_start": dt_time(9, 0),
+                "pre_open_end": dt_time(9, 8),
+                "market_open": dt_time(9, 15),
+                "market_close": dt_time(15, 30),
+                "post_close_end": dt_time(16, 0),
+            },
+            Exchange.NFO: {
+                "pre_open_start": None,
+                "pre_open_end": None,
+                "market_open": dt_time(9, 15),
+                "market_close": dt_time(15, 30),
+                "post_close_end": dt_time(16, 0),
+            },
+            Exchange.MCX: {
+                "pre_open_start": None,
+                "pre_open_end": None,
+                "market_open": dt_time(9, 0),
+                "market_close": dt_time(23, 30),
+                "post_close_end": dt_time(23, 55),
+            },
+            Exchange.CDS: {
+                "pre_open_start": None,
+                "pre_open_end": None,
+                "market_open": dt_time(9, 0),
+                "market_close": dt_time(17, 0),
+                "post_close_end": dt_time(17, 30),
+            },
+        }
+
+        hours = market_hours.get(exchange, market_hours[Exchange.NSE])
+
+        # Check if weekend
+        is_weekend = weekday >= 5
+
+        # Check if market is open
+        is_pre_open = False
+        is_regular_session = False
+        is_post_close = False
+
+        if not is_weekend:
+            if hours["pre_open_start"] and hours["pre_open_end"]:
+                is_pre_open = hours["pre_open_start"] <= current_time < hours["pre_open_end"]
+
+            is_regular_session = hours["market_open"] <= current_time < hours["market_close"]
+            is_post_close = hours["market_close"] <= current_time < hours["post_close_end"]
+
+        is_open = is_regular_session
+
+        # Calculate next open time
+        next_open = None
+        if not is_open:
+            if is_weekend:
+                # Next Monday
+                days_until_monday = (7 - weekday) % 7
+                if days_until_monday == 0:
+                    days_until_monday = 7
+                next_open_date = now.date() + timedelta(days=days_until_monday)
+            elif current_time >= hours["market_close"]:
+                # Next trading day
+                next_open_date = now.date() + timedelta(days=1)
+                # Skip weekends
+                while next_open_date.weekday() >= 5:
+                    next_open_date += timedelta(days=1)
+            else:
+                # Today
+                next_open_date = now.date()
+
+            next_open = datetime.combine(next_open_date, hours["market_open"]).replace(tzinfo=ist)
+
+        return {
+            "exchange": exchange.value,
+            "is_open": is_open,
+            "is_pre_open": is_pre_open,
+            "is_post_close": is_post_close,
+            "is_weekend": is_weekend,
+            "pre_open_start": hours["pre_open_start"].isoformat() if hours["pre_open_start"] else None,
+            "pre_open_end": hours["pre_open_end"].isoformat() if hours["pre_open_end"] else None,
+            "market_open": hours["market_open"].isoformat(),
+            "market_close": hours["market_close"].isoformat(),
+            "current_time": current_time.isoformat(),
+            "next_open": next_open.isoformat() if next_open else None,
+            "timezone": "Asia/Kolkata",
+        }
+
     async def close(self):
         """Close HTTP client."""
         await self.client.aclose()

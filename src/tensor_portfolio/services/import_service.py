@@ -29,6 +29,8 @@ class BrokerFormat(str, Enum):
     UPSTOX = "upstox"
     ANGEL_ONE = "angel_one"
     ICICI_DIRECT = "icici_direct"
+    HDFC_SECURITIES = "hdfc_securities"
+    KOTAK_SECURITIES = "kotak_securities"
     GENERIC = "generic"
     AUTO_DETECT = "auto_detect"
 
@@ -516,6 +518,171 @@ class ICICIDirectParser(BrokerParser):
         )
 
 
+class HDFCSecuritiesParser(BrokerParser):
+    """Parser for HDFC Securities holdings export."""
+
+    @property
+    def broker_format(self) -> BrokerFormat:
+        return BrokerFormat.HDFC_SECURITIES
+
+    @property
+    def expected_columns(self) -> list[str]:
+        return ["Scrip Name", "Quantity", "Avg Cost", "Current Market Price"]
+
+    def parse_row(self, row: dict, row_number: int) -> ImportedHolding:
+        """Parse HDFC Securities row format."""
+        errors = []
+        warnings = []
+
+        # HDFC uses "Scrip Code" or "Symbol" for stock identifier
+        symbol = self.get_cell(
+            row, "Scrip Code", "Symbol", "NSE Symbol", "BSE Symbol",
+            "Trading Symbol", "Scrip Name"
+        )
+        symbol = self.normalize_symbol(symbol)
+
+        if not symbol:
+            errors.append("Missing symbol")
+
+        # Quantity - HDFC uses "Quantity" or "Qty" or "Total Qty"
+        qty_str = self.get_cell(row, "Quantity", "Qty", "Total Qty", "Holdings Qty")
+        quantity = self.parse_decimal(qty_str)
+        if quantity <= 0:
+            errors.append(f"Invalid quantity: {qty_str}")
+
+        # Average price - HDFC uses "Avg Cost" or "Average Cost" or "Buy Avg Price"
+        avg_price_str = self.get_cell(
+            row, "Avg Cost", "Average Cost", "Buy Avg Price",
+            "Avg Buy Price", "Purchase Price"
+        )
+        average_price = self.parse_decimal(avg_price_str)
+        if average_price <= 0:
+            errors.append(f"Invalid average price: {avg_price_str}")
+
+        # Current price
+        ltp_str = self.get_cell(
+            row, "Current Market Price", "CMP", "LTP",
+            "Market Price", "Current Price"
+        )
+        current_price = self.parse_decimal(ltp_str) if ltp_str else None
+
+        # Name
+        name = self.get_cell(row, "Scrip Name", "Company Name", "Security Name")
+
+        # ISIN
+        isin = self.get_cell(row, "ISIN", "ISIN No", "ISIN Code")
+
+        # Exchange - HDFC exports often have separate NSE/BSE columns
+        exchange = "NSE"
+        exchange_str = self.get_cell(row, "Exchange", "Segment", "Market")
+        if exchange_str and "BSE" in exchange_str.upper():
+            exchange = "BSE"
+
+        # Purchase date (if available)
+        date_str = self.get_cell(row, "Purchase Date", "Buy Date", "Trade Date")
+        purchase_date = self.parse_date(date_str)
+
+        return ImportedHolding(
+            symbol=symbol,
+            quantity=quantity,
+            average_price=average_price,
+            current_price=current_price,
+            isin=isin,
+            name=name,
+            exchange=exchange,
+            purchase_date=purchase_date,
+            row_number=row_number,
+            status=ImportStatus.INVALID if errors else ImportStatus.VALID,
+            errors=errors,
+            warnings=warnings,
+        )
+
+
+class KotakSecuritiesParser(BrokerParser):
+    """Parser for Kotak Securities holdings export."""
+
+    @property
+    def broker_format(self) -> BrokerFormat:
+        return BrokerFormat.KOTAK_SECURITIES
+
+    @property
+    def expected_columns(self) -> list[str]:
+        return ["Symbol", "Quantity", "Average Price", "LTP"]
+
+    def parse_row(self, row: dict, row_number: int) -> ImportedHolding:
+        """Parse Kotak Securities row format."""
+        errors = []
+        warnings = []
+
+        # Kotak uses "Symbol" or "Script Name" or "Security"
+        symbol = self.get_cell(
+            row, "Symbol", "Script Name", "Security", "Scrip",
+            "Trading Symbol", "Stock Symbol"
+        )
+        symbol = self.normalize_symbol(symbol)
+
+        if not symbol:
+            errors.append("Missing symbol")
+
+        # Quantity - Kotak uses various column names
+        qty_str = self.get_cell(
+            row, "Quantity", "Qty", "Holdings",
+            "Total Quantity", "Net Qty"
+        )
+        quantity = self.parse_decimal(qty_str)
+        if quantity <= 0:
+            errors.append(f"Invalid quantity: {qty_str}")
+
+        # Average price
+        avg_price_str = self.get_cell(
+            row, "Average Price", "Avg Price", "Buy Average",
+            "Avg Cost", "Purchase Price", "Cost Price"
+        )
+        average_price = self.parse_decimal(avg_price_str)
+        if average_price <= 0:
+            errors.append(f"Invalid average price: {avg_price_str}")
+
+        # Current price - Kotak uses "LTP" or "Current Price" or "Market Price"
+        ltp_str = self.get_cell(
+            row, "LTP", "Current Price", "Market Price",
+            "Last Traded Price", "CMP"
+        )
+        current_price = self.parse_decimal(ltp_str) if ltp_str else None
+
+        # Name
+        name = self.get_cell(row, "Script Name", "Security Name", "Company Name", "Name")
+
+        # ISIN
+        isin = self.get_cell(row, "ISIN", "ISIN No")
+
+        # Exchange
+        exchange = "NSE"
+        exchange_str = self.get_cell(row, "Exchange", "Market", "Segment")
+        if exchange_str and "BSE" in exchange_str.upper():
+            exchange = "BSE"
+
+        # P&L info as warning if significantly negative
+        pnl_str = self.get_cell(row, "P&L", "Profit/Loss", "Unrealized P&L")
+        if pnl_str:
+            pnl = self.parse_decimal(pnl_str)
+            if pnl < Decimal("-10000"):
+                warnings.append(f"Significant unrealized loss: ₹{pnl:,.2f}")
+
+        return ImportedHolding(
+            symbol=symbol,
+            quantity=quantity,
+            average_price=average_price,
+            current_price=current_price,
+            isin=isin,
+            name=name,
+            exchange=exchange,
+            row_number=row_number,
+            status=ImportStatus.INVALID if errors else ImportStatus.VALID,
+            errors=errors,
+            warnings=warnings,
+        )
+
+
 class GenericParser(BrokerParser):
     """Generic parser for standard CSV formats."""
 
@@ -614,6 +781,8 @@ class ImportService:
             UpstoxParser(),
             AngelOneParser(),
             ICICIDirectParser(),
+            HDFCSecuritiesParser(),
+            KotakSecuritiesParser(),
             GenericParser(),  # Fallback parser
         ]
 
