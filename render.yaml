@@ -408,6 +408,16 @@ services:
           type: web
           property: url
 
+  # ----------------------------------------------------------------------------
+  # Redis (Key-Value Store)
+  # ----------------------------------------------------------------------------
+  - type: redis
+    name: tensor-portfolio-redis
+    plan: starter      # Use 'standard' for production ($20/mo)
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []    # Only allow internal connections
+
 # ==============================================================================
 # DATABASES
 # ==============================================================================
@@ -419,13 +429,3 @@ databases:
     user: tensor_user
     # Note: Render PostgreSQL doesn't include TimescaleDB extension
     # If you need time-series optimization, consider Timescale Cloud
-
-# ==============================================================================
-# REDIS (Key-Value Store)
-# ==============================================================================
-redis:
-  - name: tensor-portfolio-redis
-    plan: starter      # Use 'standard' for production ($20/mo)
-    region: oregon
-    maxmemoryPolicy: allkeys-lru
-    # ipAllowList: []  # Uncomment and configure for IP restrictions
