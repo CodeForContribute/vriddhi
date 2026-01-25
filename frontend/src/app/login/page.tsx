@@ -5,7 +5,9 @@ import { TrendingUp, Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+
+console.log('API_BASE_URL:', API_BASE_URL);
 
 export default function LoginPage() {
   const [redirectUrl, setRedirectUrl] = useState('/');
@@ -75,6 +77,7 @@ export default function LoginPage() {
         window.location.href = redirectUrl;
       } else {
         // Login existing user
+        console.log('Attempting login to:', `${API_BASE_URL}/auth/login`);
         const loginResponse = await fetch(`${API_BASE_URL}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -101,6 +104,7 @@ export default function LoginPage() {
         window.location.href = redirectUrl;
       }
     } catch (err: any) {
+      console.error('Login error:', err);
       setError(err.message || 'Authentication failed. Please try again.');
       setIsLoading(false);
     }

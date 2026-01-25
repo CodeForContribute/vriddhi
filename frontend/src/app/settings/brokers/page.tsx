@@ -20,35 +20,11 @@ interface BrokerConfig {
 
 const brokers: BrokerConfig[] = [
   {
-    id: 'zerodha',
-    name: 'Zerodha',
-    logo: 'Z',
-    description: 'Connect via Kite Connect API for real-time trading',
-    features: ['Real-time portfolio sync', 'Direct order placement', 'Historical data access'],
-    status: 'disconnected',
-  },
-  {
     id: 'groww',
     name: 'Groww',
     logo: 'G',
-    description: 'Import holdings from your Groww account',
-    features: ['Portfolio import', 'Holdings sync', 'Manual refresh'],
-    status: 'disconnected',
-  },
-  {
-    id: 'upstox',
-    name: 'Upstox',
-    logo: 'U',
-    description: 'Connect via Upstox API for trading',
-    features: ['Real-time portfolio sync', 'Direct order placement', 'Market data'],
-    status: 'disconnected',
-  },
-  {
-    id: 'angelone',
-    name: 'Angel One',
-    logo: 'A',
-    description: 'Connect via SmartAPI for trading',
-    features: ['Portfolio sync', 'Order placement', 'Historical data'],
+    description: 'Connect via Groww API to sync your portfolio automatically',
+    features: ['Portfolio sync', 'Holdings import', 'Real-time updates'],
     status: 'disconnected',
   },
 ];

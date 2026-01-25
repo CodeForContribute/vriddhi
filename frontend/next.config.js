@@ -10,18 +10,20 @@ try {
 }
 
 // Content Security Policy
+const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const apiOrigin = apiUrl.replace(/\/api\/v1$/, ''); // Extract origin (http://localhost:8000)
+
 const ContentSecurityPolicy = `
   default-src 'self';
   script-src 'self' 'unsafe-eval' 'unsafe-inline' https://cdn.jsdelivr.net;
   style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
   img-src 'self' blob: data: https:;
   font-src 'self' https://fonts.gstatic.com;
-  connect-src 'self' ${process.env.NEXT_PUBLIC_API_URL || ''} https://*.sentry.io wss:;
+  connect-src 'self' ${apiOrigin} http://localhost:8000 http://127.0.0.1:8000 https://*.sentry.io wss: ws:;
   frame-ancestors 'none';
   form-action 'self';
   base-uri 'self';
   object-src 'none';
-  upgrade-insecure-requests;
 `;
 
 // Security headers

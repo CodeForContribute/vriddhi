@@ -332,30 +332,29 @@ class EmailSettings(BaseSettings):
 
 
 class BrokerSettings(BaseSettings):
-    """Broker API credentials for OAuth and trading."""
+    """Broker API credentials for OAuth and trading.
+
+    Currently only Groww is enabled. Zerodha and Upstox are disabled.
+    """
 
     model_config = SettingsConfigDict(env_prefix="BROKER_")
 
-    # Zerodha Kite Connect
-    zerodha_api_key: str = ""
-    zerodha_api_secret: str = ""
+    # Zerodha Kite Connect (DISABLED)
+    # zerodha_api_key: str = ""
+    # zerodha_api_secret: str = ""
 
-    # Upstox
-    upstox_client_id: str = ""
-    upstox_client_secret: str = ""
+    # Upstox (DISABLED)
+    # upstox_client_id: str = ""
+    # upstox_client_secret: str = ""
 
-    # Groww (paper trading only for now)
+    # Groww - Active broker integration
     groww_api_key: str = ""
+    groww_api_secret: str = ""
 
     @property
-    def is_zerodha_configured(self) -> bool:
-        """Check if Zerodha credentials are configured."""
-        return bool(self.zerodha_api_key and self.zerodha_api_secret)
-
-    @property
-    def is_upstox_configured(self) -> bool:
-        """Check if Upstox credentials are configured."""
-        return bool(self.upstox_client_id and self.upstox_client_secret)
+    def is_groww_configured(self) -> bool:
+        """Check if Groww credentials are configured."""
+        return bool(self.groww_api_key)
 
 
 class IndianMarketSettings(BaseSettings):

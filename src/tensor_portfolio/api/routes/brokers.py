@@ -36,8 +36,9 @@ from tensor_portfolio.execution.brokers.base import (
     OrderSide,
     OrderType,
 )
-from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
-from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+# Zerodha and Upstox are disabled - only Groww is active
+# from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+# from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
 from tensor_portfolio.execution.brokers.groww import GrowwAdapter
 from tensor_portfolio.config import get_settings
 
@@ -62,8 +63,8 @@ async def list_broker_connections(
     )
     connections = result.scalars().all()
 
-    # Build response with all supported brokers
-    supported_brokers = ["zerodha", "upstox", "groww"]
+    # Build response with all supported brokers (only Groww for now)
+    supported_brokers = ["groww"]
     connection_map = {c.broker_type: c for c in connections}
 
     responses = []
@@ -107,31 +108,22 @@ async def initiate_broker_connection(
     # Generate state token for CSRF protection
     state = secrets.token_urlsafe(32)
 
-    # Get appropriate adapter
+    # Only Groww is supported currently (via API, not OAuth)
+    # Zerodha and Upstox are disabled
     if request.broker_type == "zerodha":
-        if not settings.zerodha_api_key:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Zerodha API key not configured",
-            )
-        adapter = ZerodhaAdapter(
-            api_key=settings.zerodha_api_key,
-            api_secret=settings.zerodha_api_secret,
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Zerodha integration is currently disabled",
         )
     elif request.broker_type == "upstox":
-        if not settings.upstox_client_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Upstox client ID not configured",
-            )
-        adapter = UpstoxAdapter(
-            client_id=settings.upstox_client_id,
-            client_secret=settings.upstox_client_secret,
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upstox integration is currently disabled",
         )
     elif request.broker_type == "groww":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Groww does not support OAuth. Use CSV import instead.",
+            detail="Groww uses API integration. Use the Groww API endpoints instead.",
         )
     else:
         raise HTTPException(
@@ -209,22 +201,12 @@ async def handle_broker_callback(
             detail="Invalid state token",
         )
 
-    # Get appropriate adapter
-    if request.broker_type == "zerodha":
-        adapter = ZerodhaAdapter(
-            api_key=settings.zerodha_api_key,
-            api_secret=settings.zerodha_api_secret,
-        )
-    elif request.broker_type == "upstox":
-        adapter = UpstoxAdapter(
-            client_id=settings.upstox_client_id,
-            client_secret=settings.upstox_client_secret,
-        )
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported broker: {request.broker_type}",
-        )
+    # Only Groww is supported currently (via API, not OAuth)
+    # Zerodha and Upstox OAuth callbacks are disabled
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"OAuth callbacks are disabled. Only Groww API integration is supported.",
+    )
 
     # Exchange code for token
     try:
