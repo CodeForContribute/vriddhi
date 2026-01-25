@@ -16,6 +16,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, H
 from jose import jwt, JWTError
 
 from tensor_portfolio.config import get_settings
+from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.services.websocket_service import (
     ConnectionManager,
     WebSocketMessage,
@@ -285,7 +286,9 @@ async def websocket_prices(
 
 
 @router.get("/status")
-async def websocket_status():
+async def websocket_status(
+    current_user: dict = Depends(get_current_user),
+):
     """Get WebSocket server status and statistics."""
     manager = get_connection_manager()
     stats = manager.get_stats()

@@ -500,7 +500,9 @@ async def delete_notification(
 
 
 @router.get("/types/list")
-async def list_notification_types():
+async def list_notification_types(
+    current_user: dict = Depends(get_current_user),
+):
     """
     List all available notification types.
 
@@ -825,7 +827,9 @@ async def notification_service_health():
 
 
 @router.get("/channels")
-async def list_notification_channels():
+async def list_notification_channels(
+    current_user: dict = Depends(get_current_user),
+):
     """
     List all available notification channels.
     """
@@ -851,7 +855,9 @@ async def list_notification_channels():
 
 
 @router.get("/categories")
-async def list_notification_categories():
+async def list_notification_categories(
+    current_user: dict = Depends(get_current_user),
+):
     """
     List all notification categories with descriptions.
     """

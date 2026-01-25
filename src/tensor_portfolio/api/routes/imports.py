@@ -60,7 +60,9 @@ def validate_file(file: UploadFile) -> None:
 
 
 @router.get("/formats", response_model=SupportedFormatsResponse)
-async def get_supported_formats():
+async def get_supported_formats(
+    current_user: dict = Depends(get_current_user),
+):
     """
     Get list of supported import formats.
 
@@ -478,6 +480,7 @@ async def get_import_template(
         default=BrokerFormat.GENERIC,
         description="Broker format for template"
     ),
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Get a sample CSV template for the specified broker format.

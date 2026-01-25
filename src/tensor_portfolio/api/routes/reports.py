@@ -483,7 +483,9 @@ async def schedule_report(
 
 
 @router.get("/types")
-async def list_report_types():
+async def list_report_types(
+    current_user: dict = Depends(get_current_user),
+):
     """List available report types and their descriptions."""
     return {
         "report_types": [
