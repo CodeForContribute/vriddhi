@@ -8,7 +8,10 @@ import com.tensorportfolio.core.di.appModule
 import com.tensorportfolio.core.di.networkModule
 import com.tensorportfolio.core.di.repositoryModule
 import com.tensorportfolio.core.di.viewModelModule
+import com.tensorportfolio.data.sync.NetworkMonitor
 import com.tensorportfolio.data.sync.SyncManager
+import com.tensorportfolio.data.sync.SyncWorker
+import com.tensorportfolio.widget.WidgetUpdateWorker
 import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -18,6 +21,7 @@ import org.koin.core.logger.Level
 class TensorPortfolioApp : Application() {
 
     private val syncManager: SyncManager by inject()
+    private val networkMonitor: NetworkMonitor by inject()
 
     override fun onCreate() {
         super.onCreate()
@@ -37,15 +41,24 @@ class TensorPortfolioApp : Application() {
         // Initialize Firebase
         // FirebaseApp.initializeApp(this)
 
+        // Start network monitoring
+        networkMonitor.startMonitoring()
+
         // Register SyncManager lifecycle callbacks
         setupSyncManager()
+
+        // Schedule WorkManager-based background sync (more reliable for background)
+        SyncWorker.schedulePeriodicSync(this)
+
+        // Schedule periodic widget updates
+        WidgetUpdateWorker.schedulePeriodicUpdates(this)
     }
 
     private fun setupSyncManager() {
         // Register network callback to sync when connectivity is restored
         syncManager.registerNetworkCallback()
 
-        // Schedule periodic sync (every 15 minutes)
+        // Schedule periodic sync (every 15 minutes) - coroutine-based for foreground
         syncManager.schedulePeriodicSync(intervalMinutes = 15)
 
         // Observe app lifecycle to manage sync
@@ -53,6 +66,8 @@ class TensorPortfolioApp : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 // App came to foreground - request immediate sync
                 syncManager.requestImmediateSync()
+                // Also trigger WorkManager sync
+                SyncWorker.triggerImmediateSync(this@TensorPortfolioApp)
             }
 
             override fun onStop(owner: LifecycleOwner) {
@@ -63,7 +78,8 @@ class TensorPortfolioApp : Application() {
 
     override fun onTerminate() {
         super.onTerminate()
-        // Clean up SyncManager resources
+        // Clean up resources
         syncManager.cleanup()
+        networkMonitor.stopMonitoring()
     }
 }

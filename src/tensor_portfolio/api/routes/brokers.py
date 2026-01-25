@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Optional
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 import structlog
@@ -541,6 +541,92 @@ async def import_holdings_csv(
 
     return {
         "message": f"Imported {imported_count} holdings from CSV",
+        "count": imported_count,
+    }
+
+
+@router.post("/groww/import/{portfolio_id}")
+async def import_groww_csv_mobile(
+    portfolio_id: str,
+    csv_content: str = Body(..., media_type="text/plain"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Import holdings from Groww CSV (mobile-compatible format).
+
+    This endpoint accepts raw CSV content as a string body,
+    which is how the Android app sends the data.
+
+    Android calls: POST brokers/groww/import/{portfolioId} with raw String body
+    """
+    # Verify portfolio ownership
+    result = await db.execute(
+        select(Portfolio).where(
+            Portfolio.id == portfolio_id,
+            Portfolio.user_id == current_user.id,
+        )
+    )
+    portfolio = result.scalar_one_or_none()
+
+    if not portfolio:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Portfolio not found",
+        )
+
+    # Use Groww adapter for CSV import
+    adapter = GrowwAdapter(paper_trading=True)
+
+    try:
+        imported_holdings = adapter.import_holdings_from_csv(csv_content)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to parse CSV: {str(e)}",
+        )
+
+    # Update portfolio holdings
+    imported_count = 0
+    for ih in imported_holdings:
+        existing = await db.execute(
+            select(Holding).where(
+                Holding.portfolio_id == portfolio_id,
+                Holding.symbol == ih.symbol,
+            )
+        )
+        holding = existing.scalar_one_or_none()
+
+        if holding:
+            holding.quantity = ih.quantity
+            holding.average_price = ih.average_price
+            holding.current_price = ih.last_price
+            holding.updated_at = datetime.now()
+        else:
+            holding = Holding(
+                portfolio_id=portfolio_id,
+                symbol=ih.symbol,
+                isin=ih.isin,
+                exchange=ih.exchange.value,
+                quantity=ih.quantity,
+                average_price=ih.average_price,
+                current_price=ih.last_price,
+            )
+            db.add(holding)
+
+        imported_count += 1
+
+    await db.commit()
+
+    logger.info(
+        "holdings_imported_csv_mobile",
+        user_id=current_user.id,
+        portfolio_id=portfolio_id,
+        count=imported_count,
+    )
+
+    return {
+        "message": f"Imported {imported_count} holdings from Groww CSV",
         "count": imported_count,
     }
 

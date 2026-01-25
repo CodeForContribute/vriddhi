@@ -65,3 +65,6 @@
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
 -keep public class * extends java.lang.Exception
+
+# Google Tink / Error Prone annotations
+-dontwarn com.google.errorprone.annotations.**

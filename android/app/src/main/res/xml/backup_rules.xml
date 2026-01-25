@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--suppress FullBackupContent -->
 <full-backup-content>
-    <!-- Exclude sensitive data from backups -->
+    <!-- Include all shared prefs, then exclude sensitive ones -->
+    <include domain="sharedpref" path="."/>
     <exclude domain="sharedpref" path="encrypted_prefs.xml"/>
     <exclude domain="sharedpref" path="secure_storage.xml"/>
-    <exclude domain="database" path="tensor_portfolio.db"/>
 
-    <!-- Include user preferences -->
-    <include domain="sharedpref" path="user_preferences.xml"/>
+    <!-- Database is not included by default, but explicitly exclude for clarity -->
+    <include domain="database" path="."/>
+    <exclude domain="database" path="tensor_portfolio.db"/>
 </full-backup-content>

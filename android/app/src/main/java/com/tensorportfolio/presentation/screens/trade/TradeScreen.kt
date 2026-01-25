@@ -34,10 +34,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import com.tensorportfolio.core.utils.HapticUtils
 import com.tensorportfolio.core.utils.formatIndianCurrency
 import com.tensorportfolio.core.utils.formatPercent
+import com.tensorportfolio.data.local.secure.BiometricAuthManager
 import com.tensorportfolio.domain.entities.Holding
+import kotlinx.coroutines.launch
 import com.tensorportfolio.presentation.components.common.*
 import com.tensorportfolio.presentation.components.inputs.OTPInput
 import com.tensorportfolio.presentation.components.inputs.QuantityStepper
@@ -68,7 +72,12 @@ fun TradeScreen(
     onSuccess: () -> Unit = {}
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsState()
+
+    // Get BiometricAuthManager from Koin
+    val biometricAuthManager: BiometricAuthManager = org.koin.compose.koinInject()
 
     // Wizard state
     var currentStep by remember { mutableStateOf(TradeWizardStep.SELECT) }
@@ -163,7 +172,38 @@ fun TradeScreen(
                                             showSuccessAnimation = true
                                         }
                                     }
-                                }
+                                },
+                                onBiometricAuth = {
+                                    val activity = context as? FragmentActivity
+                                    if (activity != null) {
+                                        coroutineScope.launch {
+                                            val result = biometricAuthManager.authenticate(
+                                                activity = activity,
+                                                title = "Confirm Trade",
+                                                subtitle = "Authenticate to execute ${side.name.lowercase()} order",
+                                                negativeButtonText = "Use OTP"
+                                            )
+                                            when (result) {
+                                                is BiometricAuthManager.BiometricResult.Success -> {
+                                                    viewModel.executeTrade("biometric_verified") { success ->
+                                                        if (success) {
+                                                            HapticUtils.success(view)
+                                                            showSuccessAnimation = true
+                                                        }
+                                                    }
+                                                }
+                                                is BiometricAuthManager.BiometricResult.UserCancelled,
+                                                is BiometricAuthManager.BiometricResult.UserFallback -> {
+                                                    // User cancelled or wants to use OTP
+                                                }
+                                                is BiometricAuthManager.BiometricResult.Error -> {
+                                                    // Show error - could pass this to UI state
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                isBiometricAvailable = biometricAuthManager.isBiometricAvailable
                             )
                         }
                     }
@@ -537,11 +577,13 @@ private fun ConfirmOrderStep(
     uiState: TradeUiState,
     side: TradeSide,
     sideColor: Color,
-    onTOTPSubmit: (String) -> Unit
+    onTOTPSubmit: (String) -> Unit,
+    onBiometricAuth: () -> Unit = {},
+    isBiometricAvailable: Boolean = false
 ) {
     val view = LocalView.current
     var totpCode by remember { mutableStateOf("") }
-    var useBiometric by remember { mutableStateOf(false) }
+    var useBiometric by remember { mutableStateOf(isBiometricAvailable) }
 
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
@@ -622,51 +664,53 @@ private fun ConfirmOrderStep(
             }
         }
 
-        // Biometric Option
-        GlassmorphismCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    HapticUtils.lightTap(view)
-                    useBiometric = !useBiometric
-                },
-            backgroundColor = if (useBiometric) sideColor.copy(alpha = 0.1f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-            borderColor = if (useBiometric) sideColor.copy(alpha = 0.3f)
-                else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-        ) {
-            Row(
+        // Biometric Option - only show if biometric is available
+        if (isBiometricAvailable) {
+            GlassmorphismCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .clickable {
+                        HapticUtils.lightTap(view)
+                        useBiometric = !useBiometric
+                    },
+                backgroundColor = if (useBiometric) sideColor.copy(alpha = 0.1f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                borderColor = if (useBiometric) sideColor.copy(alpha = 0.3f)
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
             ) {
-                Icon(
-                    Icons.Default.Fingerprint,
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    tint = if (useBiometric) sideColor else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Use Biometric",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = if (useBiometric) sideColor else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = "Use fingerprint or Face ID to confirm",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Use Biometric",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Use fingerprint or Face ID to confirm",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    RadioButton(
+                        selected = useBiometric,
+                        onClick = { useBiometric = !useBiometric },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = sideColor
+                        )
                     )
                 }
-                RadioButton(
-                    selected = useBiometric,
-                    onClick = { useBiometric = !useBiometric },
-                    colors = RadioButtonDefaults.colors(
-                        selectedColor = sideColor
-                    )
-                )
             }
         }
 
@@ -702,13 +746,13 @@ private fun ConfirmOrderStep(
             onClick = {
                 HapticUtils.mediumImpact(view)
                 if (useBiometric) {
-                    // Trigger biometric auth
-                    onTOTPSubmit("biometric")
+                    // Trigger actual biometric authentication
+                    onBiometricAuth()
                 } else {
                     onTOTPSubmit(totpCode)
                 }
             },
-            enabled = useBiometric || totpCode.length == 6,
+            enabled = (useBiometric && isBiometricAvailable) || totpCode.length == 6,
             gradient = Brush.linearGradient(
                 if (side == TradeSide.BUY) TensorGradients.SuccessGradient
                 else TensorGradients.DangerGradient

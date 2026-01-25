@@ -23,15 +23,41 @@ data class PriceUpdate(
 )
 
 /**
+ * Portfolio update from WebSocket.
+ */
+data class PortfolioUpdate(
+    val portfolioId: String,
+    val totalValue: BigDecimal,
+    val totalPnl: BigDecimal,
+    val totalPnlPercent: BigDecimal,
+    val timestamp: Long
+)
+
+/**
+ * Notification from WebSocket.
+ */
+data class NotificationUpdate(
+    val id: String,
+    val title: String,
+    val body: String,
+    val type: String,
+    val data: Map<String, String>?,
+    val timestamp: Long
+)
+
+/**
  * WebSocket message types.
  */
 sealed class WebSocketMessage {
-    data class Subscribe(val symbols: List<String>) : WebSocketMessage()
-    data class Unsubscribe(val symbols: List<String>) : WebSocketMessage()
+    data class Subscribe(val channel: String, val data: Map<String, String>? = null) : WebSocketMessage()
+    data class Unsubscribe(val channel: String) : WebSocketMessage()
     data class Price(val update: PriceUpdate) : WebSocketMessage()
+    data class Portfolio(val update: PortfolioUpdate) : WebSocketMessage()
+    data class Notification(val update: NotificationUpdate) : WebSocketMessage()
     data class Error(val message: String) : WebSocketMessage()
     data object Connected : WebSocketMessage()
     data object Disconnected : WebSocketMessage()
+    data object Heartbeat : WebSocketMessage()
 }
 
 /**
@@ -45,24 +71,43 @@ enum class ConnectionState {
 }
 
 /**
- * Manages WebSocket connection for real-time price updates.
+ * Manages WebSocket connection for real-time updates.
+ *
+ * Supports:
+ * - Price updates for subscribed symbols
+ * - Portfolio value updates
+ * - Notification events
+ *
+ * Message Protocol:
+ * ```json
+ * // Subscribe to price updates
+ * {"action": "subscribe", "data": {"channel": "prices:RELIANCE"}}
+ *
+ * // Subscribe to portfolio updates
+ * {"action": "subscribe", "data": {"channel": "portfolio:UUID"}}
+ *
+ * // Heartbeat
+ * {"action": "heartbeat"}
+ *
+ * // Unsubscribe
+ * {"action": "unsubscribe", "data": {"channel": "prices:RELIANCE"}}
+ * ```
  */
 class WebSocketManager(
     private val okHttpClient: OkHttpClient,
     private val secureStorage: SecureStorage,
-    private val moshi: Moshi
+    private val moshi: Moshi,
+    private val subscriptionPersistence: SubscriptionPersistence
 ) {
     companion object {
         private const val TAG = "WebSocketManager"
-        private const val WS_URL = "wss://api.tensorportfolio.com/ws/prices"
-        private const val MAX_RECONNECT_ATTEMPTS = 5
-        private const val INITIAL_BACKOFF_MS = 1000L
-        private const val MAX_BACKOFF_MS = 30000L
+        private const val HEARTBEAT_INTERVAL_MS = 30000L // 30 seconds
     }
 
     private var webSocket: WebSocket? = null
     private var reconnectAttempts = 0
     private var reconnectJob: Job? = null
+    private var heartbeatJob: Job? = null
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
@@ -71,13 +116,20 @@ class WebSocketManager(
     private val _priceUpdates = MutableSharedFlow<PriceUpdate>(replay = 0, extraBufferCapacity = 100)
     val priceUpdates: SharedFlow<PriceUpdate> = _priceUpdates.asSharedFlow()
 
+    private val _portfolioUpdates = MutableSharedFlow<PortfolioUpdate>(replay = 0, extraBufferCapacity = 10)
+    val portfolioUpdates: SharedFlow<PortfolioUpdate> = _portfolioUpdates.asSharedFlow()
+
+    private val _notificationUpdates = MutableSharedFlow<NotificationUpdate>(replay = 0, extraBufferCapacity = 20)
+    val notificationUpdates: SharedFlow<NotificationUpdate> = _notificationUpdates.asSharedFlow()
+
     private val _messages = MutableSharedFlow<WebSocketMessage>(replay = 0, extraBufferCapacity = 50)
     val messages: SharedFlow<WebSocketMessage> = _messages.asSharedFlow()
 
-    private val subscribedSymbols = mutableSetOf<String>()
+    private val subscribedChannels = mutableSetOf<String>()
 
     /**
      * Connect to the WebSocket server.
+     * Authentication is handled via JWT token in query parameter.
      */
     fun connect() {
         if (_connectionState.value == ConnectionState.CONNECTED ||
@@ -95,9 +147,11 @@ class WebSocketManager(
             return
         }
 
+        // Build WebSocket URL with token as query parameter
+        val wsUrl = "${Constants.Api.WS_URL}?token=$token"
+
         val request = Request.Builder()
-            .url(WS_URL)
-            .addHeader("Authorization", "Bearer $token")
+            .url(wsUrl)
             .build()
 
         webSocket = okHttpClient.newWebSocket(request, createWebSocketListener())
@@ -109,11 +163,13 @@ class WebSocketManager(
     fun disconnect() {
         reconnectJob?.cancel()
         reconnectJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         reconnectAttempts = 0
 
         webSocket?.close(1000, "Client disconnect")
         webSocket = null
-        subscribedSymbols.clear()
+        subscribedChannels.clear()
 
         _connectionState.value = ConnectionState.DISCONNECTED
         coroutineScope.launch {
@@ -123,48 +179,164 @@ class WebSocketManager(
 
     /**
      * Subscribe to price updates for symbols.
+     *
+     * @param symbols List of stock symbols (e.g., ["RELIANCE", "TCS", "INFY"])
      */
-    fun subscribe(symbols: List<String>) {
-        val newSymbols = symbols.filter { it !in subscribedSymbols }
-        if (newSymbols.isEmpty()) return
+    fun subscribePrices(symbols: List<String>) {
+        val newChannels = symbols.map { "prices:$it" }.filter { it !in subscribedChannels }
+        if (newChannels.isEmpty()) return
 
-        subscribedSymbols.addAll(newSymbols)
+        subscribedChannels.addAll(newChannels)
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
 
         if (_connectionState.value == ConnectionState.CONNECTED) {
-            sendSubscribe(newSymbols)
+            newChannels.forEach { channel ->
+                sendSubscribe(channel)
+            }
         } else if (_connectionState.value == ConnectionState.DISCONNECTED) {
-            // Auto-connect when subscribing
             connect()
+        }
+    }
+
+    /**
+     * Subscribe to portfolio updates.
+     *
+     * @param portfolioId The UUID of the portfolio to monitor
+     */
+    fun subscribePortfolio(portfolioId: String) {
+        val channel = "portfolio:$portfolioId"
+        if (channel in subscribedChannels) return
+
+        subscribedChannels.add(channel)
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
+
+        if (_connectionState.value == ConnectionState.CONNECTED) {
+            sendSubscribe(channel)
+        } else if (_connectionState.value == ConnectionState.DISCONNECTED) {
+            connect()
+        }
+    }
+
+    /**
+     * Subscribe to notifications for the current user.
+     *
+     * @param userId The user ID to receive notifications for
+     */
+    fun subscribeNotifications(userId: String) {
+        val channel = "notifications:$userId"
+        if (channel in subscribedChannels) return
+
+        subscribedChannels.add(channel)
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
+
+        if (_connectionState.value == ConnectionState.CONNECTED) {
+            sendSubscribe(channel)
+        } else if (_connectionState.value == ConnectionState.DISCONNECTED) {
+            connect()
+        }
+    }
+
+    /**
+     * Unsubscribe from notifications.
+     */
+    fun unsubscribeNotifications(userId: String) {
+        val channel = "notifications:$userId"
+        if (channel !in subscribedChannels) return
+
+        subscribedChannels.remove(channel)
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
+
+        if (_connectionState.value == ConnectionState.CONNECTED) {
+            sendUnsubscribe(channel)
+        }
+
+        if (subscribedChannels.isEmpty()) {
+            disconnect()
         }
     }
 
     /**
      * Unsubscribe from price updates for symbols.
      */
-    fun unsubscribe(symbols: List<String>) {
-        val toUnsubscribe = symbols.filter { it in subscribedSymbols }
-        if (toUnsubscribe.isEmpty()) return
+    fun unsubscribePrices(symbols: List<String>) {
+        val channelsToRemove = symbols.map { "prices:$it" }.filter { it in subscribedChannels }
+        if (channelsToRemove.isEmpty()) return
 
-        subscribedSymbols.removeAll(toUnsubscribe.toSet())
+        subscribedChannels.removeAll(channelsToRemove.toSet())
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
 
         if (_connectionState.value == ConnectionState.CONNECTED) {
-            sendUnsubscribe(toUnsubscribe)
+            channelsToRemove.forEach { channel ->
+                sendUnsubscribe(channel)
+            }
         }
 
-        // Disconnect if no more subscriptions
-        if (subscribedSymbols.isEmpty()) {
+        if (subscribedChannels.isEmpty()) {
             disconnect()
         }
     }
 
-    private fun sendSubscribe(symbols: List<String>) {
-        val message = """{"action":"subscribe","symbols":${symbols.map { "\"$it\"" }}}"""
+    /**
+     * Unsubscribe from portfolio updates.
+     */
+    fun unsubscribePortfolio(portfolioId: String) {
+        val channel = "portfolio:$portfolioId"
+        if (channel !in subscribedChannels) return
+
+        subscribedChannels.remove(channel)
+        subscriptionPersistence.saveSubscriptions(subscribedChannels)
+
+        if (_connectionState.value == ConnectionState.CONNECTED) {
+            sendUnsubscribe(channel)
+        }
+
+        if (subscribedChannels.isEmpty()) {
+            disconnect()
+        }
+    }
+
+    /**
+     * Send a subscribe message to the server.
+     * Format: {"action": "subscribe", "data": {"channel": "prices:RELIANCE"}}
+     */
+    private fun sendSubscribe(channel: String) {
+        val message = """{"action":"subscribe","data":{"channel":"$channel"}}"""
+        webSocket?.send(message)
+        Log.d(TAG, "Subscribed to channel: $channel")
+    }
+
+    /**
+     * Send an unsubscribe message to the server.
+     * Format: {"action": "unsubscribe", "data": {"channel": "prices:RELIANCE"}}
+     */
+    private fun sendUnsubscribe(channel: String) {
+        val message = """{"action":"unsubscribe","data":{"channel":"$channel"}}"""
+        webSocket?.send(message)
+        Log.d(TAG, "Unsubscribed from channel: $channel")
+    }
+
+    /**
+     * Send heartbeat to keep connection alive.
+     * Format: {"action": "heartbeat"}
+     */
+    private fun sendHeartbeat() {
+        val message = """{"action":"heartbeat"}"""
         webSocket?.send(message)
     }
 
-    private fun sendUnsubscribe(symbols: List<String>) {
-        val message = """{"action":"unsubscribe","symbols":${symbols.map { "\"$it\"" }}}"""
-        webSocket?.send(message)
+    /**
+     * Start the heartbeat timer.
+     */
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = coroutineScope.launch {
+            while (isActive && _connectionState.value == ConnectionState.CONNECTED) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                if (_connectionState.value == ConnectionState.CONNECTED) {
+                    sendHeartbeat()
+                }
+            }
+        }
     }
 
     private fun createWebSocketListener(): WebSocketListener {
@@ -178,9 +350,21 @@ class WebSocketManager(
                     _messages.emit(WebSocketMessage.Connected)
                 }
 
-                // Re-subscribe to any pending symbols
-                if (subscribedSymbols.isNotEmpty()) {
-                    sendSubscribe(subscribedSymbols.toList())
+                // Start heartbeat
+                startHeartbeat()
+
+                // Restore persisted subscriptions on reconnect (e.g., after app restart)
+                val persistedChannels = subscriptionPersistence.loadSubscriptions()
+                if (persistedChannels.isNotEmpty()) {
+                    subscribedChannels.addAll(persistedChannels)
+                    Log.d(TAG, "Restored ${persistedChannels.size} persisted subscriptions")
+                }
+
+                // Re-subscribe to any pending channels
+                if (subscribedChannels.isNotEmpty()) {
+                    subscribedChannels.forEach { channel ->
+                        sendSubscribe(channel)
+                    }
                 }
             }
 
@@ -199,6 +383,7 @@ class WebSocketManager(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.d(TAG, "WebSocket closed: $code - $reason")
+                heartbeatJob?.cancel()
                 _connectionState.value = ConnectionState.DISCONNECTED
 
                 coroutineScope.launch {
@@ -206,13 +391,14 @@ class WebSocketManager(
                 }
 
                 // Attempt reconnect if not intentional close
-                if (code != 1000 && subscribedSymbols.isNotEmpty()) {
+                if (code != 1000 && subscribedChannels.isNotEmpty()) {
                     scheduleReconnect()
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.e(TAG, "WebSocket failure", t)
+                heartbeatJob?.cancel()
                 _connectionState.value = ConnectionState.DISCONNECTED
 
                 coroutineScope.launch {
@@ -220,35 +406,40 @@ class WebSocketManager(
                 }
 
                 // Attempt reconnect
-                if (subscribedSymbols.isNotEmpty()) {
+                if (subscribedChannels.isNotEmpty()) {
                     scheduleReconnect()
                 }
             }
         }
     }
 
+    /**
+     * Parse incoming WebSocket message and emit appropriate event.
+     *
+     * Expected message formats:
+     * - Price: {"type":"price","data":{"symbol":"RELIANCE","price":2450.50,"change":12.30,"changePercent":0.5,"volume":1234567}}
+     * - Portfolio: {"type":"portfolio","data":{"portfolioId":"uuid","totalValue":100000,"totalPnl":5000,"totalPnlPercent":5.0}}
+     * - Error: {"type":"error","message":"Error description"}
+     * - Heartbeat ack: {"type":"heartbeat"}
+     */
     private fun parseAndEmitMessage(text: String) {
-        // Parse the incoming message
-        // Expected format: {"type":"price","symbol":"RELIANCE","price":2450.50,"change":12.30,"changePercent":0.5,"volume":1234567,"timestamp":1234567890}
-
         try {
             val jsonAdapter = moshi.adapter(Map::class.java)
             val map = jsonAdapter.fromJson(text) as? Map<String, Any> ?: return
 
             when (map["type"]) {
                 "price" -> {
+                    val data = map["data"] as? Map<String, Any> ?: return
                     val priceUpdate = PriceUpdate(
-                        symbol = map["symbol"] as? String ?: return,
-                        currentPrice = (map["price"] as? Number)?.let { BigDecimal(it.toString()) }
+                        symbol = data["symbol"] as? String ?: return,
+                        currentPrice = (data["price"] as? Number)?.let { BigDecimal(it.toString()) }
                             ?: return,
-                        dayChange = (map["change"] as? Number)?.let { BigDecimal(it.toString()) },
-                        dayChangePercent = (map["changePercent"] as? Number)?.let {
-                            BigDecimal(
-                                it.toString()
-                            )
+                        dayChange = (data["change"] as? Number)?.let { BigDecimal(it.toString()) },
+                        dayChangePercent = (data["changePercent"] as? Number)?.let {
+                            BigDecimal(it.toString())
                         },
-                        volume = (map["volume"] as? Number)?.toLong(),
-                        timestamp = (map["timestamp"] as? Number)?.toLong()
+                        volume = (data["volume"] as? Number)?.toLong(),
+                        timestamp = (data["timestamp"] as? Number)?.toLong()
                             ?: System.currentTimeMillis()
                     )
 
@@ -258,10 +449,58 @@ class WebSocketManager(
                     }
                 }
 
+                "portfolio" -> {
+                    val data = map["data"] as? Map<String, Any> ?: return
+                    val portfolioUpdate = PortfolioUpdate(
+                        portfolioId = data["portfolioId"] as? String ?: return,
+                        totalValue = (data["totalValue"] as? Number)?.let { BigDecimal(it.toString()) }
+                            ?: return,
+                        totalPnl = (data["totalPnl"] as? Number)?.let { BigDecimal(it.toString()) }
+                            ?: BigDecimal.ZERO,
+                        totalPnlPercent = (data["totalPnlPercent"] as? Number)?.let {
+                            BigDecimal(it.toString())
+                        } ?: BigDecimal.ZERO,
+                        timestamp = (data["timestamp"] as? Number)?.toLong()
+                            ?: System.currentTimeMillis()
+                    )
+
+                    coroutineScope.launch {
+                        _portfolioUpdates.emit(portfolioUpdate)
+                        _messages.emit(WebSocketMessage.Portfolio(portfolioUpdate))
+                    }
+                }
+
+                "notification" -> {
+                    val data = map["data"] as? Map<String, Any> ?: return
+                    val notificationUpdate = NotificationUpdate(
+                        id = data["id"] as? String ?: return,
+                        title = data["title"] as? String ?: "",
+                        body = data["body"] as? String ?: "",
+                        type = data["type"] as? String ?: "general",
+                        data = (data["data"] as? Map<*, *>)?.mapNotNull { (k, v) ->
+                            if (k is String && v is String) k to v else null
+                        }?.toMap(),
+                        timestamp = (data["timestamp"] as? Number)?.toLong()
+                            ?: System.currentTimeMillis()
+                    )
+
+                    coroutineScope.launch {
+                        _notificationUpdates.emit(notificationUpdate)
+                        _messages.emit(WebSocketMessage.Notification(notificationUpdate))
+                    }
+                }
+
                 "error" -> {
                     val errorMessage = map["message"] as? String ?: "Unknown error"
                     coroutineScope.launch {
                         _messages.emit(WebSocketMessage.Error(errorMessage))
+                    }
+                }
+
+                "heartbeat" -> {
+                    // Heartbeat acknowledged
+                    coroutineScope.launch {
+                        _messages.emit(WebSocketMessage.Heartbeat)
                     }
                 }
             }
@@ -271,7 +510,7 @@ class WebSocketManager(
     }
 
     private fun scheduleReconnect() {
-        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        if (reconnectAttempts >= Constants.Api.WS_RECONNECT_MAX_ATTEMPTS) {
             Log.w(TAG, "Max reconnect attempts reached")
             return
         }
@@ -282,8 +521,8 @@ class WebSocketManager(
 
             // Exponential backoff
             val backoffMs = minOf(
-                INITIAL_BACKOFF_MS * (1 shl reconnectAttempts),
-                MAX_BACKOFF_MS
+                Constants.Api.WS_RECONNECT_INITIAL_DELAY_MS * (1 shl reconnectAttempts),
+                30000L // Max 30 seconds
             )
             reconnectAttempts++
 

@@ -169,13 +169,19 @@ class SettingsViewModel(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun loadAppInfo() {
         try {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val buildNumber = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                packageInfo.longVersionCode.toString()
+            } else {
+                packageInfo.versionCode.toString()
+            }
             _uiState.update {
                 it.copy(
                     appVersion = packageInfo.versionName ?: "1.0.0",
-                    buildNumber = packageInfo.longVersionCode.toString()
+                    buildNumber = buildNumber
                 )
             }
         } catch (e: Exception) {

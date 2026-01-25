@@ -52,6 +52,11 @@ coverage.xml
 
 # Environments
 .env
+.env.*
+.env.local
+.env.development
+.env.staging
+.env.production
 .venv
 env/
 venv/

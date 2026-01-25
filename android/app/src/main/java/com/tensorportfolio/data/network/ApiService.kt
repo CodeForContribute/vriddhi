@@ -229,6 +229,35 @@ interface ApiService {
     @POST("user/export")
     suspend fun exportUserData(): Response<ExportDataResponse>
 
+    // ==================== Reports ====================
+
+    @GET("reports/types")
+    suspend fun getReportTypes(): Response<ReportTypesResponse>
+
+    @POST("reports/portfolio/{portfolioId}/generate")
+    suspend fun generateReport(
+        @Path("portfolioId") portfolioId: String,
+        @Body request: GenerateReportRequest
+    ): Response<ReportMetadataResponse>
+
+    @GET("reports/portfolio/{portfolioId}/list")
+    suspend fun getPortfolioReports(
+        @Path("portfolioId") portfolioId: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 20
+    ): Response<ReportListResponse>
+
+    @Streaming
+    @GET("reports/portfolio/{portfolioId}/download/{reportType}")
+    suspend fun downloadReport(
+        @Path("portfolioId") portfolioId: String,
+        @Path("reportType") reportType: String,
+        @Query("format") format: String = "pdf"
+    ): Response<okhttp3.ResponseBody>
+
+    @GET("reports/{reportId}/status")
+    suspend fun getReportStatus(@Path("reportId") reportId: String): Response<ReportStatusResponse>
+
     // ==================== Tax Center ====================
 
     @GET("tax/portfolio/{portfolioId}/summary")
@@ -659,4 +688,76 @@ data class AddHoldingResponse(
 data class UpdateHoldingRequest(
     val quantity: java.math.BigDecimal? = null,
     @com.squareup.moshi.Json(name = "average_cost") val averageCost: java.math.BigDecimal? = null
+)
+
+// ==================== Reports DTOs ====================
+
+/**
+ * Available report types response.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class ReportTypesResponse(
+    val types: List<ReportTypeInfo>
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class ReportTypeInfo(
+    val id: String,
+    val name: String,
+    val description: String,
+    @com.squareup.moshi.Json(name = "supported_formats") val supportedFormats: List<String>,
+    @com.squareup.moshi.Json(name = "is_premium") val isPremium: Boolean = false
+)
+
+/**
+ * Request to generate a report.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class GenerateReportRequest(
+    @com.squareup.moshi.Json(name = "report_type") val reportType: String,
+    @com.squareup.moshi.Json(name = "start_date") val startDate: String? = null,
+    @com.squareup.moshi.Json(name = "end_date") val endDate: String? = null,
+    val format: String = "pdf",
+    val options: Map<String, String>? = null
+)
+
+/**
+ * Report metadata response after generation request.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class ReportMetadataResponse(
+    @com.squareup.moshi.Json(name = "report_id") val reportId: String,
+    @com.squareup.moshi.Json(name = "portfolio_id") val portfolioId: String,
+    @com.squareup.moshi.Json(name = "report_type") val reportType: String,
+    val status: String,
+    val format: String,
+    @com.squareup.moshi.Json(name = "created_at") val createdAt: String,
+    @com.squareup.moshi.Json(name = "download_url") val downloadUrl: String? = null,
+    @com.squareup.moshi.Json(name = "expires_at") val expiresAt: String? = null,
+    @com.squareup.moshi.Json(name = "file_size_bytes") val fileSizeBytes: Long? = null
+)
+
+/**
+ * Report generation status response.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class ReportStatusResponse(
+    @com.squareup.moshi.Json(name = "report_id") val reportId: String,
+    val status: String, // pending, processing, completed, failed
+    val progress: Int? = null, // 0-100
+    @com.squareup.moshi.Json(name = "error_message") val errorMessage: String? = null,
+    @com.squareup.moshi.Json(name = "download_url") val downloadUrl: String? = null,
+    @com.squareup.moshi.Json(name = "completed_at") val completedAt: String? = null
+)
+
+/**
+ * List of reports for a portfolio.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class ReportListResponse(
+    val reports: List<ReportMetadataResponse>,
+    val total: Int,
+    val page: Int,
+    @com.squareup.moshi.Json(name = "page_size") val pageSize: Int,
+    @com.squareup.moshi.Json(name = "has_more") val hasMore: Boolean
 )

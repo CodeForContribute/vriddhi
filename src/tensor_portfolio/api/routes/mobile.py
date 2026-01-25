@@ -43,6 +43,7 @@ from tensor_portfolio.config import get_settings
 from tensor_portfolio.execution.brokers.base import Exchange as BrokerExchange
 from tensor_portfolio.tax.lot_tracker import TaxLot
 from tensor_portfolio.api.schemas.mobile import (
+    DeviceInfo,
     DeviceListResponse,
     DeviceRegistration,
     DeviceRegistrationResponse,
@@ -61,6 +62,7 @@ from tensor_portfolio.api.schemas.mobile import (
     PhoneOTPVerify,
     PhoneOTPVerifyResponse,
     PortfolioSummary,
+    QuoteResponse,
     SectorWeight,
     TaxImpact,
     TradeCharges,
@@ -183,14 +185,14 @@ async def list_devices(
     devices = result.scalars().all()
 
     device_list = [
-        {
-            "device_id": d.device_id,
-            "platform": d.platform,
-            "app_version": d.app_version,
-            "os_version": d.os_version,
-            "registered_at": d.created_at,
-            "last_active": d.updated_at,
-        }
+        DeviceInfo(
+            device_id=d.device_id,
+            platform=d.platform,
+            app_version=d.app_version,
+            os_version=d.os_version,
+            registered_at=d.created_at,
+            last_active=d.updated_at,
+        )
         for d in devices
     ]
 
@@ -731,6 +733,156 @@ async def get_market_regime(
         nifty_value=Decimal("22456.50"),
         nifty_change_percent=Decimal("0.85"),
         india_vix=Decimal("12.45"),
+    )
+
+
+@router.get("/market/quote/{symbol}", response_model=QuoteResponse)
+async def get_market_quote(
+    symbol: str,
+    exchange: str = Query("NSE", pattern="^(NSE|BSE)$"),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get real-time market quote for a specific symbol.
+
+    Returns current price, day high/low, volume, and change information.
+    Tries to fetch live data from connected broker, falls back to database.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    settings = get_settings()
+
+    # First, try to get live quote from connected broker
+    broker_result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == UUID(user_id),
+            BrokerConnection.is_active == True,
+        ).limit(1)
+    )
+    broker_conn = broker_result.scalar_one_or_none()
+
+    if broker_conn and broker_conn.access_token_encrypted:
+        try:
+            from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+            from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+            from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+
+            adapter = None
+            if broker_conn.broker == "zerodha":
+                adapter = ZerodhaAdapter(
+                    api_key=settings.brokers.zerodha_api_key,
+                    api_secret=settings.brokers.zerodha_api_secret,
+                )
+            elif broker_conn.broker == "upstox":
+                adapter = UpstoxAdapter(
+                    client_id=settings.brokers.upstox_client_id,
+                    client_secret=settings.brokers.upstox_client_secret,
+                )
+
+            if adapter:
+                access_token = decrypt_value(
+                    broker_conn.access_token_encrypted,
+                    settings.security.encryption_key.get_secret_value()
+                )
+                adapter.auth_token = AuthToken(
+                    access_token=access_token,
+                    refresh_token=None,
+                    broker=BrokerType(broker_conn.broker.upper()),
+                    user_id=broker_conn.broker_user_id or "",
+                    user_name="",
+                    email="",
+                    expires_at=broker_conn.token_expires_at or datetime.utcnow(),
+                    scopes=[],
+                )
+
+                broker_exchange = BrokerExchange.NSE if exchange.upper() == "NSE" else BrokerExchange.BSE
+                quote = await adapter.get_quote(symbol, broker_exchange)
+                await adapter.close()
+
+                # Calculate day change
+                day_change = quote.last_price - quote.previous_close
+                day_change_percent = (day_change / quote.previous_close * 100) if quote.previous_close else Decimal("0")
+
+                # Determine if market is open (Indian market: 9:15 AM - 3:30 PM IST)
+                from zoneinfo import ZoneInfo
+                ist = ZoneInfo("Asia/Kolkata")
+                now_ist = datetime.now(ist)
+                market_open = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
+                market_close = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+                is_weekday = now_ist.weekday() < 5
+                is_market_open = is_weekday and market_open <= now_ist <= market_close
+
+                return QuoteResponse(
+                    symbol=symbol,
+                    exchange=exchange,
+                    last_price=quote.last_price,
+                    open_price=quote.open_price,
+                    high_price=quote.high_price,
+                    low_price=quote.low_price,
+                    close_price=quote.previous_close,
+                    volume=int(quote.volume),
+                    day_change=round(day_change, 2),
+                    day_change_percent=round(day_change_percent, 2),
+                    bid_price=quote.bid_price,
+                    ask_price=quote.ask_price,
+                    bid_quantity=int(quote.bid_quantity) if quote.bid_quantity else None,
+                    ask_quantity=int(quote.ask_quantity) if quote.ask_quantity else None,
+                    last_trade_time=quote.last_trade_time,
+                    is_market_open=is_market_open,
+                )
+
+        except Exception as e:
+            logger.warning("broker_quote_fetch_failed", error=str(e), symbol=symbol)
+
+    # Fallback: Get from database
+    security_result = await db.execute(
+        select(Security).where(Security.symbol == symbol)
+    )
+    security = security_result.scalar_one_or_none()
+
+    if not security:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Symbol {symbol} not found",
+        )
+
+    # Get latest price from database
+    price_result = await db.execute(
+        select(Price)
+        .where(Price.security_id == security.id)
+        .order_by(Price.date.desc())
+        .limit(1)
+    )
+    price = price_result.scalar_one_or_none()
+
+    if not price:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No price data available for {symbol}",
+        )
+
+    # Calculate day change from database
+    day_change = Decimal(str(price.close)) - Decimal(str(price.open))
+    day_change_percent = (day_change / Decimal(str(price.open)) * 100) if price.open else Decimal("0")
+
+    # Market is closed if we're using database data
+    return QuoteResponse(
+        symbol=symbol,
+        exchange=exchange,
+        last_price=Decimal(str(price.close)),
+        open_price=Decimal(str(price.open)),
+        high_price=Decimal(str(price.high)),
+        low_price=Decimal(str(price.low)),
+        close_price=Decimal(str(price.close)),
+        volume=int(price.volume) if price.volume else 0,
+        day_change=round(day_change, 2),
+        day_change_percent=round(day_change_percent, 2),
+        bid_price=None,
+        ask_price=None,
+        bid_quantity=None,
+        ask_quantity=None,
+        last_trade_time=None,
+        is_market_open=False,
     )
 
 

@@ -6,12 +6,31 @@ object Constants {
 
     // API Configuration
     object Api {
-        val BASE_URL: String = if (BuildConfig.DEBUG) {
-            "http://10.0.2.2:8000/api/v1/" // Android emulator localhost
-        } else {
-            "https://api.tensorportfolio.com/api/v1/"
+        /**
+         * Base URL configuration for different environments:
+         * - Debug: http://10.0.2.2:8000/api/v1/ (Android emulator localhost)
+         * - Staging: https://staging-api.tensorportfolio.com/api/v1/
+         * - Release: https://api.tensorportfolio.com/api/v1/
+         *
+         * The emulator address 10.0.2.2 maps to the host machine's localhost.
+         * For physical devices on same network, use the host machine's IP address.
+         */
+        val BASE_URL: String = when {
+            BuildConfig.DEBUG -> "http://10.0.2.2:8000/api/v1/"
+            BuildConfig.BUILD_TYPE == "staging" -> "https://staging-api.tensorportfolio.com/api/v1/"
+            else -> "https://api.tensorportfolio.com/api/v1/"
         }
+
+        // WebSocket URL configuration
+        val WS_URL: String = when {
+            BuildConfig.DEBUG -> "ws://10.0.2.2:8000/api/v1/ws/stream"
+            BuildConfig.BUILD_TYPE == "staging" -> "wss://staging-api.tensorportfolio.com/api/v1/ws/stream"
+            else -> "wss://api.tensorportfolio.com/api/v1/ws/stream"
+        }
+
         const val TIMEOUT_SECONDS = 30L
+        const val WS_RECONNECT_MAX_ATTEMPTS = 5
+        const val WS_RECONNECT_INITIAL_DELAY_MS = 1000L
     }
 
     // Secure Storage Keys

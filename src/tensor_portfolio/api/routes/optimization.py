@@ -61,6 +61,14 @@ class OptimizationResponse(BaseModel):
     completed_at: Optional[datetime]
 
 
+class OptimizationStatusResponse(BaseModel):
+    """Simple status response for mobile clients."""
+
+    job_id: str
+    status: str  # pending, running, completed, failed
+    progress: Optional[int] = None  # Progress percentage 0-100
+
+
 class RecommendedWeight(BaseModel):
     """Recommended portfolio weight."""
 
@@ -152,7 +160,10 @@ class BacktestResult(BaseModel):
 # Routes
 @router.post("/", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def start_optimization(
-    request: OptimizationRequest,
+    request: Optional[OptimizationRequest] = None,
+    portfolio_id: Optional[str] = Query(None, description="Portfolio ID (query param for mobile)"),
+    risk_aversion: Optional[float] = Query(None, ge=0, le=10, description="Risk aversion (query param for mobile)"),
+    tax_awareness: Optional[bool] = Query(None, description="Tax awareness (query param for mobile)"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -160,8 +171,25 @@ async def start_optimization(
     Start a portfolio optimization job.
 
     Returns immediately with job ID. Use GET /optimize/{job_id} to check status.
+
+    Supports both:
+    - JSON body request (OptimizationRequest) for web clients
+    - Query parameters (portfolio_id, risk_aversion, tax_awareness) for mobile clients
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
+
+    # Handle mobile query parameter style
+    if request is None and portfolio_id is not None:
+        request = OptimizationRequest(
+            portfolio_id=portfolio_id,
+            risk_aversion=Decimal(str(risk_aversion)) if risk_aversion is not None else Decimal("2.0"),
+            tax_aware=tax_awareness if tax_awareness is not None else True,
+        )
+    elif request is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either request body or portfolio_id query parameter is required",
+        )
 
     logger.info(
         "optimization_requested",
@@ -389,6 +417,160 @@ async def cancel_optimization(
     logger.info("optimization_cancelled", job_id=job_id, user_id=user_id)
 
     return None
+
+
+@router.get("/{job_id}/status", response_model=OptimizationStatusResponse)
+async def get_optimization_status(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get simple optimization job status (for mobile polling).
+
+    Returns just job_id, status, and progress.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID format",
+        )
+
+    result = await db.execute(
+        select(OptimizationJob).where(
+            OptimizationJob.id == job_uuid,
+            OptimizationJob.user_id == UUID(user_id),
+        )
+    )
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Optimization job not found",
+        )
+
+    # Calculate progress based on status
+    progress = None
+    if job.status == "pending":
+        progress = 0
+    elif job.status == "running":
+        progress = 50  # In real implementation, track actual progress
+    elif job.status == "completed":
+        progress = 100
+    elif job.status in ("failed", "cancelled"):
+        progress = None
+
+    return OptimizationStatusResponse(
+        job_id=job_id,
+        status=job.status,
+        progress=progress,
+    )
+
+
+@router.get("/{job_id}/result", response_model=OptimizationResult)
+async def get_optimization_result_endpoint(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get optimization job results (separate endpoint for mobile clients).
+
+    This is an alias for GET /{job_id} for mobile compatibility.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID format",
+        )
+
+    result = await db.execute(
+        select(OptimizationJob).where(
+            OptimizationJob.id == job_uuid,
+            OptimizationJob.user_id == UUID(user_id),
+        )
+    )
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Optimization job not found",
+        )
+
+    # Parse result if completed
+    recommended_weights = []
+    expected_return = Decimal("0")
+    expected_volatility = Decimal("0")
+    sharpe_ratio = Decimal("0")
+    cvar_95 = None
+    estimated_tax_cost = None
+    tax_savings = None
+    bond_dim = 32
+    num_sweeps = 0
+    convergence_achieved = False
+    truncation_error = None
+    duration_seconds = None
+
+    if job.result and job.status == "completed":
+        result_data = json.loads(job.result) if isinstance(job.result, str) else job.result
+
+        # Extract weights
+        weights = result_data.get("weights", {})
+        for symbol, weight in weights.items():
+            recommended_weights.append(
+                RecommendedWeight(
+                    symbol=symbol,
+                    security_id="",
+                    current_weight=Decimal("0"),
+                    target_weight=Decimal(str(round(weight, 4))),
+                    change=Decimal("0"),
+                )
+            )
+
+        # Extract metrics
+        optimized = result_data.get("optimized_metrics", {})
+        expected_return = Decimal(str(optimized.get("expected_return", 0)))
+        expected_volatility = Decimal(str(optimized.get("volatility", 0)))
+        sharpe_ratio = Decimal(str(optimized.get("sharpe_ratio", 0)))
+        cvar_95 = Decimal(str(optimized.get("cvar_95", 0))) if optimized.get("cvar_95") else None
+
+        # Extract convergence info
+        conv_info = result_data.get("convergence_info", {})
+        num_sweeps = conv_info.get("sweeps", 0)
+        convergence_achieved = conv_info.get("converged", False)
+
+    # Parse parameters
+    params = json.loads(job.parameters) if job.parameters else {}
+    bond_dim = params.get("bond_dimension", 32)
+
+    return OptimizationResult(
+        job_id=job_id,
+        status=job.status,
+        portfolio_id=str(job.portfolio_id),
+        expected_return=expected_return,
+        expected_volatility=expected_volatility,
+        sharpe_ratio=sharpe_ratio,
+        cvar_95=cvar_95,
+        estimated_tax_cost=estimated_tax_cost,
+        tax_savings_vs_naive=tax_savings,
+        bond_dimension=bond_dim,
+        num_sweeps=num_sweeps,
+        convergence_achieved=convergence_achieved,
+        truncation_error=truncation_error,
+        recommended_weights=recommended_weights,
+        duration_seconds=duration_seconds,
+        completed_at=job.completed_at,
+    )
 
 
 @router.post("/backtest", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)

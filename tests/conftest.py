@@ -1,9 +1,16 @@
 """
 Pytest configuration and fixtures for Tensor Portfolio tests.
+
+Provides fixtures for:
+- Test database setup (async SQLite in-memory)
+- Authenticated test clients
+- Sample data for portfolios, holdings, tax lots
+- Mock broker adapters
 """
 
 import asyncio
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import AsyncGenerator, Generator
 from uuid import uuid4
@@ -12,15 +19,31 @@ import numpy as np
 import pandas as pd
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import AsyncClient
-from sqlalchemy import create_engine
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from httpx import ASGITransport, AsyncClient
+from jose import jwt
+from sqlalchemy import create_engine, event
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from tensor_portfolio.api.main import app
-from tensor_portfolio.config import Settings, settings
-from tensor_portfolio.data.models import Base
+from tensor_portfolio.api.main import app, create_app
+from tensor_portfolio.config import Settings, get_settings
+from tensor_portfolio.data.models import (
+    Base,
+    User,
+    Portfolio,
+    Security,
+    Holding,
+    Price,
+    TaxLot,
+    BrokerConnection,
+    DeviceToken,
+    SecurityType,
+    Exchange,
+)
 
 
 # Event loop fixture for async tests
@@ -280,14 +303,462 @@ def sample_regime_features() -> pd.DataFrame:
     }).set_index("date")
 
 
-# Authenticated user fixture
+# =============================================================================
+# Integration Test Database Fixtures
+# =============================================================================
+
+# Test database URL - uses aiosqlite for async SQLite in-memory
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+# JWT settings for test tokens
+TEST_JWT_SECRET = "test-secret-key-for-testing-only-do-not-use-in-production"
+TEST_JWT_ALGORITHM = "HS256"
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_db_engine():
+    """Create an async test database engine with in-memory SQLite."""
+    engine = create_async_engine(
+        TEST_DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        echo=False,
+    )
+
+    # Create all tables
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    yield engine
+
+    # Drop all tables after test
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_db_session(test_db_engine) -> AsyncGenerator[AsyncSession, None]:
+    """Create a test database session."""
+    async_session_factory = async_sessionmaker(
+        test_db_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+
+    async with async_session_factory() as session:
+        yield session
+        await session.rollback()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_user(test_db_session: AsyncSession) -> User:
+    """Create a test user in the database."""
+    user = User(
+        id=uuid4(),
+        email="testuser@example.com",
+        hashed_password="$2b$12$hashedpasswordfortestingonly",
+        full_name="Test User",
+        is_active=True,
+        is_verified=True,
+        tax_slab="30%",
+    )
+    test_db_session.add(user)
+    await test_db_session.commit()
+    await test_db_session.refresh(user)
+    return user
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_securities(test_db_session: AsyncSession) -> list[Security]:
+    """Create test securities in the database."""
+    securities = [
+        Security(
+            id=uuid4(),
+            symbol="RELIANCE",
+            name="Reliance Industries Ltd",
+            isin="INE002A01018",
+            exchange=Exchange.NSE,
+            security_type=SecurityType.EQUITY,
+            sector="Energy",
+            industry="Oil & Gas - Refining & Marketing",
+            market_cap=Decimal("18000000000000"),
+            is_nifty50=True,
+            is_active=True,
+        ),
+        Security(
+            id=uuid4(),
+            symbol="TCS",
+            name="Tata Consultancy Services Ltd",
+            isin="INE467B01029",
+            exchange=Exchange.NSE,
+            security_type=SecurityType.EQUITY,
+            sector="Information Technology",
+            industry="IT Services & Consulting",
+            market_cap=Decimal("14000000000000"),
+            is_nifty50=True,
+            is_active=True,
+        ),
+        Security(
+            id=uuid4(),
+            symbol="HDFCBANK",
+            name="HDFC Bank Ltd",
+            isin="INE040A01034",
+            exchange=Exchange.NSE,
+            security_type=SecurityType.EQUITY,
+            sector="Financials",
+            industry="Private Sector Bank",
+            market_cap=Decimal("12000000000000"),
+            is_nifty50=True,
+            is_active=True,
+        ),
+        Security(
+            id=uuid4(),
+            symbol="INFY",
+            name="Infosys Ltd",
+            isin="INE009A01021",
+            exchange=Exchange.NSE,
+            security_type=SecurityType.EQUITY,
+            sector="Information Technology",
+            industry="IT Services & Consulting",
+            market_cap=Decimal("6000000000000"),
+            is_nifty50=True,
+            is_active=True,
+        ),
+        Security(
+            id=uuid4(),
+            symbol="ICICIBANK",
+            name="ICICI Bank Ltd",
+            isin="INE090A01021",
+            exchange=Exchange.NSE,
+            security_type=SecurityType.EQUITY,
+            sector="Financials",
+            industry="Private Sector Bank",
+            market_cap=Decimal("7000000000000"),
+            is_nifty50=True,
+            is_active=True,
+        ),
+    ]
+
+    for security in securities:
+        test_db_session.add(security)
+
+    await test_db_session.commit()
+
+    for security in securities:
+        await test_db_session.refresh(security)
+
+    return securities
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_portfolio(test_db_session: AsyncSession, test_user: User) -> Portfolio:
+    """Create a test portfolio in the database."""
+    portfolio = Portfolio(
+        id=uuid4(),
+        user_id=test_user.id,
+        name="Test Investment Portfolio",
+        description="Portfolio for integration testing",
+        is_active=True,
+    )
+    test_db_session.add(portfolio)
+    await test_db_session.commit()
+    await test_db_session.refresh(portfolio)
+    return portfolio
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_holdings(
+    test_db_session: AsyncSession,
+    test_portfolio: Portfolio,
+    test_securities: list[Security],
+) -> list[Holding]:
+    """Create test holdings in the database."""
+    holdings_data = [
+        {"quantity": Decimal("100"), "average_cost": Decimal("2500.00")},
+        {"quantity": Decimal("50"), "average_cost": Decimal("3500.00")},
+        {"quantity": Decimal("150"), "average_cost": Decimal("1600.00")},
+        {"quantity": Decimal("75"), "average_cost": Decimal("1550.00")},
+        {"quantity": Decimal("200"), "average_cost": Decimal("950.00")},
+    ]
+
+    holdings = []
+    for security, data in zip(test_securities, holdings_data):
+        holding = Holding(
+            id=uuid4(),
+            portfolio_id=test_portfolio.id,
+            security_id=security.id,
+            quantity=data["quantity"],
+            average_cost=data["average_cost"],
+        )
+        test_db_session.add(holding)
+        holdings.append(holding)
+
+    await test_db_session.commit()
+
+    for holding in holdings:
+        await test_db_session.refresh(holding)
+
+    return holdings
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_prices(
+    test_db_session: AsyncSession,
+    test_securities: list[Security],
+) -> list[Price]:
+    """Create test price records in the database."""
+    prices = []
+    today = date.today()
+
+    price_data = {
+        "RELIANCE": Decimal("2850.50"),
+        "TCS": Decimal("3950.25"),
+        "HDFCBANK": Decimal("1725.00"),
+        "INFY": Decimal("1620.75"),
+        "ICICIBANK": Decimal("1050.50"),
+    }
+
+    for security in test_securities:
+        price = Price(
+            id=uuid4(),
+            security_id=security.id,
+            date=today,
+            open=price_data[security.symbol] * Decimal("0.99"),
+            high=price_data[security.symbol] * Decimal("1.02"),
+            low=price_data[security.symbol] * Decimal("0.98"),
+            close=price_data[security.symbol],
+            adj_close=price_data[security.symbol],
+            volume=1000000,
+        )
+        test_db_session.add(price)
+        prices.append(price)
+
+    await test_db_session.commit()
+
+    for price in prices:
+        await test_db_session.refresh(price)
+
+    return prices
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_tax_lots_db(
+    test_db_session: AsyncSession,
+    test_holdings: list[Holding],
+    test_securities: list[Security],
+) -> list[TaxLot]:
+    """Create test tax lots in the database."""
+    tax_lots = []
+    today = date.today()
+
+    # RELIANCE - two lots (LTCG and STCG)
+    reliance = next(s for s in test_securities if s.symbol == "RELIANCE")
+    reliance_holding = next(h for h in test_holdings if h.security_id == reliance.id)
+
+    tax_lots.append(TaxLot(
+        id=uuid4(),
+        holding_id=reliance_holding.id,
+        security_id=reliance.id,
+        purchase_date=today - timedelta(days=400),  # LTCG eligible
+        quantity=Decimal("70"),
+        cost_per_unit=Decimal("2400.00"),
+        remaining_quantity=Decimal("70"),
+    ))
+
+    tax_lots.append(TaxLot(
+        id=uuid4(),
+        holding_id=reliance_holding.id,
+        security_id=reliance.id,
+        purchase_date=today - timedelta(days=180),  # STCG
+        quantity=Decimal("30"),
+        cost_per_unit=Decimal("2700.00"),
+        remaining_quantity=Decimal("30"),
+    ))
+
+    # TCS - grandfathering lot
+    tcs = next(s for s in test_securities if s.symbol == "TCS")
+    tcs_holding = next(h for h in test_holdings if h.security_id == tcs.id)
+
+    tax_lots.append(TaxLot(
+        id=uuid4(),
+        holding_id=tcs_holding.id,
+        security_id=tcs.id,
+        purchase_date=date(2017, 12, 1),  # Before grandfathering cutoff
+        quantity=Decimal("50"),
+        cost_per_unit=Decimal("2800.00"),
+        remaining_quantity=Decimal("50"),
+        fmv_jan_2018=Decimal("3100.00"),  # Grandfathering FMV
+    ))
+
+    for lot in tax_lots:
+        test_db_session.add(lot)
+
+    await test_db_session.commit()
+
+    for lot in tax_lots:
+        await test_db_session.refresh(lot)
+
+    return tax_lots
+
+
+def create_test_token(user_id: str, email: str, expires_delta: timedelta = None) -> str:
+    """Create a test JWT token."""
+    if expires_delta is None:
+        expires_delta = timedelta(hours=1)
+
+    expire = datetime.utcnow() + expires_delta
+    to_encode = {
+        "sub": user_id,
+        "email": email,
+        "exp": expire,
+        "type": "access",
+    }
+    return jwt.encode(to_encode, TEST_JWT_SECRET, algorithm=TEST_JWT_ALGORITHM)
+
+
+# Authenticated user fixture (updated)
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     """Get authentication headers for protected endpoints."""
-    # In real tests, this would generate a valid JWT
+    # Generate a valid test JWT
+    token = create_test_token(
+        user_id=str(uuid4()),
+        email="testuser@example.com",
+    )
     return {
-        "Authorization": "Bearer test-token",
+        "Authorization": f"Bearer {token}",
     }
+
+
+@pytest_asyncio.fixture(scope="function")
+async def authenticated_headers(test_user: User) -> dict[str, str]:
+    """Get authentication headers for a specific test user."""
+    token = create_test_token(
+        user_id=str(test_user.id),
+        email=test_user.email,
+    )
+    return {
+        "Authorization": f"Bearer {token}",
+    }
+
+
+# =============================================================================
+# Mock Fixtures for External Services
+# =============================================================================
+
+@pytest.fixture
+def mock_redis():
+    """Create a mock Redis client."""
+    redis_mock = AsyncMock()
+    redis_mock.ping = AsyncMock(return_value=True)
+    redis_mock.get = AsyncMock(return_value=None)
+    redis_mock.set = AsyncMock(return_value=True)
+    redis_mock.delete = AsyncMock(return_value=1)
+    redis_mock.zadd = AsyncMock(return_value=1)
+    redis_mock.zcard = AsyncMock(return_value=0)
+    redis_mock.zremrangebyscore = AsyncMock(return_value=0)
+    redis_mock.zrange = AsyncMock(return_value=[])
+    redis_mock.expire = AsyncMock(return_value=True)
+    redis_mock.pipeline = MagicMock(return_value=AsyncMock(
+        execute=AsyncMock(return_value=[0, 0, 1, True])
+    ))
+    return redis_mock
+
+
+@pytest.fixture
+def mock_broker_adapter():
+    """Create a mock broker adapter."""
+    from tensor_portfolio.execution.brokers.base import (
+        Holding as BrokerHolding,
+        MarketQuote,
+        OrderResponse,
+        OrderStatus,
+    )
+
+    adapter = MagicMock()
+    adapter.get_holdings = AsyncMock(return_value=[
+        BrokerHolding(
+            symbol="RELIANCE",
+            exchange="NSE",
+            isin="INE002A01018",
+            quantity=100,
+            average_price=2500.0,
+            last_price=2850.0,
+            pnl=35000.0,
+            pnl_percentage=14.0,
+            product="CNC",
+        ),
+    ])
+    adapter.get_quote = AsyncMock(return_value=MarketQuote(
+        symbol="RELIANCE",
+        exchange="NSE",
+        last_price=2850.0,
+        bid_price=2849.0,
+        ask_price=2851.0,
+        open=2800.0,
+        high=2860.0,
+        low=2790.0,
+        close=2830.0,
+        volume=1000000,
+        timestamp=datetime.now(),
+    ))
+    adapter.place_order = AsyncMock(return_value=OrderResponse(
+        order_id="TEST123",
+        status=OrderStatus.COMPLETE,
+        message="Order executed successfully",
+        filled_quantity=100,
+        average_price=2850.0,
+    ))
+    return adapter
+
+
+# =============================================================================
+# Sample CSV/Import Data Fixtures
+# =============================================================================
+
+@pytest.fixture
+def sample_zerodha_csv() -> str:
+    """Sample Zerodha holdings CSV content."""
+    return """Instrument,Qty.,Avg. cost,LTP,Cur. val,P&L,Net chg.,Day chg.
+RELIANCE,100,2500.00,2850.50,285050.00,35050.00,14.02%,1.5%
+TCS,50,3500.00,3950.25,197512.50,22512.50,12.86%,0.8%
+HDFCBANK,150,1600.00,1725.00,258750.00,18750.00,7.81%,-0.3%
+"""
+
+
+@pytest.fixture
+def sample_groww_csv() -> str:
+    """Sample Groww holdings CSV content."""
+    return """Stock Symbol,Company Name,Quantity,Avg Price,Current Price,Current Value,Total Gain/Loss,Gain/Loss %
+RELIANCE,Reliance Industries Ltd,100,2500.00,2850.50,285050.00,35050.00,14.02%
+TCS,Tata Consultancy Services,50,3500.00,3950.25,197512.50,22512.50,12.86%
+INFY,Infosys Ltd,75,1550.00,1620.75,121556.25,7056.25,6.17%
+"""
+
+
+@pytest.fixture
+def sample_hdfc_csv() -> str:
+    """Sample HDFC Securities holdings CSV content."""
+    return """Scrip Name,ISIN,Quantity,Avg Cost,Current Market Price,Current Value,Profit/Loss
+Reliance Industries Ltd,INE002A01018,100,2500.00,2850.50,285050.00,35050.00
+TCS Ltd,INE467B01029,50,3500.00,3950.25,197512.50,22512.50
+HDFC Bank Ltd,INE040A01034,150,1600.00,1725.00,258750.00,18750.00
+"""
+
+
+@pytest.fixture
+def sample_generic_csv() -> str:
+    """Sample generic holdings CSV content."""
+    return """symbol,quantity,average_price,current_price
+RELIANCE,100,2500.00,2850.50
+TCS,50,3500.00,3950.25
+HDFCBANK,150,1600.00,1725.00
+INFY,75,1550.00,1620.75
+ICICIBANK,200,950.00,1050.50
+"""
 
 
 # Helper functions

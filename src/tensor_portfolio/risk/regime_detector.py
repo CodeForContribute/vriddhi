@@ -586,6 +586,7 @@ class RegimeDetector:
         sp500_returns: Optional[np.ndarray] = None,
         inr_usd: Optional[np.ndarray] = None,
         crude_prices: Optional[np.ndarray] = None,
+        sector_prices: Optional[dict[str, np.ndarray]] = None,
     ) -> list[RegimeFeatures]:
         """
         Compute regime features from raw market data.
@@ -600,6 +601,9 @@ class RegimeDetector:
             sp500_returns: S&P 500 returns (optional)
             inr_usd: INR/USD exchange rate (optional)
             crude_prices: Brent crude prices (optional)
+            sector_prices: Dict of sector index prices (optional)
+                Keys: sector names (e.g., "NIFTY_IT", "NIFTY_BANK", "NIFTY_PHARMA")
+                Values: numpy arrays of prices aligned with nifty_prices
 
         Returns:
             List of RegimeFeatures for each valid day
@@ -632,8 +636,29 @@ class RegimeDetector:
             ma_200 = np.mean(nifty_prices[max(0, i-200):i])
             pct_above_200 = 50 + (nifty_prices[i] / ma_200 - 1) * 100
 
-            # Sector dispersion (placeholder)
-            sector_disp = float(np.std(nifty_returns[i-20:i]))
+            # Sector dispersion: cross-sectoral return dispersion
+            # Measures how different sectors are moving relative to each other
+            if sector_prices is not None and len(sector_prices) >= 3:
+                # Calculate 20-day returns for each sector
+                sector_returns_20d = []
+                for sector_name, prices in sector_prices.items():
+                    if len(prices) > i:
+                        sector_ret = np.diff(np.log(prices))
+                        if len(sector_ret) >= i:
+                            # Sum of log returns over 20 days
+                            sector_returns_20d.append(float(np.sum(sector_ret[i-20:i])))
+
+                if len(sector_returns_20d) >= 3:
+                    # Sector dispersion = std dev of sector returns
+                    # High dispersion indicates divergent sector performance
+                    sector_disp = float(np.std(sector_returns_20d))
+                else:
+                    # Fall back to Nifty volatility as proxy
+                    sector_disp = float(np.std(nifty_returns[i-20:i]))
+            else:
+                # Fallback: use Nifty volatility as a proxy for market dispersion
+                # This underestimates true sector dispersion but provides continuity
+                sector_disp = float(np.std(nifty_returns[i-20:i]))
 
             # Correlation with S&P 500
             if sp500_returns is not None and len(sp500_returns) > i:

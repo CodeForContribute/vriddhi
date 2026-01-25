@@ -32,13 +32,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import com.tensorportfolio.data.local.secure.BiometricAuthManager
 import com.tensorportfolio.presentation.components.common.GlassmorphismCard
 import com.tensorportfolio.presentation.components.common.GradientButton
 import com.tensorportfolio.presentation.components.common.PremiumTextField
 import com.tensorportfolio.presentation.theme.TensorGradients
 import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,10 +54,16 @@ fun LoginScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
+
+    // Get BiometricAuthManager from Koin
+    val biometricAuthManager: BiometricAuthManager = org.koin.compose.koinInject()
 
     // Animation states
     val infiniteTransition = rememberInfiniteTransition(label = "background")
@@ -295,7 +305,35 @@ fun LoginScreen(
             // Biometric Login
             if (viewModel.isBiometricAvailable) {
                 BiometricButton(
-                    onClick = { viewModel.onBiometricSuccess() }
+                    onClick = {
+                        val activity = context as? FragmentActivity
+                        if (activity != null) {
+                            coroutineScope.launch {
+                                val result = biometricAuthManager.authenticate(
+                                    activity = activity,
+                                    title = "Login to Tensor Portfolio",
+                                    subtitle = "Use your fingerprint or face to sign in",
+                                    negativeButtonText = "Cancel"
+                                )
+                                when (result) {
+                                    is BiometricAuthManager.BiometricResult.Success -> {
+                                        viewModel.onBiometricSuccess()
+                                    }
+                                    is BiometricAuthManager.BiometricResult.UserCancelled -> {
+                                        // User cancelled, do nothing
+                                    }
+                                    is BiometricAuthManager.BiometricResult.UserFallback -> {
+                                        // User wants to use PIN/password instead
+                                        biometricError = null
+                                    }
+                                    is BiometricAuthManager.BiometricResult.Error -> {
+                                        biometricError = result.message
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    error = biometricError
                 )
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -487,7 +525,10 @@ private fun GlassInputField(
 }
 
 @Composable
-private fun BiometricButton(onClick: () -> Unit) {
+private fun BiometricButton(
+    onClick: () -> Unit,
+    error: String? = null
+) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
@@ -517,6 +558,16 @@ private fun BiometricButton(onClick: () -> Unit) {
             style = MaterialTheme.typography.labelLarge,
             color = Color.White.copy(alpha = 0.8f)
         )
+
+        // Show error if present
+        if (error != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = error,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFF6B6B)
+            )
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 

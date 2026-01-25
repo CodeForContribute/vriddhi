@@ -32,10 +32,21 @@ class DeviceRegistrationResponse(BaseModel):
     platform: str
 
 
+class DeviceInfo(BaseModel):
+    """Device information for listing."""
+
+    device_id: str
+    platform: str
+    app_version: Optional[str] = None
+    os_version: Optional[str] = None
+    registered_at: datetime
+    last_active: Optional[datetime] = None
+
+
 class DeviceListResponse(BaseModel):
     """List of registered devices."""
 
-    devices: list[DeviceRegistrationResponse]
+    devices: list[DeviceInfo]
     total: int
 
 
@@ -343,6 +354,28 @@ class TradeHistoryResponse(BaseModel):
     has_more: bool
 
 
+# Market Quote Schemas
+class QuoteResponse(BaseModel):
+    """Market quote for a symbol."""
+
+    symbol: str
+    exchange: str = Field(..., description="NSE or BSE")
+    last_price: Decimal
+    open_price: Decimal
+    high_price: Decimal
+    low_price: Decimal
+    close_price: Decimal = Field(..., description="Previous day close")
+    volume: int
+    day_change: Decimal = Field(..., description="Price change from previous close")
+    day_change_percent: Decimal = Field(..., description="Percentage change")
+    bid_price: Optional[Decimal] = None
+    ask_price: Optional[Decimal] = None
+    bid_quantity: Optional[int] = None
+    ask_quantity: Optional[int] = None
+    last_trade_time: Optional[datetime] = None
+    is_market_open: bool = Field(default=True, description="Whether market is currently open")
+
+
 # Push Notification Schemas
 class PushNotificationPayload(BaseModel):
     """Payload for push notification."""
@@ -355,3 +388,38 @@ class PushNotificationPayload(BaseModel):
     )
     data: dict = Field(default_factory=dict, description="Additional data payload")
     priority: Literal["low", "normal", "high"] = "normal"
+
+
+# Mobile Risk Schemas - for Android API compatibility
+class MobileRiskMetricsResponse(BaseModel):
+    """
+    Mobile-compatible risk metrics response.
+
+    Maps backend field names to Android expected format:
+    - var_95_1d -> var_95
+    - cvar_95_1d -> cvar_95
+    - volatility_1y -> volatility
+    - beta_nifty -> beta
+    """
+
+    portfolio_id: str
+    var_95: Decimal = Field(..., description="95% 1-day Value at Risk")
+    cvar_95: Decimal = Field(..., description="95% 1-day Conditional VaR")
+    volatility: Decimal = Field(..., description="Annualized volatility")
+    beta: Decimal = Field(..., description="Beta relative to Nifty 50")
+    sharpe_ratio: Decimal = Field(..., description="Sharpe ratio")
+    max_drawdown: Optional[Decimal] = Field(None, description="Maximum drawdown over 1 year")
+
+
+class MobileFactorExposuresResponse(BaseModel):
+    """
+    Mobile-compatible factor exposures response.
+
+    Android expects exposures as a dict (factor_name -> beta value)
+    instead of a list of FactorExposure objects.
+    """
+
+    portfolio_id: str
+    exposures: dict[str, Decimal] = Field(
+        ..., description="Factor name to beta exposure mapping"
+    )

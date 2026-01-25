@@ -9,10 +9,15 @@ import com.tensorportfolio.data.local.secure.SecureStorage
 import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.network.interceptors.AuthInterceptor
 import com.tensorportfolio.data.network.interceptors.CertificatePinningInterceptor
+import com.tensorportfolio.data.network.interceptors.RateLimitInterceptor
+import com.tensorportfolio.data.network.interceptors.RetryInterceptor
+import com.tensorportfolio.data.network.websocket.SubscriptionPersistence
 import com.tensorportfolio.data.repositories.AuthRepositoryImpl
 import com.tensorportfolio.data.repositories.BrokerRepositoryImpl
 import com.tensorportfolio.data.repositories.OptimizationRepositoryImpl
 import com.tensorportfolio.data.repositories.PortfolioRepositoryImpl
+import com.tensorportfolio.data.sync.NetworkMonitor
+import com.tensorportfolio.data.sync.OfflineCacheManager
 import com.tensorportfolio.data.sync.SyncManager
 import com.tensorportfolio.data.network.websocket.WebSocketManager
 import com.tensorportfolio.domain.repositories.AuthRepository
@@ -66,6 +71,7 @@ val appModule = module {
     single { get<AppDatabase>().marketDataDao() }
     single { get<AppDatabase>().brokerDao() }
     single { get<AppDatabase>().syncDao() }
+    single { get<AppDatabase>().priceDao() }
 }
 
 val networkModule = module {
@@ -93,14 +99,26 @@ val networkModule = module {
     // Certificate Pinning Interceptor
     single { CertificatePinningInterceptor() }
 
+    // Retry Interceptor (handles network errors with exponential backoff)
+    single { RetryInterceptor() }
+
+    // Rate Limit Interceptor (handles HTTP 429 with Retry-After parsing)
+    single { RateLimitInterceptor() }
+
+    // WebSocket Subscription Persistence
+    single { SubscriptionPersistence(get()) }
+
     // OkHttp Client
     single {
         OkHttpClient.Builder()
             .connectTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(Constants.Api.TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .addInterceptor(get<HttpLoggingInterceptor>())
-            .addInterceptor(get<AuthInterceptor>())
+            // Order matters: Retry -> RateLimit -> Auth -> Logging -> CertPinning
+            .addInterceptor(get<RetryInterceptor>())      // Retry on network errors
+            .addInterceptor(get<RateLimitInterceptor>())  // Handle 429 rate limits
+            .addInterceptor(get<AuthInterceptor>())       // Add auth token
+            .addInterceptor(get<HttpLoggingInterceptor>()) // Log requests/responses
             .apply {
                 // Enable certificate pinning in release builds for security
                 if (!com.tensorportfolio.BuildConfig.DEBUG) {
@@ -123,11 +141,24 @@ val networkModule = module {
     single { get<Retrofit>().create(ApiService::class.java) }
 
     // WebSocket Manager
-    single { WebSocketManager(get(), get(), get()) }
+    single { WebSocketManager(get(), get(), get(), get()) }
 }
 
 val repositoryModule = module {
     single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
+
+    // Network Monitor for connectivity tracking
+    single { NetworkMonitor(androidContext()) }
+
+    // Offline Cache Manager
+    single {
+        OfflineCacheManager(
+            context = androidContext(),
+            portfolioDao = get(),
+            holdingDao = get(),
+            priceDao = get()
+        )
+    }
 
     // SyncManager needs to be created before PortfolioRepository
     single {
@@ -137,7 +168,8 @@ val repositoryModule = module {
             apiService = get(),
             moshi = get(),
             holdingDao = get(),
-            portfolioDao = get()
+            portfolioDao = get(),
+            priceDao = get()
         )
     }
 

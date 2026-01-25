@@ -6,16 +6,21 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.squareup.moshi.Moshi
+import android.util.Log
 import com.tensorportfolio.data.local.database.dao.HoldingDao
 import com.tensorportfolio.data.local.database.dao.PortfolioDao
+import com.tensorportfolio.data.local.database.dao.PriceDao
 import com.tensorportfolio.data.local.database.dao.SyncDao
+import com.tensorportfolio.data.local.database.entities.CachedPrice
 import com.tensorportfolio.data.local.database.entities.PendingSync
 import com.tensorportfolio.data.local.database.mappers.toCached
+import com.tensorportfolio.data.local.database.mappers.toCachedHoldings
 import com.tensorportfolio.data.local.database.mappers.toCachedPortfolios
 import com.tensorportfolio.data.network.AddHoldingRequest
 import com.tensorportfolio.data.network.ApiService
 import com.tensorportfolio.data.network.CreatePortfolioRequest
 import com.tensorportfolio.data.network.UpdateHoldingRequest
+import com.tensorportfolio.domain.entities.TradeExecuteRequest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,8 +39,31 @@ class SyncManager(
     private val apiService: ApiService,
     private val moshi: Moshi,
     private val holdingDao: HoldingDao,
-    private val portfolioDao: PortfolioDao
+    private val portfolioDao: PortfolioDao,
+    private val priceDao: PriceDao
 ) {
+    companion object {
+        private const val TAG = "SyncManager"
+
+        /**
+         * Maximum age in minutes for a trade execution to be processed.
+         * Trades queued longer than this will be rejected due to TOTP expiry.
+         * TOTP codes typically expire after 30 seconds, so we use 5 minutes
+         * as a generous buffer while still ensuring reasonable freshness.
+         */
+        private const val TRADE_MAX_AGE_MINUTES = 5L
+
+        /**
+         * Operation types for sync.
+         */
+        const val OP_CREATE_HOLDING = "create_holding"
+        const val OP_UPDATE_HOLDING = "update_holding"
+        const val OP_DELETE_HOLDING = "delete_holding"
+        const val OP_CREATE_PORTFOLIO = "create_portfolio"
+        const val OP_UPDATE_NOTIFICATION = "update_notification"
+        const val OP_EXECUTE_TRADE = "execute_trade"
+    }
+
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var periodicSyncJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -68,6 +96,63 @@ class SyncManager(
     }
 
     /**
+     * Queue a trade execution for offline processing.
+     *
+     * IMPORTANT: Trade executions have a maximum age limit due to TOTP expiry.
+     * If the trade cannot be executed within [TRADE_MAX_AGE_MINUTES] minutes,
+     * it will be rejected as expired.
+     *
+     * @param request The trade execution request
+     * @return Result indicating success or failure reason
+     */
+    suspend fun queueTradeExecution(request: TradeExecuteRequest): TradeQueueResult {
+        // Check if we're online - if so, execute immediately
+        if (isNetworkAvailable()) {
+            return try {
+                val response = apiService.executeTrade(request)
+                if (response.isSuccessful && response.body() != null) {
+                    TradeQueueResult.ExecutedImmediately(response.body()!!)
+                } else {
+                    // Failed, but network is available - don't queue as it may be a validation error
+                    TradeQueueResult.Failed(
+                        response.errorBody()?.string() ?: "Trade execution failed"
+                    )
+                }
+            } catch (e: Exception) {
+                // Network error while online - queue for retry
+                val syncId = queueSync(
+                    operationType = OP_EXECUTE_TRADE,
+                    entityType = "trade",
+                    entityId = null,
+                    payload = request
+                )
+                TradeQueueResult.Queued(syncId)
+            }
+        }
+
+        // Offline - queue the trade
+        val syncId = queueSync(
+            operationType = OP_EXECUTE_TRADE,
+            entityType = "trade",
+            entityId = null,
+            payload = request
+        )
+        return TradeQueueResult.Queued(syncId)
+    }
+
+    /**
+     * Check if a queued trade is still valid (not expired due to TOTP timeout).
+     *
+     * @param createdAt The timestamp when the trade was queued
+     * @return true if the trade is still valid, false if expired
+     */
+    private fun isTradeStillValid(createdAt: Instant): Boolean {
+        val maxAge = Duration.ofMinutes(TRADE_MAX_AGE_MINUTES)
+        val age = Duration.between(createdAt, Instant.now())
+        return age < maxAge
+    }
+
+    /**
      * Process all pending sync operations.
      */
     suspend fun processPendingSyncs(): SyncResult {
@@ -86,11 +171,12 @@ class SyncManager(
                     syncDao.updateStatus(sync.id, "syncing", Instant.now())
 
                     val success = when (sync.operationType) {
-                        "create_holding" -> processCreateHolding(sync)
-                        "update_holding" -> processUpdateHolding(sync)
-                        "delete_holding" -> processDeleteHolding(sync)
-                        "create_portfolio" -> processCreatePortfolio(sync)
-                        "update_notification" -> processUpdateNotification(sync)
+                        OP_CREATE_HOLDING -> processCreateHolding(sync)
+                        OP_UPDATE_HOLDING -> processUpdateHolding(sync)
+                        OP_DELETE_HOLDING -> processDeleteHolding(sync)
+                        OP_CREATE_PORTFOLIO -> processCreatePortfolio(sync)
+                        OP_UPDATE_NOTIFICATION -> processUpdateNotification(sync)
+                        OP_EXECUTE_TRADE -> processExecuteTrade(sync)
                         else -> false
                     }
 
@@ -142,11 +228,12 @@ class SyncManager(
 
     private suspend fun processSync(sync: PendingSync): Boolean {
         return when (sync.operationType) {
-            "create_holding" -> processCreateHolding(sync)
-            "update_holding" -> processUpdateHolding(sync)
-            "delete_holding" -> processDeleteHolding(sync)
-            "create_portfolio" -> processCreatePortfolio(sync)
-            "update_notification" -> processUpdateNotification(sync)
+            OP_CREATE_HOLDING -> processCreateHolding(sync)
+            OP_UPDATE_HOLDING -> processUpdateHolding(sync)
+            OP_DELETE_HOLDING -> processDeleteHolding(sync)
+            OP_CREATE_PORTFOLIO -> processCreatePortfolio(sync)
+            OP_UPDATE_NOTIFICATION -> processUpdateNotification(sync)
+            OP_EXECUTE_TRADE -> processExecuteTrade(sync)
             else -> false
         }
     }
@@ -249,6 +336,48 @@ class SyncManager(
     }
 
     /**
+     * Process a queued trade execution.
+     *
+     * Checks for TOTP expiry before executing. If the trade was queued
+     * more than [TRADE_MAX_AGE_MINUTES] minutes ago, it will be marked as
+     * expired and not executed.
+     */
+    private suspend fun processExecuteTrade(sync: PendingSync): Boolean {
+        // Check if trade has expired due to TOTP timeout
+        if (!isTradeStillValid(sync.createdAt)) {
+            // Trade expired - mark as failed with specific error
+            syncDao.markFailed(
+                sync.id,
+                "Trade expired: TOTP window exceeded (queued ${TRADE_MAX_AGE_MINUTES}+ minutes ago)",
+                Instant.now()
+            )
+            return false
+        }
+
+        return try {
+            val request = moshi.adapter(TradeExecuteRequest::class.java).fromJson(sync.payload)
+                ?: return false
+
+            val response = apiService.executeTrade(request)
+            if (response.isSuccessful && response.body() != null) {
+                // Trade executed successfully
+                true
+            } else {
+                // Trade failed - extract error message
+                val errorBody = response.errorBody()?.string()
+                syncDao.markFailed(
+                    sync.id,
+                    "Trade failed: ${errorBody ?: "Unknown error (${response.code()})"}",
+                    Instant.now()
+                )
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
      * Observe pending sync count.
      */
     fun observePendingCount(): Flow<Int> {
@@ -344,6 +473,133 @@ class SyncManager(
         syncDao.deleteAll()
     }
 
+    // ==================== Data Refresh Methods ====================
+
+    /**
+     * Refresh all portfolios from the server.
+     */
+    suspend fun refreshPortfolios() {
+        Log.d(TAG, "Refreshing portfolios from server")
+        try {
+            val response = apiService.getPortfolios()
+            if (response.isSuccessful && response.body() != null) {
+                val portfolios = response.body()!!
+                val cachedPortfolios = portfolios.toCachedPortfolios()
+                portfolioDao.insertAll(cachedPortfolios)
+                Log.d(TAG, "Refreshed ${cachedPortfolios.size} portfolios")
+            } else {
+                Log.w(TAG, "Failed to refresh portfolios: ${response.code()}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refreshing portfolios", e)
+            throw e
+        }
+    }
+
+    /**
+     * Refresh a specific portfolio from the server.
+     */
+    suspend fun refreshPortfolio(portfolioId: String) {
+        Log.d(TAG, "Refreshing portfolio: $portfolioId")
+        try {
+            val response = apiService.getPortfolio(portfolioId)
+            if (response.isSuccessful && response.body() != null) {
+                val portfolio = response.body()!!
+                portfolioDao.insert(portfolio.toCached())
+                Log.d(TAG, "Refreshed portfolio: $portfolioId")
+            } else {
+                Log.w(TAG, "Failed to refresh portfolio: ${response.code()}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refreshing portfolio", e)
+            throw e
+        }
+    }
+
+    /**
+     * Refresh holdings for all portfolios.
+     */
+    suspend fun refreshAllHoldings() {
+        Log.d(TAG, "Refreshing all holdings")
+        try {
+            val portfolios = portfolioDao.getAll()
+            for (portfolio in portfolios) {
+                refreshHoldings(portfolio.id)
+            }
+            Log.d(TAG, "Refreshed holdings for ${portfolios.size} portfolios")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refreshing all holdings", e)
+            throw e
+        }
+    }
+
+    /**
+     * Refresh holdings for a specific portfolio.
+     */
+    suspend fun refreshHoldings(portfolioId: String) {
+        Log.d(TAG, "Refreshing holdings for portfolio: $portfolioId")
+        try {
+            val response = apiService.getHoldings(portfolioId)
+            if (response.isSuccessful && response.body() != null) {
+                val holdings = response.body()!!
+                val cachedHoldings = holdings.toCachedHoldings(portfolioId)
+                holdingDao.deleteByPortfolio(portfolioId)
+                holdingDao.insertAll(cachedHoldings)
+                Log.d(TAG, "Refreshed ${cachedHoldings.size} holdings for portfolio: $portfolioId")
+            } else {
+                Log.w(TAG, "Failed to refresh holdings: ${response.code()}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refreshing holdings", e)
+            throw e
+        }
+    }
+
+    /**
+     * Refresh prices for all holdings.
+     */
+    suspend fun refreshPrices() {
+        Log.d(TAG, "Refreshing prices")
+        try {
+            // Get all unique symbols from holdings
+            val holdings = holdingDao.getAll()
+            val symbols = holdings.map { it.symbol }.distinct()
+
+            Log.d(TAG, "Fetching prices for ${symbols.size} symbols")
+
+            // Fetch prices for each symbol (API doesn't have batch endpoint)
+            for (symbol in symbols) {
+                try {
+                    val response = apiService.getQuote(symbol)
+                    if (response.isSuccessful && response.body() != null) {
+                        val quote = response.body()!!
+                        val cachedPrice = CachedPrice(
+                            symbol = quote.symbol,
+                            currentPrice = quote.currentPrice,
+                            dayChange = quote.dayChange,
+                            dayChangePercent = quote.dayChangePercent,
+                            bidPrice = quote.bidPrice,
+                            askPrice = quote.askPrice,
+                            dayHigh = quote.dayHigh,
+                            dayLow = quote.dayLow,
+                            volume = quote.volume,
+                            cachedAt = Instant.now()
+                        )
+                        priceDao.insert(cachedPrice)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to fetch price for $symbol: ${e.message}")
+                    // Continue with other symbols
+                }
+            }
+
+            Log.d(TAG, "Refreshed prices")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refreshing prices", e)
+            throw e
+        }
+    }
+
     /**
      * Clean up resources.
      */
@@ -362,3 +618,32 @@ data class SyncResult(
     val successful: Int,
     val failed: Int
 )
+
+/**
+ * Result of queueing a trade execution.
+ */
+sealed class TradeQueueResult {
+    /**
+     * Trade was executed immediately (device was online).
+     */
+    data class ExecutedImmediately(
+        val response: com.tensorportfolio.domain.entities.TradeExecuteResponse
+    ) : TradeQueueResult()
+
+    /**
+     * Trade was queued for later execution (device was offline).
+     * @param syncId The ID of the queued sync operation
+     */
+    data class Queued(val syncId: Long) : TradeQueueResult()
+
+    /**
+     * Trade failed and was not queued (e.g., validation error while online).
+     * @param error The error message
+     */
+    data class Failed(val error: String) : TradeQueueResult()
+
+    /**
+     * Trade was rejected because it expired (TOTP timeout).
+     */
+    data class Expired(val message: String = "Trade expired due to TOTP timeout") : TradeQueueResult()
+}
