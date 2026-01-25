@@ -136,6 +136,29 @@ class JWTSettings(BaseSettings):
     refresh_token_expire_days: int = 7
 
 
+class GoogleOAuthSettings(BaseSettings):
+    """Google OAuth2 settings."""
+
+    model_config = SettingsConfigDict(env_prefix="GOOGLE_")
+
+    client_id: str = ""
+    client_secret: SecretStr = SecretStr("")
+    redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
+
+    # Google OAuth endpoints
+    auth_uri: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    token_uri: str = "https://oauth2.googleapis.com/token"
+    userinfo_uri: str = "https://www.googleapis.com/oauth2/v3/userinfo"
+
+    # Scopes for user info
+    scopes: list[str] = ["openid", "email", "profile"]
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if Google OAuth is properly configured."""
+        return bool(self.client_id and self.client_secret.get_secret_value())
+
+
 class SecuritySettings(BaseSettings):
     """Security-related settings."""
 
@@ -403,6 +426,7 @@ class Settings(BaseSettings):
     redis: RedisSettings = Field(default_factory=RedisSettings)
     celery: CelerySettings = Field(default_factory=CelerySettings)
     jwt: JWTSettings = Field(default_factory=JWTSettings)
+    google: GoogleOAuthSettings = Field(default_factory=GoogleOAuthSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     data_ingestion: DataIngestionSettings = Field(default_factory=DataIngestionSettings)
     tensor: TensorNetworkSettings = Field(default_factory=TensorNetworkSettings)

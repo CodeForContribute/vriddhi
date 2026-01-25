@@ -708,3 +708,299 @@ async def disable_two_factor(current_user: dict = Depends(get_current_user)):
     """
     logger.info("2fa_disabled", user_id=current_user.get("sub"))
     return {"status": "disabled", "message": "Two-factor authentication has been disabled."}
+
+
+# =============================================================================
+# Google OAuth2 Endpoints
+# =============================================================================
+
+
+class GoogleAuthResponse(BaseModel):
+    """Response for Google OAuth initiation."""
+    auth_url: str
+    state: str
+
+
+class GoogleCallbackRequest(BaseModel):
+    """Request for Google OAuth callback (for frontend-initiated flow)."""
+    code: str
+    state: Optional[str] = None
+
+
+@router.get("/google/login", response_model=GoogleAuthResponse)
+async def google_login(
+    redirect_uri: Optional[str] = None,
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Initiate Google OAuth2 login flow.
+
+    Returns the Google authorization URL to redirect the user to.
+    """
+    import secrets
+    from urllib.parse import urlencode
+
+    if not settings.google.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+    # Generate state for CSRF protection
+    state = secrets.token_urlsafe(32)
+
+    # Store state in Redis (10 min expiry)
+    state_data = json.dumps({
+        "redirect_uri": redirect_uri or settings.google.redirect_uri,
+    })
+    await redis_client.setex(f"google_oauth_state:{state}", 600, state_data)
+
+    # Build Google authorization URL
+    params = {
+        "client_id": settings.google.client_id,
+        "redirect_uri": redirect_uri or settings.google.redirect_uri,
+        "response_type": "code",
+        "scope": " ".join(settings.google.scopes),
+        "state": state,
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+
+    auth_url = f"{settings.google.auth_uri}?{urlencode(params)}"
+
+    logger.info("google_oauth_initiated")
+
+    return GoogleAuthResponse(auth_url=auth_url, state=state)
+
+
+@router.get("/google/callback")
+async def google_callback(
+    code: str,
+    state: str,
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Handle Google OAuth2 callback.
+
+    Exchanges the authorization code for tokens and creates/updates user.
+    Returns JWT tokens for the authenticated user.
+    """
+    import httpx
+
+    # Validate state
+    state_json = await redis_client.get(f"google_oauth_state:{state}")
+    if not state_json:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired state. Please try logging in again.",
+        )
+
+    state_data = json.loads(state_json)
+    redirect_uri = state_data.get("redirect_uri", settings.google.redirect_uri)
+
+    # Delete state (one-time use)
+    await redis_client.delete(f"google_oauth_state:{state}")
+
+    # Exchange code for tokens
+    async with httpx.AsyncClient() as client:
+        token_response = await client.post(
+            settings.google.token_uri,
+            data={
+                "client_id": settings.google.client_id,
+                "client_secret": settings.google.client_secret.get_secret_value(),
+                "code": code,
+                "grant_type": "authorization_code",
+                "redirect_uri": redirect_uri,
+            },
+        )
+
+        if token_response.status_code != 200:
+            logger.error("google_token_exchange_failed", response=token_response.text)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to exchange authorization code",
+            )
+
+        token_data = token_response.json()
+        google_access_token = token_data.get("access_token")
+
+        # Get user info from Google
+        userinfo_response = await client.get(
+            settings.google.userinfo_uri,
+            headers={"Authorization": f"Bearer {google_access_token}"},
+        )
+
+        if userinfo_response.status_code != 200:
+            logger.error("google_userinfo_failed", response=userinfo_response.text)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to get user info from Google",
+            )
+
+        google_user = userinfo_response.json()
+
+    # Extract user info
+    google_id = google_user.get("sub")
+    email = google_user.get("email")
+    name = google_user.get("name", email.split("@")[0] if email else "User")
+    picture = google_user.get("picture")
+
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email not provided by Google",
+        )
+
+    # Find or create user
+    result = await db.execute(
+        select(User).where(User.email == email)
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        # Update existing user with Google info
+        user.google_id = google_id
+        if picture:
+            user.avatar_url = picture
+        user.last_login_at = datetime.utcnow()
+        user.is_verified = True  # Google email is verified
+    else:
+        # Create new user
+        user = User(
+            id=uuid4(),
+            email=email,
+            full_name=name,
+            google_id=google_id,
+            avatar_url=picture,
+            hashed_password="",  # No password for OAuth users
+            is_active=True,
+            is_verified=True,  # Google email is verified
+        )
+        db.add(user)
+
+    await db.flush()
+    await db.refresh(user)
+
+    # Create JWT tokens
+    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+
+    logger.info("google_oauth_completed", email=email, user_id=str(user.id), is_new=user is None)
+
+    # Redirect to frontend with tokens
+    from fastapi.responses import RedirectResponse
+
+    frontend_url = settings.security.allowed_origins[0] if settings.security.allowed_origins else "http://localhost:3000"
+    redirect_url = f"{frontend_url}/auth/callback?access_token={access_token}&refresh_token={refresh_token}&expires_in={settings.jwt.access_token_expire_minutes * 60}"
+
+    return RedirectResponse(url=redirect_url)
+
+
+@router.post("/google/token", response_model=Token)
+async def google_token_exchange(
+    request: GoogleCallbackRequest,
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Exchange Google authorization code for JWT tokens (for frontend-initiated flow).
+
+    This endpoint is used when the frontend handles the OAuth redirect directly.
+    """
+    import httpx
+
+    if not settings.google.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+    # Exchange code for tokens
+    async with httpx.AsyncClient() as client:
+        token_response = await client.post(
+            settings.google.token_uri,
+            data={
+                "client_id": settings.google.client_id,
+                "client_secret": settings.google.client_secret.get_secret_value(),
+                "code": request.code,
+                "grant_type": "authorization_code",
+                "redirect_uri": settings.google.redirect_uri,
+            },
+        )
+
+        if token_response.status_code != 200:
+            logger.error("google_token_exchange_failed", response=token_response.text)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to exchange authorization code",
+            )
+
+        token_data = token_response.json()
+        google_access_token = token_data.get("access_token")
+
+        # Get user info from Google
+        userinfo_response = await client.get(
+            settings.google.userinfo_uri,
+            headers={"Authorization": f"Bearer {google_access_token}"},
+        )
+
+        if userinfo_response.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to get user info from Google",
+            )
+
+        google_user = userinfo_response.json()
+
+    # Extract user info
+    google_id = google_user.get("sub")
+    email = google_user.get("email")
+    name = google_user.get("name", email.split("@")[0] if email else "User")
+    picture = google_user.get("picture")
+
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email not provided by Google",
+        )
+
+    # Find or create user
+    result = await db.execute(
+        select(User).where(User.email == email)
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        user.google_id = google_id
+        if picture:
+            user.avatar_url = picture
+        user.last_login_at = datetime.utcnow()
+        user.is_verified = True
+    else:
+        user = User(
+            id=uuid4(),
+            email=email,
+            full_name=name,
+            google_id=google_id,
+            avatar_url=picture,
+            hashed_password="",
+            is_active=True,
+            is_verified=True,
+        )
+        db.add(user)
+
+    await db.flush()
+    await db.refresh(user)
+
+    # Create JWT tokens
+    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+
+    logger.info("google_token_exchange_completed", email=email, user_id=str(user.id))
+
+    return Token(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.jwt.access_token_expire_minutes * 60,
+    )

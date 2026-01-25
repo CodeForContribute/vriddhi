@@ -1,0 +1,512 @@
+"""
+SQLAlchemy database models for Tensor Portfolio.
+
+Defines all database tables and relationships for:
+- Users and authentication
+- Portfolios and holdings
+- Securities and prices
+- Tax lots and trades
+- Market data (MF NAV, FII/DII flows)
+- Mobile device tokens
+"""
+
+import enum
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    """Base class for all models."""
+    pass
+
+
+# Enums
+class SecurityType(str, enum.Enum):
+    """Types of securities."""
+    EQUITY = "equity"
+    MUTUAL_FUND = "mutual_fund"
+    ETF = "etf"
+    BOND = "bond"
+    DERIVATIVE = "derivative"
+    INDEX = "index"
+
+
+class Exchange(str, enum.Enum):
+    """Stock exchanges."""
+    NSE = "NSE"
+    BSE = "BSE"
+    MCX = "MCX"
+    NCDEX = "NCDEX"
+
+
+class CorporateActionType(str, enum.Enum):
+    """Types of corporate actions."""
+    DIVIDEND = "dividend"
+    SPLIT = "split"
+    BONUS = "bonus"
+    RIGHTS = "rights"
+    BUYBACK = "buyback"
+    MERGER = "merger"
+    DEMERGER = "demerger"
+
+
+class TradeType(str, enum.Enum):
+    """Types of trades."""
+    BUY = "buy"
+    SELL = "sell"
+
+
+class OrderType(str, enum.Enum):
+    """Types of orders."""
+    MARKET = "market"
+    LIMIT = "limit"
+    SL = "sl"
+    SL_M = "sl_m"
+
+
+class OptimizationStatus(str, enum.Enum):
+    """Status of optimization jobs."""
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class DevicePlatform(str, enum.Enum):
+    """Mobile device platforms."""
+    IOS = "ios"
+    ANDROID = "android"
+    WEB = "web"
+
+
+class MarketRegime(str, enum.Enum):
+    """Market regime states."""
+    BULL = "bull"
+    BEAR = "bear"
+    SIDEWAYS = "sideways"
+    HIGH_VOLATILITY = "high_volatility"
+    LOW_VOLATILITY = "low_volatility"
+
+
+# User and Authentication Models
+class User(Base):
+    """User account model."""
+    __tablename__ = "users"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # OAuth fields
+    google_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+
+    # Profile fields
+    pan_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    phone_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    tax_slab: Mapped[str] = mapped_column(String(20), default="30%")
+    financial_year_start: Mapped[int] = mapped_column(Integer, default=4)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    # Relationships
+    portfolios: Mapped[list["Portfolio"]] = relationship("Portfolio", back_populates="user", cascade="all, delete-orphan")
+    broker_connections: Mapped[list["BrokerConnection"]] = relationship("BrokerConnection", back_populates="user", cascade="all, delete-orphan")
+    device_tokens: Mapped[list["DeviceToken"]] = relationship("DeviceToken", back_populates="user", cascade="all, delete-orphan")
+
+
+class BrokerConnection(Base):
+    """User's broker connection for OAuth."""
+    __tablename__ = "broker_connections"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    broker: Mapped[str] = mapped_column(String(50), nullable=False)  # zerodha, upstox, groww
+    broker_user_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    access_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    connected_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    metadata_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="broker_connections")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "broker", name="uq_user_broker"),
+        Index("ix_broker_connections_user_broker", "user_id", "broker"),
+    )
+
+
+# Portfolio Models
+class Portfolio(Base):
+    """Investment portfolio model."""
+    __tablename__ = "portfolios"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    risk_tolerance: Mapped[str] = mapped_column(String(20), default="moderate")  # conservative, moderate, aggressive
+    constraints: Mapped[dict] = mapped_column(JSONB, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="portfolios")
+    holdings: Mapped[list["Holding"]] = relationship("Holding", back_populates="portfolio", cascade="all, delete-orphan")
+    tax_lots: Mapped[list["TaxLot"]] = relationship("TaxLot", back_populates="portfolio", cascade="all, delete-orphan")
+    trades: Mapped[list["Trade"]] = relationship("Trade", back_populates="portfolio", cascade="all, delete-orphan")
+    optimization_jobs: Mapped[list["OptimizationJob"]] = relationship("OptimizationJob", back_populates="portfolio", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("ix_portfolios_user_id", "user_id"),
+    )
+
+
+class Holding(Base):
+    """Portfolio holding model."""
+    __tablename__ = "holdings"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    average_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    total_cost_basis: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    current_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    unrealized_gain: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    unrealized_gain_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    last_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    last_price_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="holdings")
+    security: Mapped["Security"] = relationship("Security", back_populates="holdings")
+
+    __table_args__ = (
+        UniqueConstraint("portfolio_id", "security_id", name="uq_portfolio_security"),
+        Index("ix_holdings_portfolio_id", "portfolio_id"),
+        Index("ix_holdings_security_id", "security_id"),
+    )
+
+
+# Security and Price Models
+class Security(Base):
+    """Security (stock, MF, ETF) model."""
+    __tablename__ = "securities"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    symbol: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    isin: Mapped[Optional[str]] = mapped_column(String(12), nullable=True, unique=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType), nullable=False, default=SecurityType.EQUITY)
+    exchange: Mapped[Optional[Exchange]] = mapped_column(Enum(Exchange), nullable=True)
+    sector: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    industry: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    market_cap: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    metadata_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    holdings: Mapped[list["Holding"]] = relationship("Holding", back_populates="security")
+    prices: Mapped[list["Price"]] = relationship("Price", back_populates="security", cascade="all, delete-orphan")
+    tax_lots: Mapped[list["TaxLot"]] = relationship("TaxLot", back_populates="security")
+    trades: Mapped[list["Trade"]] = relationship("Trade", back_populates="security")
+    corporate_actions: Mapped[list["CorporateAction"]] = relationship("CorporateAction", back_populates="security")
+    mf_navs: Mapped[list["MutualFundNAV"]] = relationship("MutualFundNAV", back_populates="security")
+
+    __table_args__ = (
+        Index("ix_securities_symbol_exchange", "symbol", "exchange"),
+        Index("ix_securities_isin", "isin"),
+    )
+
+
+class Price(Base):
+    """Historical price data model."""
+    __tablename__ = "prices"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    adj_close: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    volume: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source: Mapped[str] = mapped_column(String(50), default="yahoo")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    security: Mapped["Security"] = relationship("Security", back_populates="prices")
+
+    __table_args__ = (
+        UniqueConstraint("security_id", "date", "source", name="uq_security_date_source"),
+        Index("ix_prices_security_date", "security_id", "date"),
+        Index("ix_prices_date", "date"),
+    )
+
+
+# Tax and Trade Models
+class TaxLot(Base):
+    """Tax lot for tracking cost basis."""
+    __tablename__ = "tax_lots"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False)
+    acquisition_date: Mapped[date] = mapped_column(Date, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    remaining_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    cost_per_share: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    total_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    grandfathered_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    source: Mapped[str] = mapped_column(String(50), default="manual")  # manual, import, broker_sync
+    source_trade_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    is_closed: Mapped[bool] = mapped_column(Boolean, default=False)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="tax_lots")
+    security: Mapped["Security"] = relationship("Security", back_populates="tax_lots")
+
+    __table_args__ = (
+        Index("ix_tax_lots_portfolio_security", "portfolio_id", "security_id"),
+        Index("ix_tax_lots_acquisition_date", "acquisition_date"),
+    )
+
+
+class Trade(Base):
+    """Trade execution record."""
+    __tablename__ = "trades"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False)
+    trade_type: Mapped[TradeType] = mapped_column(Enum(TradeType), nullable=False)
+    order_type: Mapped[OrderType] = mapped_column(Enum(OrderType), default=OrderType.MARKET)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    total_value: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    brokerage: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
+    stt: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
+    other_charges: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
+    total_charges: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
+    net_value: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    settlement_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    broker: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    broker_order_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    exchange: Mapped[Optional[Exchange]] = mapped_column(Enum(Exchange), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="trades")
+    security: Mapped["Security"] = relationship("Security", back_populates="trades")
+
+    __table_args__ = (
+        Index("ix_trades_portfolio_date", "portfolio_id", "trade_date"),
+        Index("ix_trades_security_date", "security_id", "trade_date"),
+    )
+
+
+# Optimization Models
+class OptimizationJob(Base):
+    """Portfolio optimization job."""
+    __tablename__ = "optimization_jobs"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    status: Mapped[OptimizationStatus] = mapped_column(Enum(OptimizationStatus), default=OptimizationStatus.PENDING)
+    method: Mapped[str] = mapped_column(String(50), default="mps")  # mps, mean_variance, risk_parity
+    risk_aversion: Mapped[float] = mapped_column(Float, default=2.0)
+    constraints: Mapped[dict] = mapped_column(JSONB, default=dict)
+    mps_params: Mapped[dict] = mapped_column(JSONB, default=dict)
+    result: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="optimization_jobs")
+
+    __table_args__ = (
+        Index("ix_optimization_jobs_portfolio", "portfolio_id"),
+        Index("ix_optimization_jobs_status", "status"),
+    )
+
+
+# Market Data Models
+class MutualFundNAV(Base):
+    """Mutual fund NAV data."""
+    __tablename__ = "mutual_fund_navs"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    nav: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    repurchase_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    sale_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    source: Mapped[str] = mapped_column(String(50), default="amfi")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    security: Mapped["Security"] = relationship("Security", back_populates="mf_navs")
+
+    __table_args__ = (
+        UniqueConstraint("security_id", "date", name="uq_mf_nav_security_date"),
+        Index("ix_mf_navs_security_date", "security_id", "date"),
+    )
+
+
+class FIIDIIFlow(Base):
+    """FII/DII market flow data."""
+    __tablename__ = "fii_dii_flows"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    date: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
+    fii_buy: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    fii_sell: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    fii_net: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    dii_buy: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    dii_sell: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    dii_net: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), default="nsdl")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_fii_dii_flows_date", "date"),
+    )
+
+
+class CorporateAction(Base):
+    """Corporate action events."""
+    __tablename__ = "corporate_actions"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
+    action_type: Mapped[CorporateActionType] = mapped_column(Enum(CorporateActionType), nullable=False)
+    ex_date: Mapped[date] = mapped_column(Date, nullable=False)
+    record_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    ratio_numerator: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)  # For splits/bonus
+    ratio_denominator: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)  # For dividends
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_processed: Mapped[bool] = mapped_column(Boolean, default=False)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    security: Mapped["Security"] = relationship("Security", back_populates="corporate_actions")
+
+    __table_args__ = (
+        Index("ix_corporate_actions_security_date", "security_id", "ex_date"),
+        Index("ix_corporate_actions_ex_date", "ex_date"),
+    )
+
+
+# Mobile and Notification Models
+class DeviceToken(Base):
+    """Mobile device push notification tokens."""
+    __tablename__ = "device_tokens"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    token: Mapped[str] = mapped_column(String(512), nullable=False)
+    platform: Mapped[DevicePlatform] = mapped_column(Enum(DevicePlatform), nullable=False)
+    device_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    device_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    app_version: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="device_tokens")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "token", name="uq_user_token"),
+        Index("ix_device_tokens_user", "user_id"),
+        Index("ix_device_tokens_token", "token"),
+    )
+
+
+class MarketRegimeState(Base):
+    """Market regime detection state."""
+    __tablename__ = "market_regime_states"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    date: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
+    regime: Mapped[MarketRegime] = mapped_column(Enum(MarketRegime), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    volatility: Mapped[float] = mapped_column(Float, nullable=True)
+    trend_strength: Mapped[float] = mapped_column(Float, nullable=True)
+    features: Mapped[dict] = mapped_column(JSONB, default=dict)
+    model_version: Mapped[str] = mapped_column(String(50), default="v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_market_regime_date", "date"),
+    )
+
+
+class FactorExposure(Base):
+    """Factor exposure data for securities."""
+    __tablename__ = "factor_exposures"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    market_beta: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    size_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    value_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    momentum_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    quality_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    volatility_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    liquidity_factor: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sector_exposure: Mapped[dict] = mapped_column(JSONB, default=dict)
+    r_squared: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    model_version: Mapped[str] = mapped_column(String(50), default="v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("security_id", "date", "model_version", name="uq_factor_exposure"),
+        Index("ix_factor_exposures_security_date", "security_id", "date"),
+    )
