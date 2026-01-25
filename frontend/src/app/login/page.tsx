@@ -1,11 +1,17 @@
 'use client';
 
 import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { TrendingUp, Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
+
 export default function LoginPage() {
+  const searchParams = useSearchParams();
+  const redirectUrl = searchParams.get('redirect') || '/';
+
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
@@ -16,16 +22,23 @@ export default function LoginPage() {
   });
   const [error, setError] = useState('');
 
-  const setAuthCookie = (userId: string) => {
-    // Create a mock JWT token for development (expires in 24 hours)
-    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-    const exp = Math.floor(Date.now() / 1000) + 86400; // 24 hours from now
-    const payload = btoa(JSON.stringify({ sub: userId, exp }));
-    const mockToken = `${header}.${payload}.mock_signature`;
+  const setAuthTokens = (accessToken: string, refreshToken: string, user: any) => {
+    // Store tokens in localStorage for API calls
+    localStorage.setItem('access_token', accessToken);
+    localStorage.setItem('refresh_token', refreshToken);
+    localStorage.setItem('user', JSON.stringify(user));
+    localStorage.setItem('isAuthenticated', 'true');
 
-    // Set cookies that middleware expects
-    document.cookie = `tensor_access_token=${mockToken}; path=/; max-age=86400; SameSite=Lax`;
-    document.cookie = `tensor_refresh_token=${mockToken}; path=/; max-age=604800; SameSite=Lax`;
+    // Set cookies for middleware (extract exp from token)
+    try {
+      const payload = JSON.parse(atob(accessToken.split('.')[1]));
+      const maxAge = payload.exp ? payload.exp - Math.floor(Date.now() / 1000) : 86400;
+      document.cookie = `tensor_access_token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax`;
+      document.cookie = `tensor_refresh_token=${refreshToken}; path=/; max-age=604800; SameSite=Lax`;
+    } catch {
+      document.cookie = `tensor_access_token=${accessToken}; path=/; max-age=86400; SameSite=Lax`;
+      document.cookie = `tensor_refresh_token=${refreshToken}; path=/; max-age=604800; SameSite=Lax`;
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -34,46 +47,87 @@ export default function LoginPage() {
     setError('');
 
     try {
-      // Simulate login delay
-      await new Promise(resolve => setTimeout(resolve, 500));
+      if (isSignUp) {
+        // Register new user
+        const registerResponse = await fetch(`${API_BASE_URL}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: formData.email,
+            password: formData.password,
+            full_name: formData.name,
+          }),
+        });
 
-      // Store user in localStorage
-      const user = {
-        id: '1',
-        email: formData.email,
-        name: formData.name || formData.email.split('@')[0],
-      };
-      localStorage.setItem('user', JSON.stringify(user));
-      localStorage.setItem('isAuthenticated', 'true');
+        if (!registerResponse.ok) {
+          const errorData = await registerResponse.json();
+          throw new Error(errorData.detail || 'Registration failed');
+        }
 
-      // Set auth cookies for middleware
-      setAuthCookie(user.id);
+        const data = await registerResponse.json();
+        setAuthTokens(data.access_token, data.refresh_token, data.user);
+        window.location.href = redirectUrl;
+      } else {
+        // Login existing user
+        const loginResponse = await fetch(`${API_BASE_URL}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            username: formData.email,
+            password: formData.password,
+          }),
+        });
 
-      // Navigate to dashboard
-      window.location.href = '/';
-    } catch (err) {
-      setError('Invalid credentials. Please try again.');
+        if (!loginResponse.ok) {
+          const errorData = await loginResponse.json();
+          throw new Error(errorData.detail || 'Invalid credentials');
+        }
+
+        const data = await loginResponse.json();
+
+        // Fetch user info
+        const userResponse = await fetch(`${API_BASE_URL}/auth/me`, {
+          headers: { 'Authorization': `Bearer ${data.access_token}` },
+        });
+        const user = userResponse.ok ? await userResponse.json() : { email: formData.email };
+
+        setAuthTokens(data.access_token, data.refresh_token, user);
+        window.location.href = redirectUrl;
+      }
+    } catch (err: any) {
+      setError(err.message || 'Authentication failed. Please try again.');
       setIsLoading(false);
     }
   };
 
-  const handleDemoLogin = () => {
+  const handleDemoLogin = async () => {
     setIsLoading(true);
+    setError('');
 
-    // Store demo user in localStorage
-    const user = {
-      id: 'demo',
-      email: 'demo@tensorportfolio.com',
-      name: 'Demo User',
-    };
-    localStorage.setItem('user', JSON.stringify(user));
-    localStorage.setItem('isAuthenticated', 'true');
+    try {
+      // Login with test account
+      const loginResponse = await fetch(`${API_BASE_URL}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          username: 'test@example.com',
+          password: 'TestPass123',
+        }),
+      });
 
-    // Set auth cookies for middleware
-    setAuthCookie(user.id);
+      if (!loginResponse.ok) {
+        throw new Error('Demo account not available');
+      }
 
-    // Navigate to dashboard
-    window.location.href = '/';
+      const data = await loginResponse.json();
+      const user = { email: 'test@example.com', full_name: 'Test User' };
+
+      setAuthTokens(data.access_token, data.refresh_token, user);
+      window.location.href = redirectUrl;
+    } catch (err: any) {
+      setError(err.message || 'Demo login failed');
+      setIsLoading(false);
+    }
   };
 
   return (

@@ -12,8 +12,9 @@ import type { NextRequest } from 'next/server';
 // Configuration
 // =============================================================================
 
-// Routes that require authentication
+// Routes that require authentication (including home page)
 const PROTECTED_ROUTES = [
+  '/',
   '/dashboard',
   '/portfolio',
   '/optimize',
@@ -21,6 +22,8 @@ const PROTECTED_ROUTES = [
   '/tax',
   '/settings',
   '/reports',
+  '/risk',
+  '/notifications',
 ];
 
 // Routes that should redirect to dashboard if already authenticated
@@ -44,7 +47,14 @@ const REFRESH_TOKEN_COOKIE = 'tensor_refresh_token';
  * Check if the path matches any of the route patterns
  */
 function matchesRoute(path: string, routes: string[]): boolean {
-  return routes.some((route) => path.startsWith(route));
+  return routes.some((route) => {
+    // Exact match for root path
+    if (route === '/') {
+      return path === '/';
+    }
+    // Prefix match for other routes
+    return path.startsWith(route);
+  });
 }
 
 /**

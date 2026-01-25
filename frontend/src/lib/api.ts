@@ -32,9 +32,22 @@ axiosInstance.interceptors.response.use(
     if (error.response?.status === 401) {
       // Clear tokens and redirect to login
       if (typeof window !== 'undefined') {
+        // Clear localStorage
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
-        window.location.href = '/login';
+        localStorage.removeItem('user');
+        localStorage.removeItem('isAuthenticated');
+
+        // Clear cookies
+        document.cookie = 'tensor_access_token=; path=/; max-age=0';
+        document.cookie = 'tensor_refresh_token=; path=/; max-age=0';
+
+        // Redirect to login with current path
+        const currentPath = window.location.pathname;
+        const loginUrl = currentPath !== '/login'
+          ? `/login?redirect=${encodeURIComponent(currentPath)}`
+          : '/login';
+        window.location.href = loginUrl;
       }
     }
     return Promise.reject(error);
