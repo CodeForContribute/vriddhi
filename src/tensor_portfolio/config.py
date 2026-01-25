@@ -145,7 +145,10 @@ class SecuritySettings(BaseSettings):
     encryption_key: SecretStr = SecretStr("your-32-byte-encryption-key-here!")
 
     # CORS settings
-    allowed_origins: list[str] = ["http://localhost:3000"]
+    allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
     allowed_methods: list[str] = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allowed_headers: list[str] = ["*"]
 

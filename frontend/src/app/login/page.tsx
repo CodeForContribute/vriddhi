@@ -1,7 +1,6 @@
 'use client';
 
-import { useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useState, useEffect } from 'react';
 import { TrendingUp, Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -9,9 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
 
 export default function LoginPage() {
-  const searchParams = useSearchParams();
-  const redirectUrl = searchParams.get('redirect') || '/';
-
+  const [redirectUrl, setRedirectUrl] = useState('/');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
@@ -21,6 +18,15 @@ export default function LoginPage() {
     name: '',
   });
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    // Get redirect URL from query params on client side
+    const params = new URLSearchParams(window.location.search);
+    const redirect = params.get('redirect');
+    if (redirect) {
+      setRedirectUrl(redirect);
+    }
+  }, []);
 
   const setAuthTokens = (accessToken: string, refreshToken: string, user: any) => {
     // Store tokens in localStorage for API calls
