@@ -1,0 +1,431 @@
+# Tensor Portfolio - Render Blueprint Configuration
+# https://docs.render.com/blueprint-spec
+#
+# Deploy all services at once using Render Blueprints:
+# 1. Go to https://dashboard.render.com/blueprints
+# 2. Click "New Blueprint Instance"
+# 3. Connect this repository
+# 4. Render will create all services defined below
+#
+# Estimated monthly cost (Starter plans): ~$45/mo
+# - PostgreSQL: $7, Redis: $10, API: $7, Worker: $7, Beat: $7, Frontend: $7
+
+version: "1"
+
+# ==============================================================================
+# SERVICES
+# ==============================================================================
+services:
+  # ----------------------------------------------------------------------------
+  # Backend API (FastAPI)
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: tensor-portfolio-api
+    runtime: python
+    region: oregon  # Change to your preferred region
+    plan: starter   # Use 'standard' for production
+    branch: develop # Change to 'main' for production
+
+    # Build configuration
+    buildCommand: |
+      pip install --upgrade pip hatchling
+      pip install -e .
+      alembic upgrade head
+
+    # Start command
+    startCommand: uvicorn tensor_portfolio.api.main:app --host 0.0.0.0 --port $PORT
+
+    # Health check
+    healthCheckPath: /health
+
+    # Auto-deploy on push
+    autoDeploy: true
+
+    # Environment variables
+    envVars:
+      # Application settings
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: WARNING
+      - key: BASE_URL
+        sync: false  # Set manually to the API URL after first deploy
+
+      # Database connection (from managed database)
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: connectionString
+      - key: DB_HOST
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: port
+      - key: DB_USER
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: password
+      - key: DB_NAME
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: database
+      - key: DB_SSL_MODE
+        value: require
+
+      # Redis connection (from managed Redis)
+      - key: REDIS_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: port
+      - key: REDIS_PASSWORD
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: password
+      - key: REDIS_SSL
+        value: "true"
+
+      # Celery configuration (using Redis)
+      - key: CELERY_BROKER_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+
+      # Security - Auto-generate secrets
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: SECURITY_ENCRYPTION_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "15"
+      - key: JWT_REFRESH_TOKEN_EXPIRE_DAYS
+        value: "7"
+
+      # CORS - Update after frontend deploys
+      - key: SECURITY_ALLOWED_ORIGINS
+        sync: false  # Set to your frontend URL(s), comma-separated
+
+      # Market settings
+      - key: MARKET_TIMEZONE
+        value: Asia/Kolkata
+
+      # Python settings
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+
+  # ----------------------------------------------------------------------------
+  # Celery Worker (Background Tasks)
+  # ----------------------------------------------------------------------------
+  - type: worker
+    name: tensor-portfolio-worker
+    runtime: python
+    region: oregon
+    plan: starter
+    branch: develop
+
+    # Build configuration
+    buildCommand: |
+      pip install --upgrade pip hatchling
+      pip install -e .
+
+    # Start command - consume from all queues
+    startCommand: celery -A tensor_portfolio.workers.celery_app worker --loglevel=info --concurrency=2 -Q default,optimization,data_sync,notifications
+
+    # Auto-deploy on push
+    autoDeploy: true
+
+    # Environment variables (same as API)
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+
+      # Database
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: connectionString
+      - key: DB_HOST
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: port
+      - key: DB_USER
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: password
+      - key: DB_NAME
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: database
+      - key: DB_SSL_MODE
+        value: require
+
+      # Redis
+      - key: REDIS_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: port
+      - key: REDIS_PASSWORD
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: password
+      - key: REDIS_SSL
+        value: "true"
+
+      # Celery
+      - key: CELERY_BROKER_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+
+      # Security (must match API)
+      - key: JWT_SECRET_KEY
+        fromService:
+          name: tensor-portfolio-api
+          type: web
+          envVarKey: JWT_SECRET_KEY
+      - key: SECURITY_ENCRYPTION_KEY
+        fromService:
+          name: tensor-portfolio-api
+          type: web
+          envVarKey: SECURITY_ENCRYPTION_KEY
+
+      # Market settings
+      - key: MARKET_TIMEZONE
+        value: Asia/Kolkata
+
+      # Python settings
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+
+  # ----------------------------------------------------------------------------
+  # Celery Beat (Scheduled Tasks)
+  # ----------------------------------------------------------------------------
+  - type: worker
+    name: tensor-portfolio-beat
+    runtime: python
+    region: oregon
+    plan: starter
+    branch: develop
+
+    # Build configuration
+    buildCommand: |
+      pip install --upgrade pip hatchling
+      pip install -e .
+
+    # Start command - beat scheduler
+    startCommand: celery -A tensor_portfolio.workers.celery_app beat --loglevel=info
+
+    # Auto-deploy on push
+    autoDeploy: true
+
+    # Environment variables (same as worker)
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+
+      # Database
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: connectionString
+      - key: DB_HOST
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: port
+      - key: DB_USER
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: password
+      - key: DB_NAME
+        fromDatabase:
+          name: tensor-portfolio-db
+          property: database
+      - key: DB_SSL_MODE
+        value: require
+
+      # Redis
+      - key: REDIS_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: port
+      - key: REDIS_PASSWORD
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: password
+      - key: REDIS_SSL
+        value: "true"
+
+      # Celery
+      - key: CELERY_BROKER_URL
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          name: tensor-portfolio-redis
+          type: redis
+          property: connectionString
+
+      # Security (must match API)
+      - key: JWT_SECRET_KEY
+        fromService:
+          name: tensor-portfolio-api
+          type: web
+          envVarKey: JWT_SECRET_KEY
+      - key: SECURITY_ENCRYPTION_KEY
+        fromService:
+          name: tensor-portfolio-api
+          type: web
+          envVarKey: SECURITY_ENCRYPTION_KEY
+
+      # Market settings
+      - key: MARKET_TIMEZONE
+        value: Asia/Kolkata
+
+      # Python settings
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+
+  # ----------------------------------------------------------------------------
+  # Frontend (Next.js)
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: tensor-portfolio-frontend
+    runtime: node
+    region: oregon
+    plan: starter
+    branch: develop
+    rootDir: frontend
+
+    # Build configuration
+    buildCommand: npm ci && npm run build
+
+    # Start command
+    startCommand: npm start
+
+    # Auto-deploy on push
+    autoDeploy: true
+
+    # Environment variables
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      # API URL - dynamically reference the API service
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          name: tensor-portfolio-api
+          type: web
+          property: url
+
+# ==============================================================================
+# DATABASES
+# ==============================================================================
+databases:
+  - name: tensor-portfolio-db
+    plan: starter      # Use 'standard' for production ($20/mo)
+    region: oregon
+    databaseName: tensor_portfolio
+    user: tensor_user
+    # Note: Render PostgreSQL doesn't include TimescaleDB extension
+    # If you need time-series optimization, consider Timescale Cloud
+
+# ==============================================================================
+# REDIS (Key-Value Store)
+# ==============================================================================
+redis:
+  - name: tensor-portfolio-redis
+    plan: starter      # Use 'standard' for production ($20/mo)
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+    # ipAllowList: []  # Uncomment and configure for IP restrictions
