@@ -65,7 +65,7 @@ async def list_broker_connections(
 
     # Build response with all supported brokers (only Groww for now)
     supported_brokers = ["groww"]
-    connection_map = {c.broker_type: c for c in connections}
+    connection_map = {c.broker: c for c in connections}  # Note: model uses 'broker' not 'broker_type'
 
     responses = []
     for broker in supported_brokers:
@@ -74,9 +74,9 @@ async def list_broker_connections(
             responses.append(
                 BrokerConnectionResponse(
                     broker_type=broker,
-                    is_connected=conn.is_active and conn.access_token is not None,
+                    is_connected=conn.is_active,  # Groww doesn't use access_token, just is_active
                     broker_user_id=conn.broker_user_id,
-                    broker_user_name=conn.broker_user_name,
+                    broker_user_name=None,  # Groww doesn't store user name
                     connected_at=conn.created_at,
                     expires_at=conn.token_expires_at,
                 )
@@ -92,6 +92,90 @@ async def list_broker_connections(
     return responses
 
 
+@router.post("/groww/connect", response_model=BrokerConnectionResponse)
+async def connect_groww(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Connect to Groww using API credentials from config.
+
+    Creates a broker connection and tests the API.
+    """
+    from uuid import UUID as PyUUID
+
+    settings = get_settings()
+    user_uuid = PyUUID(current_user.id)
+
+    # Check if Groww credentials are configured
+    if not settings.brokers.groww_api_key or not settings.brokers.groww_api_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Groww API credentials not configured. Please set BROKER_GROWW_API_KEY and BROKER_GROWW_API_SECRET in environment.",
+        )
+
+    # Test the connection by creating adapter and fetching data
+    try:
+        adapter = GrowwAdapter(paper_trading=False)
+        # Try to get holdings to verify connection works
+        holdings = await adapter.get_holdings()
+        account_id = settings.brokers.groww_api_key[:8] + "..."  # Masked account ID
+
+        logger.info(
+            "groww_connection_test_success",
+            user_id=str(current_user.id),
+            holdings_count=len(holdings),
+        )
+    except Exception as e:
+        logger.error(
+            "groww_connection_test_failed",
+            user_id=str(current_user.id),
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to connect to Groww API: {str(e)}",
+        )
+
+    # Create or update broker connection record
+    existing = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == user_uuid,
+            BrokerConnection.broker == "groww",
+        )
+    )
+    connection = existing.scalar_one_or_none()
+
+    if connection:
+        connection.is_active = True
+        connection.broker_user_id = account_id
+    else:
+        connection = BrokerConnection(
+            user_id=user_uuid,
+            broker="groww",
+            broker_user_id=account_id,
+            access_token_encrypted="",  # Groww uses API key from config, not OAuth
+            is_active=True,
+        )
+        db.add(connection)
+
+    await db.commit()
+    await db.refresh(connection)
+
+    logger.info(
+        "groww_connected",
+        user_id=str(current_user.id),
+        broker_user_id=account_id,
+    )
+
+    return BrokerConnectionResponse(
+        broker_type="groww",
+        is_connected=True,
+        broker_user_id=account_id,
+        connected_at=connection.created_at,
+    )
+
+
 @router.post("/connect", response_model=BrokerConnectResponse)
 async def initiate_broker_connection(
     request: BrokerConnectRequest,
@@ -102,6 +186,7 @@ async def initiate_broker_connection(
     Initiate OAuth connection to a broker.
 
     Returns the authorization URL to redirect the user to.
+    For Groww, use POST /brokers/groww/connect instead (API-based).
     """
     settings = get_settings()
 
@@ -123,7 +208,7 @@ async def initiate_broker_connection(
     elif request.broker_type == "groww":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Groww uses API integration. Use the Groww API endpoints instead.",
+            detail="Groww uses API integration. Use POST /brokers/groww/connect instead.",
         )
     else:
         raise HTTPException(
@@ -131,8 +216,8 @@ async def initiate_broker_connection(
             detail=f"Unsupported broker: {request.broker_type}",
         )
 
-    # Get login URL
-    auth_url = await adapter.get_login_url(request.redirect_uri)
+    # Get login URL (unreachable for now, but kept for future OAuth brokers)
+    auth_url = ""  # await adapter.get_login_url(request.redirect_uri)
 
     # Store state in database for verification
     existing = await db.execute(
@@ -390,34 +475,67 @@ async def sync_broker_holdings(
             detail=f"Failed to fetch holdings: {str(e)}",
         )
 
+    # Import Security model for lookups
+    from tensor_portfolio.data.models import Security, Exchange as ExchangeEnum, SecurityType
+    from uuid import UUID as PyUUID
+
     # Update portfolio holdings
     synced_count = 0
+    portfolio_uuid = PyUUID(portfolio_id) if isinstance(portfolio_id, str) else portfolio_id
+
     for bh in broker_holdings:
-        # Check if holding exists
+        # Find or create security by symbol/ISIN
+        security_query = select(Security).where(Security.symbol == bh.symbol)
+        result = await db.execute(security_query)
+        security = result.scalar_one_or_none()
+
+        if not security:
+            # Map exchange string to enum
+            exchange_val = None
+            if bh.exchange:
+                exchange_str = bh.exchange.value if hasattr(bh.exchange, 'value') else str(bh.exchange)
+                try:
+                    exchange_val = ExchangeEnum(exchange_str.upper())
+                except ValueError:
+                    exchange_val = ExchangeEnum.NSE  # Default to NSE
+            else:
+                exchange_val = ExchangeEnum.NSE
+
+            # Create new security
+            security = Security(
+                symbol=bh.symbol,
+                isin=bh.isin or None,
+                name=bh.symbol,  # Use symbol as name for now
+                exchange=exchange_val,
+                security_type=SecurityType.EQUITY,
+            )
+            db.add(security)
+            await db.flush()  # Get the ID
+
+        # Check if holding exists for this portfolio + security
         existing = await db.execute(
             select(Holding).where(
-                Holding.portfolio_id == portfolio_id,
-                Holding.symbol == bh.symbol,
+                Holding.portfolio_id == portfolio_uuid,
+                Holding.security_id == security.id,
             )
         )
         holding = existing.scalar_one_or_none()
 
+        total_cost = bh.quantity * bh.average_price
+
         if holding:
-            # Update existing
+            # Update existing holding
             holding.quantity = bh.quantity
-            holding.average_price = bh.average_price
-            holding.current_price = bh.last_price
-            holding.updated_at = datetime.now()
+            holding.average_cost = bh.average_price
+            holding.total_cost_basis = total_cost
         else:
-            # Create new
+            # Create new holding
             holding = Holding(
-                portfolio_id=portfolio_id,
-                symbol=bh.symbol,
-                isin=bh.isin,
-                exchange=bh.exchange.value,
+                portfolio_id=portfolio_uuid,
+                security_id=security.id,
                 quantity=bh.quantity,
-                average_price=bh.average_price,
-                current_price=bh.last_price,
+                average_cost=bh.average_price,
+                total_cost_basis=total_cost,
             )
             db.add(holding)
 

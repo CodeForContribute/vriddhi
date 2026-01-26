@@ -137,15 +137,22 @@ export const api = {
 
   // Brokers
   brokers: {
-    list: () => axiosInstance.get('/brokers/connections'),
-    connect: (broker: string, redirectUrl?: string) =>
-      axiosInstance.post('/brokers/connect', { broker, redirect_url: redirectUrl }),
+    list: () => axiosInstance.get('/brokers/'),
+    connect: (broker: string, redirectUrl?: string) => {
+      // Groww uses API-based connection, not OAuth
+      if (broker === 'groww') {
+        return axiosInstance.post('/brokers/groww/connect');
+      }
+      return axiosInstance.post('/brokers/connect', { broker_type: broker, redirect_uri: redirectUrl });
+    },
     callback: (broker: string, code: string, state: string) =>
-      axiosInstance.post('/brokers/callback', { broker, code, state }),
-    disconnect: (connectionId: string) =>
-      axiosInstance.delete(`/brokers/connections/${connectionId}`),
-    syncHoldings: (connectionId: string, portfolioId: string) =>
-      axiosInstance.post(`/brokers/sync/${connectionId}`, { portfolio_id: portfolioId }),
+      axiosInstance.post('/brokers/callback', { broker_type: broker, auth_code: code, state }),
+    disconnect: (broker: string) =>
+      axiosInstance.delete(`/brokers/${broker}`),
+    syncHoldings: (broker: string, portfolioId: string) =>
+      axiosInstance.post(`/brokers/${broker}/sync/${portfolioId}`),
+    getHoldings: (broker: string) =>
+      axiosInstance.get(`/brokers/${broker}/holdings`),
   },
 
   // Imports
@@ -201,6 +208,132 @@ export const api = {
 
   // Health check
   health: () => axiosInstance.get('/health'),
+
+  // Helper methods for components
+  getPortfolio: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/portfolio/${portfolioId}`);
+    return response.data;
+  },
+
+  getPortfolioPerformance: async (portfolioId: string, period: string = '1M') => {
+    const response = await axiosInstance.get(`/portfolio/${portfolioId}/performance`, {
+      params: { period },
+    });
+    return response.data;
+  },
+
+  getPortfolioRisk: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/risk/metrics/${portfolioId}`);
+    return response.data;
+  },
+
+  quickSync: async (portfolioId: string) => {
+    const response = await axiosInstance.post(`/sync/quick/${portfolioId}`);
+    return response.data;
+  },
+
+  fullSync: async (portfolioId: string, force: boolean = false) => {
+    const response = await axiosInstance.post(`/sync/full/${portfolioId}?force=${force}`);
+    return response.data;
+  },
+
+  getSyncStatus: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/sync/status/${portfolioId}`);
+    return response.data;
+  },
+
+  getSyncResult: async (syncId: string) => {
+    const response = await axiosInstance.get(`/sync/result/${syncId}`);
+    return response.data;
+  },
+
+  getSyncProgress: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/sync/progress/${portfolioId}`);
+    return response.data;
+  },
+
+  getSyncHistory: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/sync/history/${portfolioId}`);
+    return response.data;
+  },
+
+  getCurrentRegime: async () => {
+    const response = await axiosInstance.get('/risk/regime');
+    return response.data;
+  },
+
+  getFactorExposures: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/risk/factors/${portfolioId}`);
+    return response.data;
+  },
+
+  getStressTests: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/risk/stress-tests/${portfolioId}`);
+    return response.data;
+  },
+
+  getUnrealizedGains: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/tax/unrealized-gains/${portfolioId}`);
+    return response.data;
+  },
+
+  getTaxLots: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/tax/lots/${portfolioId}`);
+    return response.data;
+  },
+
+  getHarvestingOpportunities: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/tax/harvesting/${portfolioId}`);
+    return response.data;
+  },
+
+  getNearLTCG: async (portfolioId: string) => {
+    const response = await axiosInstance.get(`/tax/near-ltcg/${portfolioId}`);
+    return response.data;
+  },
+
+  downloadScheduleCG: async (portfolioId: string, year: number) => {
+    const response = await axiosInstance.get(`/tax/schedule-cg/${portfolioId}`, {
+      params: { fiscal_year: year },
+      responseType: 'blob',
+    });
+    return response.data;
+  },
+
+  getNotifications: async (page: number = 1, pageSize: number = 20) => {
+    const response = await axiosInstance.get('/notifications/', {
+      params: { page, page_size: pageSize },
+    });
+    return response.data;
+  },
+
+  markNotificationsRead: async (ids: string[]) => {
+    const response = await axiosInstance.post('/notifications/mark-read', {
+      notification_ids: ids,
+    });
+    return response.data;
+  },
+
+  startOptimization: async (portfolioId: string, params: any) => {
+    const response = await axiosInstance.post('/optimize/', {
+      portfolio_id: portfolioId,
+      risk_aversion: params.risk_profile === 'conservative' ? 4 : params.risk_profile === 'aggressive' ? 1 : 2,
+      tax_aware: params.tax_aware ?? true,
+      regime_aware: params.regime_aware ?? true,
+      ...params,
+    });
+    return response.data;
+  },
+
+  getOptimizationStatus: async (jobId: string) => {
+    const response = await axiosInstance.get(`/optimize/${jobId}`);
+    return response.data;
+  },
+
+  getAlerts: async () => {
+    const response = await axiosInstance.get('/alerts/');
+    return response.data;
+  },
 };
 
 export default api;

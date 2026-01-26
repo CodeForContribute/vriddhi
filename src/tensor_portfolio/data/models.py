@@ -29,6 +29,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -108,6 +109,29 @@ class MarketRegime(str, enum.Enum):
     LOW_VOLATILITY = "low_volatility"
 
 
+class NotificationCategory(str, enum.Enum):
+    """Notification category types (matches migration enum)."""
+    PORTFOLIO_ALERTS = "portfolio_alerts"
+    TAX_NOTIFICATIONS = "tax_notifications"
+    MARKET_UPDATES = "market_updates"
+    PRICE_ALERTS = "price_alerts"
+    RISK_ALERTS = "risk_alerts"
+    SECURITY = "security"
+    SYSTEM = "system"
+
+
+class NotificationPriority(str, enum.Enum):
+    """Notification priority levels."""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    URGENT = "urgent"
+
+
+# Alias for backwards compatibility with routes
+NotificationType = NotificationCategory
+
+
 # User and Authentication Models
 class User(Base):
     """User account model."""
@@ -137,23 +161,23 @@ class User(Base):
     portfolios: Mapped[list["Portfolio"]] = relationship("Portfolio", back_populates="user", cascade="all, delete-orphan")
     broker_connections: Mapped[list["BrokerConnection"]] = relationship("BrokerConnection", back_populates="user", cascade="all, delete-orphan")
     device_tokens: Mapped[list["DeviceToken"]] = relationship("DeviceToken", back_populates="user", cascade="all, delete-orphan")
+    notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
 
 
 class BrokerConnection(Base):
-    """User's broker connection for OAuth."""
+    """User's broker connection for OAuth or API-based auth."""
     __tablename__ = "broker_connections"
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     broker: Mapped[str] = mapped_column(String(50), nullable=False)  # zerodha, upstox, groww
-    broker_user_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    access_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    broker_user_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False, default="")  # Empty string for API-based auth
     refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    connected_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    metadata_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="broker_connections")
@@ -197,17 +221,13 @@ class Holding(Base):
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
-    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
-    average_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    average_cost: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
     total_cost_basis: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    current_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    unrealized_gain: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    unrealized_gain_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
-    last_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    last_price_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    current_weight: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 6), nullable=True)
+    target_weight: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 6), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     # Relationships
     portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="holdings")
@@ -231,13 +251,20 @@ class Security(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType), nullable=False, default=SecurityType.EQUITY)
     exchange: Mapped[Optional[Exchange]] = mapped_column(Enum(Exchange), nullable=True)
+    amfi_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    fund_house: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    fund_category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     sector: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     industry: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    market_cap: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2), nullable=True)
+    market_cap_category: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    lot_size: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    tick_size: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False, default=Decimal("0.05"))
+    is_fo_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    metadata_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    listing_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    delisting_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     # Relationships
     holdings: Mapped[list["Holding"]] = relationship("Holding", back_populates="security")
@@ -465,6 +492,39 @@ class DeviceToken(Base):
         UniqueConstraint("user_id", "token", name="uq_user_token"),
         Index("ix_device_tokens_user", "user_id"),
         Index("ix_device_tokens_token", "token"),
+    )
+
+
+class Notification(Base):
+    """User notification model (matches migration schema)."""
+    __tablename__ = "notifications"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    category: Mapped[NotificationCategory] = mapped_column(Enum(NotificationCategory, name="notificationcategory", create_constraint=False), nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), default="medium")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    action_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[Optional[dict]] = mapped_column("metadata", JSONB, nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="notifications")
+
+    # Compatibility property for routes using notification_type
+    @property
+    def notification_type(self) -> NotificationCategory:
+        return self.category
+
+    __table_args__ = (
+        Index("ix_notifications_user_id", "user_id"),
+        Index("ix_notifications_created_at", "created_at"),
+        Index("ix_notifications_user_unread", "user_id", "is_read"),
     )
 
 

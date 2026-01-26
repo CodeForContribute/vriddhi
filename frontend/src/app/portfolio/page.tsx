@@ -35,94 +35,6 @@ function Modal({ isOpen, onClose, title, children }: { isOpen: boolean; onClose:
   );
 }
 
-// Mock holdings data (same as in HoldingsTable)
-const mockHoldings = [
-  {
-    id: '1',
-    symbol: 'RELIANCE',
-    name: 'Reliance Industries Ltd',
-    quantity: 50,
-    average_price: 2400,
-    current_price: 2875,
-    invested_value: 120000,
-    current_value: 143750,
-    unrealized_pnl: 23750,
-    unrealized_pnl_percent: 19.79,
-    weight: 0.056,
-    day_change: 1250,
-    day_change_percent: 0.88,
-    is_ltcg_eligible: true,
-    holding_days: 456,
-  },
-  {
-    id: '2',
-    symbol: 'TCS',
-    name: 'Tata Consultancy Services Ltd',
-    quantity: 30,
-    average_price: 3200,
-    current_price: 3950,
-    invested_value: 96000,
-    current_value: 118500,
-    unrealized_pnl: 22500,
-    unrealized_pnl_percent: 23.44,
-    weight: 0.047,
-    day_change: -890,
-    day_change_percent: -0.75,
-    is_ltcg_eligible: true,
-    holding_days: 380,
-  },
-  {
-    id: '3',
-    symbol: 'HDFCBANK',
-    name: 'HDFC Bank Ltd',
-    quantity: 100,
-    average_price: 1580,
-    current_price: 1720,
-    invested_value: 158000,
-    current_value: 172000,
-    unrealized_pnl: 14000,
-    unrealized_pnl_percent: 8.86,
-    weight: 0.068,
-    day_change: 2100,
-    day_change_percent: 1.24,
-    is_ltcg_eligible: true,
-    holding_days: 520,
-  },
-  {
-    id: '4',
-    symbol: 'INFY',
-    name: 'Infosys Ltd',
-    quantity: 80,
-    average_price: 1450,
-    current_price: 1620,
-    invested_value: 116000,
-    current_value: 129600,
-    unrealized_pnl: 13600,
-    unrealized_pnl_percent: 11.72,
-    weight: 0.051,
-    day_change: 640,
-    day_change_percent: 0.50,
-    is_ltcg_eligible: false,
-    holding_days: 180,
-  },
-  {
-    id: '5',
-    symbol: 'ICICIBANK',
-    name: 'ICICI Bank Ltd',
-    quantity: 120,
-    average_price: 920,
-    current_price: 1085,
-    invested_value: 110400,
-    current_value: 130200,
-    unrealized_pnl: 19800,
-    unrealized_pnl_percent: 17.93,
-    weight: 0.051,
-    day_change: -360,
-    day_change_percent: -0.28,
-    is_ltcg_eligible: true,
-    holding_days: 400,
-  },
-];
 
 type TaxFilter = 'all' | 'ltcg' | 'stcg';
 type PnlFilter = 'all' | 'profit' | 'loss';
@@ -142,22 +54,36 @@ export default function PortfolioPage() {
 
   const periods = ['1M', '3M', '6M', '1Y', '3Y', '5Y', 'ALL'];
 
-  // Default portfolio ID for demo
-  const portfolioId = 'primary';
+  // Fetch user's portfolios first
+  const { data: portfolios, isLoading: portfoliosLoading } = useQuery({
+    queryKey: ['portfolios'],
+    queryFn: async () => {
+      const response = await api.portfolios.list();
+      return response.data;
+    },
+  });
+
+  // Get the first portfolio ID (or undefined if no portfolios)
+  const portfolioId = portfolios?.[0]?.id;
 
   const { data: portfolio, isLoading, refetch: refetchPortfolio } = useQuery({
-    queryKey: ['portfolio', 'primary'],
-    queryFn: () => api.getPortfolio('primary'),
+    queryKey: ['portfolio', portfolioId],
+    queryFn: () => api.getPortfolio(portfolioId!),
+    enabled: !!portfolioId,
   });
 
   const { data: performance, refetch: refetchPerformance } = useQuery({
-    queryKey: ['portfolio-performance', 'primary', selectedPeriod],
-    queryFn: () => api.getPortfolioPerformance('primary', selectedPeriod),
+    queryKey: ['portfolio-performance', portfolioId, selectedPeriod],
+    queryFn: () => api.getPortfolioPerformance(portfolioId!, selectedPeriod),
+    enabled: !!portfolioId,
   });
 
   // Sync mutation - handles the sync button click
   const syncMutation = useMutation({
     mutationFn: async () => {
+      if (!portfolioId) {
+        throw new Error('No portfolio found');
+      }
       // Try quick sync first for faster results
       try {
         return await api.quickSync(portfolioId);
@@ -198,30 +124,20 @@ export default function PortfolioPage() {
     },
     onError: (error) => {
       setIsSyncing(false);
-
-      // Still try to simulate a successful sync for demo purposes
-      simulateSyncForDemo();
+      handleSyncError();
     },
   });
 
-  // Simulate sync for demo mode when API is not available
-  const simulateSyncForDemo = useCallback(async () => {
-    setIsSyncing(true);
-
-    // Simulate network delay
-    await new Promise(resolve => setTimeout(resolve, 1500));
-
-    setIsSyncing(false);
-    setLastSyncTime(new Date());
-
-    // Refresh queries
+  // Handle sync error - still refresh data in case there are partial updates
+  const handleSyncError = useCallback(() => {
+    // Refresh queries anyway in case there are partial updates
     queryClient.invalidateQueries({ queryKey: ['portfolio'] });
     queryClient.invalidateQueries({ queryKey: ['portfolio-performance'] });
     queryClient.invalidateQueries({ queryKey: ['sync-status'] });
 
-    toast.success(
-      'Portfolio synced successfully',
-      'Updated 5 market prices. Day change: +Rs 12,450'
+    toast.error(
+      'Sync failed',
+      'Unable to sync portfolio. Please check your broker connection.'
     );
   }, [queryClient, toast]);
 
@@ -287,8 +203,8 @@ export default function PortfolioPage() {
     setTradesExecuted(false);
   };
 
-  // Use localStorage holdings if available, then API data, then mock data
-  const holdings = localHoldings || (portfolio?.holdings?.length > 0 ? portfolio.holdings : mockHoldings);
+  // Use localStorage holdings if available, then API data
+  const holdings = localHoldings || portfolio?.holdings || [];
 
   // Apply filters
   const filteredHoldings = holdings.filter((holding: any) => {
@@ -336,17 +252,42 @@ export default function PortfolioPage() {
     link.click();
   };
 
-  // Mock summary data
+  // Use API summary data or default to zeros
   const summary = portfolio?.summary || {
-    total_invested: 2100000,
-    current_value: 2547832,
-    total_pnl: 447832,
-    total_pnl_percent: 21.32,
-    day_change: 12450,
-    day_change_percent: 0.49,
-    realized_pnl_ytd: 85000,
-    cash_balance: 150000,
+    total_invested: 0,
+    current_value: 0,
+    total_pnl: 0,
+    total_pnl_percent: 0,
+    day_change: 0,
+    day_change_percent: 0,
+    realized_pnl_ytd: 0,
+    cash_balance: 0,
   };
+
+  // Show loading state while fetching portfolios
+  if (portfoliosLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  // Show message if no portfolios exist
+  if (!portfolioId) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 space-y-4">
+        <AlertCircle className="h-12 w-12 text-muted-foreground" />
+        <h2 className="text-xl font-semibold">No Portfolio Found</h2>
+        <p className="text-muted-foreground text-center max-w-md">
+          You don't have any portfolios yet. Connect your broker or import your holdings to get started.
+        </p>
+        <Button onClick={() => window.location.href = '/settings/brokers'}>
+          Connect Broker
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">

@@ -1,11 +1,13 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link2, Check, AlertCircle, ExternalLink, RefreshCw, Upload, FileText, X, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { api } from '@/lib/api';
 
 interface BrokerConfig {
   id: string;
@@ -18,7 +20,7 @@ interface BrokerConfig {
   accountId?: string;
 }
 
-const brokers: BrokerConfig[] = [
+const defaultBrokers: BrokerConfig[] = [
   {
     id: 'groww',
     name: 'Groww',
@@ -31,54 +33,111 @@ const brokers: BrokerConfig[] = [
 
 export default function BrokersPage() {
   const router = useRouter();
-  const [brokerList, setBrokerList] = useState(brokers);
+  const queryClient = useQueryClient();
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'processing' | 'success' | 'error'>('idle');
   const [uploadMessage, setUploadMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Fetch broker connections from API
+  const { data: connections, isLoading } = useQuery({
+    queryKey: ['broker-connections'],
+    queryFn: async () => {
+      const response = await api.brokers.list();
+      return response.data;
+    },
+  });
+
+  // Build broker list with real connection status
+  const brokerList = defaultBrokers.map(broker => {
+    const connection = connections?.find((c: any) => c.broker_type === broker.id);
+    if (connection?.is_connected) {
+      return {
+        ...broker,
+        status: 'connected' as const,
+        accountId: connection.broker_user_id,
+        lastSync: connection.connected_at,
+      };
+    }
+    return broker;
+  });
+
+  // Connect mutation
+  const connectMutation = useMutation({
+    mutationFn: async (brokerId: string) => {
+      if (brokerId === 'groww') {
+        const response = await api.brokers.connect('groww');
+        return response.data;
+      }
+      throw new Error('Unsupported broker');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['broker-connections'] });
+      setError(null);
+    },
+    onError: (err: any) => {
+      setError(err.response?.data?.detail || err.message || 'Connection failed');
+    },
+  });
+
+  // Disconnect mutation
+  const disconnectMutation = useMutation({
+    mutationFn: async (brokerId: string) => {
+      await api.brokers.disconnect(brokerId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['broker-connections'] });
+      setError(null);
+    },
+    onError: (err: any) => {
+      setError(err.response?.data?.detail || err.message || 'Disconnect failed');
+    },
+  });
+
   const handleConnect = async (brokerId: string) => {
     setConnecting(brokerId);
-
-    // Simulate connection process
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    setBrokerList(prev =>
-      prev.map(b =>
-        b.id === brokerId
-          ? {
-              ...b,
-              status: 'connected' as const,
-              lastSync: new Date().toISOString(),
-              accountId: 'DEMO' + Math.random().toString(36).substring(2, 8).toUpperCase(),
-            }
-          : b
-      )
-    );
-    setConnecting(null);
+    setError(null);
+    try {
+      await connectMutation.mutateAsync(brokerId);
+    } finally {
+      setConnecting(null);
+    }
   };
 
-  const handleDisconnect = (brokerId: string) => {
-    setBrokerList(prev =>
-      prev.map(b =>
-        b.id === brokerId
-          ? { ...b, status: 'disconnected' as const, lastSync: undefined, accountId: undefined }
-          : b
-      )
-    );
+  const handleDisconnect = async (brokerId: string) => {
+    setConnecting(brokerId);
+    setError(null);
+    try {
+      await disconnectMutation.mutateAsync(brokerId);
+    } finally {
+      setConnecting(null);
+    }
   };
 
   const handleSync = async (brokerId: string) => {
     setConnecting(brokerId);
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    setBrokerList(prev =>
-      prev.map(b =>
-        b.id === brokerId ? { ...b, lastSync: new Date().toISOString() } : b
-      )
-    );
-    setConnecting(null);
+    setError(null);
+    try {
+      // Get user's portfolio first
+      const portfoliosResponse = await api.portfolios.list();
+      const portfolios = portfoliosResponse.data;
+      if (portfolios.length === 0) {
+        setError('No portfolio found. Please create a portfolio first.');
+        return;
+      }
+      // Sync to first portfolio
+      await api.brokers.syncHoldings(brokerId, portfolios[0].id);
+      queryClient.invalidateQueries({ queryKey: ['broker-connections'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio-holdings'] });
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message || 'Sync failed');
+    } finally {
+      setConnecting(null);
+    }
   };
 
   // File upload handlers
@@ -228,6 +287,24 @@ export default function BrokersPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Error Display */}
+      {error && (
+        <Card className="bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
+          <CardContent className="p-4 flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-red-500 flex-shrink-0 mt-0.5" />
+            <div className="text-sm flex-1">
+              <p className="font-medium text-red-900 dark:text-red-100">
+                Connection Error
+              </p>
+              <p className="text-red-700 dark:text-red-300">{error}</p>
+            </div>
+            <button onClick={() => setError(null)} className="text-red-500 hover:text-red-700">
+              <X className="h-4 w-4" />
+            </button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Broker List */}
       <div className="grid gap-4">

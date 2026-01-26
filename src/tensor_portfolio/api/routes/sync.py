@@ -33,17 +33,13 @@ from tensor_portfolio.data.models import Portfolio
 logger = structlog.get_logger(__name__)
 router = APIRouter()
 
-# Create a singleton sync service instance
-# In production, this would be injected via dependency injection
-_sync_service: Optional[SyncService] = None
+# Sync service instances keyed by database session
+# Note: In a production system, this would use proper dependency injection
 
 
-def get_sync_service() -> SyncService:
-    """Get or create the sync service instance."""
-    global _sync_service
-    if _sync_service is None:
-        _sync_service = SyncService()
-    return _sync_service
+async def get_sync_service(db: AsyncSession = Depends(get_db)) -> SyncService:
+    """Get a sync service instance with database session."""
+    return SyncService(db=db)
 
 
 async def verify_portfolio_ownership(
@@ -302,6 +298,7 @@ async def quick_sync(
     portfolio_id: str,
     current_user: dict = Depends(get_current_user),
     sync_service: SyncService = Depends(get_sync_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Perform a quick sync that only updates prices.
@@ -316,6 +313,13 @@ async def quick_sync(
     Returns:
         SyncResultResponse with price sync results
     """
+    # Verify user owns the portfolio
+    await verify_portfolio_ownership(
+        portfolio_id,
+        current_user.get("user_id"),
+        db,
+    )
+
     logger.info(
         "quick_sync_requested",
         portfolio_id=portfolio_id,
@@ -364,6 +368,7 @@ async def full_sync(
     force: bool = Query(default=False, description="Force refresh even if recently synced"),
     current_user: dict = Depends(get_current_user),
     sync_service: SyncService = Depends(get_sync_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Trigger a full sync operation.
@@ -378,6 +383,13 @@ async def full_sync(
     Returns:
         SyncProgressResponse with sync_id to track the operation
     """
+    # Verify user owns the portfolio
+    await verify_portfolio_ownership(
+        portfolio_id,
+        current_user.get("user_id"),
+        db,
+    )
+
     logger.info(
         "full_sync_requested",
         portfolio_id=portfolio_id,

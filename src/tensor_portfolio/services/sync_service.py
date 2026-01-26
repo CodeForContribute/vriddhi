@@ -333,61 +333,9 @@ class SyncService:
                 )
                 # Fall through to mock data for graceful degradation
 
-        # Fallback mock holdings data for when database is not available
-        # This enables testing without a database connection
-        logger.info("using_mock_holdings", portfolio_id=portfolio_id)
-        return [
-            {
-                "holding_id": "h1",
-                "security_id": "s1",
-                "symbol": "RELIANCE",
-                "name": "Reliance Industries Ltd",
-                "quantity": Decimal("50"),
-                "average_cost": Decimal("2400"),
-                "total_cost_basis": Decimal("120000"),
-                "exchange": "nse",
-            },
-            {
-                "holding_id": "h2",
-                "security_id": "s2",
-                "symbol": "TCS",
-                "name": "Tata Consultancy Services Ltd",
-                "quantity": Decimal("30"),
-                "average_cost": Decimal("3200"),
-                "total_cost_basis": Decimal("96000"),
-                "exchange": "nse",
-            },
-            {
-                "holding_id": "h3",
-                "security_id": "s3",
-                "symbol": "HDFCBANK",
-                "name": "HDFC Bank Ltd",
-                "quantity": Decimal("100"),
-                "average_cost": Decimal("1580"),
-                "total_cost_basis": Decimal("158000"),
-                "exchange": "nse",
-            },
-            {
-                "holding_id": "h4",
-                "security_id": "s4",
-                "symbol": "INFY",
-                "name": "Infosys Ltd",
-                "quantity": Decimal("80"),
-                "average_cost": Decimal("1450"),
-                "total_cost_basis": Decimal("116000"),
-                "exchange": "nse",
-            },
-            {
-                "holding_id": "h5",
-                "security_id": "s5",
-                "symbol": "ICICIBANK",
-                "name": "ICICI Bank Ltd",
-                "quantity": Decimal("120"),
-                "average_cost": Decimal("920"),
-                "total_cost_basis": Decimal("110400"),
-                "exchange": "nse",
-            },
-        ]
+        # No holdings found - return empty list
+        logger.info("no_holdings_found", portfolio_id=portfolio_id)
+        return []
 
     async def _sync_prices(
         self,
@@ -425,44 +373,28 @@ class SyncService:
                     if self.db:
                         await self._persist_price(symbol, price, today)
                 else:
-                    # Fallback to mock prices for demo
-                    mock_prices = {
-                        "RELIANCE": Decimal("2875.50"),
-                        "TCS": Decimal("3950.25"),
-                        "HDFCBANK": Decimal("1720.80"),
-                        "INFY": Decimal("1620.15"),
-                        "ICICIBANK": Decimal("1085.60"),
-                    }
-                    price = mock_prices.get(symbol, Decimal("100.00"))
+                    # Price not available
                     results.append(
                         PriceSyncResult(
                             security_id=symbol,
                             symbol=symbol,
-                            current_price=price,
+                            current_price=Decimal("0"),
                             last_updated=datetime.utcnow(),
-                            status="success",
+                            status="failed",
+                            error="Price not available",
                         )
                     )
 
             except Exception as e:
                 logger.warning("price_sync_failed", symbol=symbol, error=str(e))
-                # Use fallback mock price
-                mock_prices = {
-                    "RELIANCE": Decimal("2875.50"),
-                    "TCS": Decimal("3950.25"),
-                    "HDFCBANK": Decimal("1720.80"),
-                    "INFY": Decimal("1620.15"),
-                    "ICICIBANK": Decimal("1085.60"),
-                }
-                price = mock_prices.get(symbol, Decimal("100.00"))
                 results.append(
                     PriceSyncResult(
                         security_id=symbol,
                         symbol=symbol,
-                        current_price=price,
+                        current_price=Decimal("0"),
                         last_updated=datetime.utcnow(),
-                        status="success",
-                        error=None,  # Fallback worked
+                        status="failed",
+                        error=str(e),
                     )
                 )
 
@@ -620,33 +552,11 @@ class SyncService:
         Sync corporate actions (dividends, splits, bonuses) for symbols.
 
         In production, this would fetch from NSE/BSE corporate actions data.
+        Currently returns empty list - corporate actions sync not yet implemented.
         """
-        # Mock corporate actions for demonstration
-        mock_actions = [
-            CorporateActionSync(
-                action_id="ca1",
-                security_id="s1",
-                symbol="RELIANCE",
-                action_type="dividend",
-                ex_date=datetime(2024, 12, 15),
-                record_date=datetime(2024, 12, 16),
-                details={"amount": 10.0, "type": "interim"},
-                is_new=True,
-            ),
-            CorporateActionSync(
-                action_id="ca2",
-                security_id="s3",
-                symbol="HDFCBANK",
-                action_type="dividend",
-                ex_date=datetime(2024, 11, 20),
-                record_date=datetime(2024, 11, 21),
-                details={"amount": 19.0, "type": "final"},
-                is_new=False,
-            ),
-        ]
-
-        # Filter to only include symbols in the portfolio
-        return [ca for ca in mock_actions if ca.symbol in symbols]
+        # TODO: Implement actual corporate actions sync from NSE/BSE data
+        logger.info("corporate_actions_sync_not_implemented", symbols=symbols)
+        return []
 
     async def get_sync_status(
         self,

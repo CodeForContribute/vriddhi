@@ -167,13 +167,15 @@ class SecuritySettings(BaseSettings):
     # Encryption key for sensitive data (PAN, bank details)
     encryption_key: SecretStr = SecretStr("your-32-byte-encryption-key-here!")
 
-    # CORS settings
-    allowed_origins: list[str] = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ]
+    # CORS settings - stored as comma-separated string, converted to list
+    allowed_origins_str: str = "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
     allowed_methods: list[str] = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allowed_headers: list[str] = ["*"]
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Parse comma-separated origins into list."""
+        return [origin.strip() for origin in self.allowed_origins_str.split(",") if origin.strip()]
 
     # Rate limiting
     rate_limit_requests: int = 100
@@ -354,13 +356,49 @@ class EmailSettings(BaseSettings):
         return False
 
 
+class GrowwSettings(BaseSettings):
+    """Groww API settings for portfolio integration."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="BROKER_GROWW_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Groww API credentials
+    api_key: str = ""
+    api_secret: str = ""  # JWT token for authentication
+
+    # API endpoints
+    base_url: str = "https://api.groww.in"
+    holdings_endpoint: str = "/v1/user/holdings/stocks"
+    positions_endpoint: str = "/v1/user/positions"
+    profile_endpoint: str = "/v1/user/profile"
+    funds_endpoint: str = "/v1/user/funds"
+
+    # Request settings
+    request_timeout: int = 30
+    max_retries: int = 3
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if Groww credentials are properly configured."""
+        return bool(self.api_key and self.api_secret)
+
+
 class BrokerSettings(BaseSettings):
     """Broker API credentials for OAuth and trading.
 
     Currently only Groww is enabled. Zerodha and Upstox are disabled.
     """
 
-    model_config = SettingsConfigDict(env_prefix="BROKER_")
+    model_config = SettingsConfigDict(
+        env_prefix="BROKER_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     # Zerodha Kite Connect (DISABLED)
     # zerodha_api_key: str = ""
@@ -377,7 +415,7 @@ class BrokerSettings(BaseSettings):
     @property
     def is_groww_configured(self) -> bool:
         """Check if Groww credentials are configured."""
-        return bool(self.groww_api_key)
+        return bool(self.groww_api_key and self.groww_api_secret)
 
 
 class IndianMarketSettings(BaseSettings):
@@ -436,6 +474,7 @@ class Settings(BaseSettings):
     sms: SMSSettings = Field(default_factory=SMSSettings)
     email: EmailSettings = Field(default_factory=EmailSettings)
     brokers: BrokerSettings = Field(default_factory=BrokerSettings)
+    groww: GrowwSettings = Field(default_factory=GrowwSettings)
 
     @field_validator("log_level")
     @classmethod
