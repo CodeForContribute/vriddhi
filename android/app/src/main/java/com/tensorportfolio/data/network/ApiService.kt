@@ -99,6 +99,125 @@ interface ApiService {
     @GET("mobile/market/quote/{symbol}")
     suspend fun getQuote(@Path("symbol") symbol: String): Response<QuoteResponse>
 
+    // ==================== Markets (Full Market Data) ====================
+
+    @GET("markets/status")
+    suspend fun getMarketStatus(): Response<MarketStatusResponse>
+
+    @GET("markets/indices")
+    suspend fun getIndices(): Response<List<IndexQuote>>
+
+    @GET("markets/top-movers")
+    suspend fun getTopMovers(
+        @Query("mover_type") moverType: String = "gainers",
+        @Query("index") index: String = "NIFTY50",
+        @Query("limit") limit: Int = 10
+    ): Response<List<TopMover>>
+
+    @GET("markets/fii-dii")
+    suspend fun getFiiDiiActivity(
+        @Query("days") days: Int = 30
+    ): Response<List<FiiDiiActivity>>
+
+    // Stocks
+    @GET("markets/stocks")
+    suspend fun getStocks(
+        @Query("index") index: String? = null,
+        @Query("sector") sector: String? = null,
+        @Query("market_cap") marketCap: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 20
+    ): Response<PaginatedStocksResponse>
+
+    @GET("markets/stocks/search")
+    suspend fun searchStocks(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 10
+    ): Response<List<StockSearchResult>>
+
+    @GET("markets/stocks/{symbol}")
+    suspend fun getStockDetail(
+        @Path("symbol") symbol: String
+    ): Response<StockDetail>
+
+    @GET("markets/stocks/{symbol}/quote")
+    suspend fun getStockQuote(
+        @Path("symbol") symbol: String
+    ): Response<StockQuoteResponse>
+
+    @GET("markets/stocks/{symbol}/historical")
+    suspend fun getStockHistorical(
+        @Path("symbol") symbol: String,
+        @Query("from") fromDate: String? = null,
+        @Query("to") toDate: String? = null,
+        @Query("period") period: String = "1M"
+    ): Response<List<HistoricalPrice>>
+
+    // Mutual Funds
+    @GET("markets/mutual-funds")
+    suspend fun getMutualFunds(
+        @Query("category") category: String? = null,
+        @Query("fund_house") fundHouse: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 20
+    ): Response<PaginatedMutualFundsResponse>
+
+    @GET("markets/mutual-funds/search")
+    suspend fun searchMutualFunds(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 10
+    ): Response<List<MutualFundSearchResult>>
+
+    @GET("markets/mutual-funds/{schemeCode}")
+    suspend fun getMutualFundDetail(
+        @Path("schemeCode") schemeCode: String
+    ): Response<MutualFundDetail>
+
+    @GET("markets/mutual-funds/{schemeCode}/historical")
+    suspend fun getMutualFundHistorical(
+        @Path("schemeCode") schemeCode: String,
+        @Query("from") fromDate: String? = null,
+        @Query("to") toDate: String? = null,
+        @Query("period") period: String = "1Y"
+    ): Response<List<HistoricalNav>>
+
+    // Watchlists
+    @GET("markets/watchlists")
+    suspend fun getWatchlists(): Response<List<WatchlistResponse>>
+
+    @POST("markets/watchlists")
+    suspend fun createWatchlist(
+        @Body request: CreateWatchlistRequest
+    ): Response<WatchlistResponse>
+
+    @GET("markets/watchlists/{watchlistId}")
+    suspend fun getWatchlist(
+        @Path("watchlistId") watchlistId: String
+    ): Response<WatchlistResponse>
+
+    @PUT("markets/watchlists/{watchlistId}")
+    suspend fun updateWatchlist(
+        @Path("watchlistId") watchlistId: String,
+        @Body request: UpdateWatchlistRequest
+    ): Response<WatchlistResponse>
+
+    @DELETE("markets/watchlists/{watchlistId}")
+    suspend fun deleteWatchlist(
+        @Path("watchlistId") watchlistId: String
+    ): Response<Unit>
+
+    @POST("markets/watchlists/{watchlistId}/items")
+    suspend fun addWatchlistItem(
+        @Path("watchlistId") watchlistId: String,
+        @Body request: AddWatchlistItemRequest
+    ): Response<WatchlistItemResponse>
+
+    @DELETE("markets/watchlists/{watchlistId}/items/{itemId}")
+    suspend fun removeWatchlistItem(
+        @Path("watchlistId") watchlistId: String,
+        @Path("itemId") itemId: String
+    ): Response<Unit>
+
     // ==================== Trade ====================
 
     @POST("mobile/trade/preview")
@@ -760,4 +879,282 @@ data class ReportListResponse(
     val page: Int,
     @com.squareup.moshi.Json(name = "page_size") val pageSize: Int,
     @com.squareup.moshi.Json(name = "has_more") val hasMore: Boolean
+)
+
+// ==================== Markets API DTOs ====================
+
+/**
+ * Market status response - indicates if market is open/closed.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class MarketStatusResponse(
+    val market: String,
+    val status: String, // open, closed, pre_open, post_close
+    val timestamp: String,
+    val message: String? = null
+)
+
+/**
+ * Index quote data for major indices.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class IndexQuote(
+    val symbol: String,
+    val name: String,
+    @com.squareup.moshi.Json(name = "last_price") val lastPrice: java.math.BigDecimal,
+    val change: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "change_percent") val changePercent: java.math.BigDecimal,
+    val open: java.math.BigDecimal? = null,
+    val high: java.math.BigDecimal? = null,
+    val low: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "prev_close") val prevClose: java.math.BigDecimal? = null,
+    val timestamp: String? = null
+)
+
+/**
+ * Top mover stock (gainer or loser).
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class TopMover(
+    val symbol: String,
+    val name: String,
+    @com.squareup.moshi.Json(name = "last_price") val lastPrice: java.math.BigDecimal,
+    val change: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "change_percent") val changePercent: java.math.BigDecimal,
+    val volume: Long? = null
+)
+
+/**
+ * FII/DII activity data.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class FiiDiiActivity(
+    val date: String,
+    @com.squareup.moshi.Json(name = "fii_buy") val fiiBuy: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "fii_sell") val fiiSell: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "fii_net") val fiiNet: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "dii_buy") val diiBuy: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "dii_sell") val diiSell: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "dii_net") val diiNet: java.math.BigDecimal
+)
+
+/**
+ * Paginated response for stocks list.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class PaginatedStocksResponse(
+    val items: List<StockQuoteResponse>,
+    val total: Int,
+    val page: Int,
+    @com.squareup.moshi.Json(name = "page_size") val pageSize: Int,
+    @com.squareup.moshi.Json(name = "total_pages") val totalPages: Int
+)
+
+/**
+ * Stock search result.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class StockSearchResult(
+    val symbol: String,
+    val name: String,
+    val exchange: String? = null,
+    @com.squareup.moshi.Json(name = "security_type") val securityType: String,
+    val sector: String? = null,
+    @com.squareup.moshi.Json(name = "market_cap_category") val marketCapCategory: String? = null
+)
+
+/**
+ * Detailed stock information.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class StockDetail(
+    val symbol: String,
+    val name: String,
+    val isin: String? = null,
+    val exchange: String? = null,
+    @com.squareup.moshi.Json(name = "security_type") val securityType: String,
+    val sector: String? = null,
+    val industry: String? = null,
+    @com.squareup.moshi.Json(name = "market_cap_category") val marketCapCategory: String? = null,
+    @com.squareup.moshi.Json(name = "lot_size") val lotSize: Int,
+    @com.squareup.moshi.Json(name = "is_fo_enabled") val isFoEnabled: Boolean,
+    @com.squareup.moshi.Json(name = "listing_date") val listingDate: String? = null,
+    // Quote data
+    @com.squareup.moshi.Json(name = "last_price") val lastPrice: java.math.BigDecimal? = null,
+    val change: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "change_percent") val changePercent: java.math.BigDecimal? = null,
+    val open: java.math.BigDecimal? = null,
+    val high: java.math.BigDecimal? = null,
+    val low: java.math.BigDecimal? = null,
+    val volume: Long? = null,
+    @com.squareup.moshi.Json(name = "week_52_high") val week52High: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "week_52_low") val week52Low: java.math.BigDecimal? = null
+)
+
+/**
+ * Stock quote response.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class StockQuoteResponse(
+    val symbol: String,
+    val name: String,
+    val exchange: String? = null,
+    @com.squareup.moshi.Json(name = "last_price") val lastPrice: java.math.BigDecimal,
+    val change: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "change_percent") val changePercent: java.math.BigDecimal,
+    val open: java.math.BigDecimal? = null,
+    val high: java.math.BigDecimal? = null,
+    val low: java.math.BigDecimal? = null,
+    val close: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "prev_close") val prevClose: java.math.BigDecimal? = null,
+    val volume: Long? = null,
+    @com.squareup.moshi.Json(name = "market_cap") val marketCap: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "pe_ratio") val peRatio: java.math.BigDecimal? = null,
+    val sector: String? = null,
+    val industry: String? = null,
+    val timestamp: String? = null
+)
+
+/**
+ * Historical price data point.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class HistoricalPrice(
+    val date: String,
+    val open: java.math.BigDecimal,
+    val high: java.math.BigDecimal,
+    val low: java.math.BigDecimal,
+    val close: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "adj_close") val adjClose: java.math.BigDecimal? = null,
+    val volume: Long
+)
+
+/**
+ * Paginated response for mutual funds list.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class PaginatedMutualFundsResponse(
+    val items: List<MutualFundSearchResult>,
+    val total: Int,
+    val page: Int,
+    @com.squareup.moshi.Json(name = "page_size") val pageSize: Int,
+    @com.squareup.moshi.Json(name = "total_pages") val totalPages: Int
+)
+
+/**
+ * Mutual fund search result.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class MutualFundSearchResult(
+    @com.squareup.moshi.Json(name = "scheme_code") val schemeCode: String,
+    val symbol: String,
+    val name: String,
+    @com.squareup.moshi.Json(name = "fund_house") val fundHouse: String? = null,
+    val category: String? = null
+)
+
+/**
+ * Detailed mutual fund information.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class MutualFundDetail(
+    @com.squareup.moshi.Json(name = "scheme_code") val schemeCode: String,
+    val symbol: String,
+    val name: String,
+    val isin: String? = null,
+    @com.squareup.moshi.Json(name = "fund_house") val fundHouse: String? = null,
+    val category: String? = null,
+    // NAV data
+    val nav: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "nav_date") val navDate: String? = null,
+    @com.squareup.moshi.Json(name = "nav_change") val navChange: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "nav_change_percent") val navChangePercent: java.math.BigDecimal? = null,
+    // Performance returns
+    @com.squareup.moshi.Json(name = "returns_1m") val returns1m: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "returns_3m") val returns3m: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "returns_6m") val returns6m: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "returns_1y") val returns1y: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "returns_3y") val returns3y: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "returns_5y") val returns5y: java.math.BigDecimal? = null
+)
+
+/**
+ * Historical NAV data point.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class HistoricalNav(
+    val date: String,
+    val nav: java.math.BigDecimal,
+    @com.squareup.moshi.Json(name = "repurchase_price") val repurchasePrice: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "sale_price") val salePrice: java.math.BigDecimal? = null
+)
+
+// ==================== Watchlist DTOs ====================
+
+/**
+ * Watchlist response with items.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class WatchlistResponse(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    @com.squareup.moshi.Json(name = "is_default") val isDefault: Boolean,
+    @com.squareup.moshi.Json(name = "created_at") val createdAt: String,
+    @com.squareup.moshi.Json(name = "updated_at") val updatedAt: String,
+    @com.squareup.moshi.Json(name = "item_count") val itemCount: Int = 0,
+    val items: List<WatchlistItemResponse> = emptyList()
+)
+
+/**
+ * Watchlist item response with current price data.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class WatchlistItemResponse(
+    val id: String,
+    val symbol: String,
+    @com.squareup.moshi.Json(name = "item_type") val itemType: String,
+    @com.squareup.moshi.Json(name = "scheme_code") val schemeCode: String? = null,
+    val notes: String? = null,
+    @com.squareup.moshi.Json(name = "alert_price_above") val alertPriceAbove: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "alert_price_below") val alertPriceBelow: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "added_at") val addedAt: String,
+    // Current price data (populated from live quotes)
+    val name: String? = null,
+    @com.squareup.moshi.Json(name = "last_price") val lastPrice: java.math.BigDecimal? = null,
+    val change: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "change_percent") val changePercent: java.math.BigDecimal? = null
+)
+
+/**
+ * Create watchlist request.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class CreateWatchlistRequest(
+    val name: String,
+    val description: String? = null,
+    @com.squareup.moshi.Json(name = "is_default") val isDefault: Boolean = false
+)
+
+/**
+ * Update watchlist request.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class UpdateWatchlistRequest(
+    val name: String? = null,
+    val description: String? = null,
+    @com.squareup.moshi.Json(name = "is_default") val isDefault: Boolean? = null
+)
+
+/**
+ * Add item to watchlist request.
+ */
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class AddWatchlistItemRequest(
+    val symbol: String,
+    @com.squareup.moshi.Json(name = "item_type") val itemType: String = "stock",
+    @com.squareup.moshi.Json(name = "scheme_code") val schemeCode: String? = null,
+    val notes: String? = null,
+    @com.squareup.moshi.Json(name = "alert_price_above") val alertPriceAbove: java.math.BigDecimal? = null,
+    @com.squareup.moshi.Json(name = "alert_price_below") val alertPriceBelow: java.math.BigDecimal? = null
 )

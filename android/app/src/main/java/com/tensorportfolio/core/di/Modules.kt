@@ -14,6 +14,7 @@ import com.tensorportfolio.data.network.interceptors.RetryInterceptor
 import com.tensorportfolio.data.network.websocket.SubscriptionPersistence
 import com.tensorportfolio.data.repositories.AuthRepositoryImpl
 import com.tensorportfolio.data.repositories.BrokerRepositoryImpl
+import com.tensorportfolio.data.repositories.MarketsRepositoryImpl
 import com.tensorportfolio.data.repositories.OptimizationRepositoryImpl
 import com.tensorportfolio.data.repositories.PortfolioRepositoryImpl
 import com.tensorportfolio.data.sync.NetworkMonitor
@@ -22,6 +23,7 @@ import com.tensorportfolio.data.sync.SyncManager
 import com.tensorportfolio.data.network.websocket.WebSocketManager
 import com.tensorportfolio.domain.repositories.AuthRepository
 import com.tensorportfolio.domain.repositories.BrokerRepository
+import com.tensorportfolio.domain.repositories.MarketsRepository
 import com.tensorportfolio.domain.repositories.OptimizationRepository
 import com.tensorportfolio.domain.repositories.PortfolioRepository
 import com.tensorportfolio.presentation.viewmodels.auth.AuthViewModel
@@ -36,6 +38,7 @@ import com.tensorportfolio.presentation.screens.optimize.OptimizationViewModel
 import com.tensorportfolio.presentation.screens.analytics.RiskAnalyticsViewModel
 import com.tensorportfolio.presentation.screens.analytics.TaxCenterViewModel
 import com.tensorportfolio.presentation.screens.broker.BrokerConnectionViewModel
+import com.tensorportfolio.presentation.screens.markets.MarketsViewModel
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
@@ -199,6 +202,12 @@ val repositoryModule = module {
             sharedPreferences = get()
         )
     }
+
+    single<MarketsRepository> {
+        MarketsRepositoryImpl(
+            apiService = get()
+        )
+    }
 }
 
 val viewModelModule = module {
@@ -225,4 +234,7 @@ val viewModelModule = module {
 
     // Broker
     viewModel { BrokerConnectionViewModel(get<BrokerRepository>()) }  // BrokerRepository
+
+    // Markets
+    viewModel { MarketsViewModel(get<MarketsRepository>()) }  // MarketsRepository
 }
