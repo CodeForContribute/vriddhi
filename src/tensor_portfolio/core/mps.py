@@ -190,7 +190,11 @@ class MatrixProductState:
         Fit MPS using iterative SVD decomposition.
 
         Constructs an empirical probability tensor from the data
-        and decomposes it into MPS form using SVD.
+        and decomposes it into MPS form using sequential SVD.
+
+        The algorithm builds joint distributions between consecutive assets
+        and uses SVD to compress the representation while preserving
+        the most significant correlations.
         """
         num_samples = returns.shape[0]
 
@@ -201,61 +205,83 @@ class MatrixProductState:
         ]).T  # Shape: (num_samples, num_assets)
 
         # Build empirical probability tensor using tensor train decomposition
-        # We'll do this incrementally to avoid memory issues
-
-        # Start with marginal distribution of first asset
+        # First tensor: marginal distribution of first asset
         probs = np.bincount(indices[:, 0], minlength=self.physical_dim).astype(self.dtype)
-        probs = probs / probs.sum()
+        probs = probs / (probs.sum() + 1e-10)
 
-        # First tensor is just the marginal (reshaped)
-        self.tensors[0] = probs.reshape(1, self.physical_dim, 1)
+        # First tensor has shape (1, physical_dim, chi_right)
+        # We'll determine chi_right from SVD of joint distribution with next asset
+        if self.num_assets == 1:
+            self.tensors[0] = probs.reshape(1, self.physical_dim, 1)
+            return 0.0
 
-        # Incrementally add assets
-        current_state = probs.reshape(self.physical_dim, 1)
+        # Build joint distribution P(asset_0, asset_1)
+        joint_01 = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
+        for s in range(num_samples):
+            joint_01[indices[s, 0], indices[s, 1]] += 1
+        joint_01 = joint_01 / (joint_01.sum() + 1e-10)
 
+        # SVD: joint_01 = U @ diag(s) @ Vh
+        # U has shape (physical_dim, k), Vh has shape (k, physical_dim)
+        U, s, Vh = svd(joint_01, full_matrices=False)
+
+        # Truncate to bond dimension
+        k = min(len(s), self.bond_dim, self.physical_dim)
+        U = U[:, :k]
+        s = s[:k]
+        Vh = Vh[:k, :]
+
+        # First tensor: (1, physical_dim, k)
+        # We absorb sqrt(s) into both tensors for symmetry
+        sqrt_s = np.sqrt(s + 1e-10)
+        self.tensors[0] = (U * sqrt_s).reshape(1, self.physical_dim, k)
+
+        # State matrix carries the right part: sqrt(s) @ Vh
+        # Shape: (k, physical_dim)
+        state_matrix = (sqrt_s[:, np.newaxis] * Vh)
+
+        # Process middle and last tensors
         for i in range(1, self.num_assets):
-            # Build joint distribution of assets 0:i with asset i
-            # Shape: (current_bond, physical_dim_i)
-            joint_counts = np.zeros((current_state.shape[0], self.physical_dim), dtype=self.dtype)
+            chi_left = state_matrix.shape[0]
 
-            for s in range(num_samples):
-                # Map previous indices to current state index
-                prev_idx = indices[s, i - 1] if i == 1 else self._get_state_index(indices[s, :i], i - 1)
-                prev_idx = min(prev_idx, current_state.shape[0] - 1)
-                curr_idx = indices[s, i]
-                joint_counts[prev_idx, curr_idx] += 1
+            if i == self.num_assets - 1:
+                # Last tensor: (chi_left, physical_dim, 1)
+                # Just use the state matrix as the tensor
+                self.tensors[i] = state_matrix.reshape(chi_left, self.physical_dim, 1)
+            else:
+                # Build conditional distribution P(asset_{i+1} | asset_i)
+                # We need to combine with current state
+                joint_next = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
+                for s_idx in range(num_samples):
+                    joint_next[indices[s_idx, i], indices[s_idx, i + 1]] += 1
+                joint_next = joint_next / (joint_next.sum() + 1e-10)
 
-            # Normalize
-            joint_probs = joint_counts / (joint_counts.sum() + 1e-10)
+                # Combine state_matrix with joint_next
+                # state_matrix: (chi_left, physical_dim)
+                # joint_next: (physical_dim, physical_dim)
+                # Result: (chi_left, physical_dim, physical_dim)
+                # Reshape to (chi_left * physical_dim, physical_dim) for SVD
+                combined = np.einsum('ij,jk->ijk', state_matrix, joint_next)
+                matrix = combined.reshape(chi_left * self.physical_dim, self.physical_dim)
 
-            # SVD decomposition
-            # joint_probs has shape (chi_left, physical_dim)
-            # Reshape to (chi_left * physical_dim, 1) for proper SVD
-            matrix = joint_probs.reshape(-1, 1) if i == self.num_assets - 1 else joint_probs
+                # SVD
+                U, s_vals, Vh = svd(matrix, full_matrices=False)
 
-            if i < self.num_assets - 1:
-                # Compute SVD
-                U, s, Vh = svd(matrix, full_matrices=False)
-
-                # Truncate to bond dimension
-                k = min(len(s), self.bond_dim)
+                # Truncate
+                k = min(len(s_vals), self.bond_dim)
                 U = U[:, :k]
-                s = s[:k]
+                s_vals = s_vals[:k]
                 Vh = Vh[:k, :]
 
-                # Reshape U to tensor form
-                chi_left = current_state.shape[0]
-                tensor = U.reshape(chi_left, self.physical_dim, k)
-                self.tensors[i] = tensor
+                # Reshape U to tensor: (chi_left, physical_dim, k)
+                self.tensors[i] = U.reshape(chi_left, self.physical_dim, k)
 
-                # Update current state for next iteration
-                current_state = np.diag(s) @ Vh
+                # Update state matrix: sqrt(s) @ Vh
+                sqrt_s = np.sqrt(s_vals + 1e-10)
+                state_matrix = sqrt_s[:, np.newaxis] * Vh
 
-            else:
-                # Last tensor
-                chi_left = current_state.shape[0]
-                tensor = joint_probs.reshape(chi_left, self.physical_dim, 1)
-                self.tensors[i] = tensor
+        # Normalize the MPS
+        self.normalize()
 
         # Compute fitting error
         error = self._compute_fitting_error(returns)
@@ -300,10 +326,117 @@ class MatrixProductState:
         return error
 
     def _optimize_local(self, returns: np.ndarray, site: int, direction: str) -> None:
-        """Optimize tensor at a single site."""
-        # This is a simplified local optimization
-        # Full implementation would use variational techniques
-        pass
+        """
+        Optimize tensor at a single site using gradient-based optimization.
+
+        This implements a variational update that maximizes the likelihood
+        of the observed returns at the given site.
+
+        Args:
+            returns: Return data of shape (num_samples, num_assets)
+            site: Site index to optimize
+            direction: 'right' or 'left' for sweep direction
+        """
+        from scipy.optimize import minimize
+
+        num_samples = returns.shape[0]
+
+        # Discretize returns for this site
+        indices = self.discretizer.discretize(returns[:, site])
+
+        # Get tensor shape
+        tensor = self.tensors[site]
+        chi_left, d, chi_right = tensor.shape
+
+        # Build left environment (contraction of all tensors to the left)
+        if site == 0:
+            left_envs = np.ones((num_samples, 1), dtype=self.dtype)
+        else:
+            left_envs = np.ones((num_samples, 1), dtype=self.dtype)
+            for i in range(site):
+                site_indices = self.discretizer.discretize(returns[:, i])
+                new_left = np.zeros((num_samples, self.tensors[i].shape[2]), dtype=self.dtype)
+                for s in range(num_samples):
+                    new_left[s] = left_envs[s] @ self.tensors[i][:, site_indices[s], :]
+                left_envs = new_left
+
+        # Build right environment (contraction of all tensors to the right)
+        if site == self.num_assets - 1:
+            right_envs = np.ones((num_samples, 1), dtype=self.dtype)
+        else:
+            right_envs = np.ones((num_samples, 1), dtype=self.dtype)
+            for i in range(self.num_assets - 1, site, -1):
+                site_indices = self.discretizer.discretize(returns[:, i])
+                new_right = np.zeros((num_samples, self.tensors[i].shape[0]), dtype=self.dtype)
+                for s in range(num_samples):
+                    new_right[s] = self.tensors[i][:, site_indices[s], :] @ right_envs[s].reshape(-1, 1)
+                    new_right[s] = new_right[s].flatten()
+                right_envs = new_right
+
+        # Define objective function (negative log-likelihood)
+        def objective(flat_tensor):
+            tensor_reshaped = flat_tensor.reshape(chi_left, d, chi_right)
+
+            # Compute probabilities for all samples
+            log_likelihood = 0.0
+            for s in range(num_samples):
+                idx = indices[s]
+                # Contract: left_env @ tensor[:, idx, :] @ right_env
+                prob = left_envs[s] @ tensor_reshaped[:, idx, :] @ right_envs[s].reshape(-1, 1)
+                prob = float(np.abs(prob[0, 0])) ** 2
+                log_likelihood += np.log(prob + 1e-10)
+
+            return -log_likelihood / num_samples
+
+        # Define gradient (numerical for stability)
+        def gradient(flat_tensor):
+            eps = 1e-7
+            grad = np.zeros_like(flat_tensor)
+            f0 = objective(flat_tensor)
+            for i in range(len(flat_tensor)):
+                flat_tensor[i] += eps
+                grad[i] = (objective(flat_tensor) - f0) / eps
+                flat_tensor[i] -= eps
+            return grad
+
+        # Optimize
+        initial = tensor.flatten()
+        result = minimize(
+            objective,
+            initial,
+            method='L-BFGS-B',
+            jac=gradient,
+            options={'maxiter': 50, 'disp': False}
+        )
+
+        # Update tensor
+        new_tensor = result.x.reshape(chi_left, d, chi_right)
+
+        # Normalize the tensor
+        norm = np.linalg.norm(new_tensor)
+        if norm > 0:
+            new_tensor = new_tensor / norm
+
+        self.tensors[site] = new_tensor
+
+        # Move canonical center based on direction
+        if direction == "right" and site < self.num_assets - 1:
+            # QR decomposition and absorb R into next tensor
+            matrix = new_tensor.reshape(chi_left * d, chi_right)
+            Q, R = np.linalg.qr(matrix)
+            new_chi = Q.shape[1]
+            self.tensors[site] = Q.reshape(chi_left, d, new_chi)
+            self.tensors[site + 1] = np.einsum("ij,jkl->ikl", R, self.tensors[site + 1])
+
+        elif direction == "left" and site > 0:
+            # RQ decomposition and absorb R into previous tensor
+            matrix = new_tensor.reshape(chi_left, d * chi_right)
+            Q, R = np.linalg.qr(matrix.T)
+            Q = Q.T
+            R = R.T
+            new_chi = Q.shape[0]
+            self.tensors[site] = Q.reshape(new_chi, d, chi_right)
+            self.tensors[site - 1] = np.einsum("ijk,kl->ijl", self.tensors[site - 1], R)
 
     def _compute_fitting_error(self, returns: np.ndarray) -> float:
         """Compute fitting error (negative log-likelihood approximation)."""
@@ -329,17 +462,55 @@ class MatrixProductState:
                 self.tensors[i] = self.tensors[i] / factor
 
     def _compute_norm(self) -> float:
-        """Compute the norm of the MPS."""
-        # Contract all tensors summing over physical indices
-        result = np.ones((1, 1), dtype=self.dtype)
+        """
+        Compute the norm of the MPS using transfer matrix contraction.
+
+        The norm is computed by contracting the MPS with its conjugate,
+        summing over all physical indices.
+        """
+        # Start with identity for leftmost bond (chi_left = 1)
+        # Result has shape (chi_left, chi_left) representing <left|
+        result = np.array([[1.0]], dtype=self.dtype)
 
         for i in range(self.num_assets):
             tensor = self.tensors[i]
-            # Sum over physical dimension
-            contracted = np.einsum("ijk,ljk->il", tensor, tensor)
-            result = result @ contracted
+            chi_left, d, chi_right = tensor.shape
 
-        return np.sqrt(np.abs(result[0, 0]))
+            # Transfer matrix: contract over physical index
+            # T[a,a',b,b'] = sum_s A[a,s,b] * A[a',s,b']
+            # For efficiency, compute result' = result @ T by:
+            # result'[b, b'] = sum_{a,a'} result[a,a'] * sum_s A[a,s,b] * A[a',s,b']
+
+            # Reshape result to match tensor dimensions
+            if result.shape != (chi_left, chi_left):
+                # Handle dimension mismatch by padding or truncating
+                new_result = np.zeros((chi_left, chi_left), dtype=self.dtype)
+                min_dim = min(result.shape[0], chi_left)
+                new_result[:min_dim, :min_dim] = result[:min_dim, :min_dim]
+                result = new_result
+
+            # Contract: new_result[b,b'] = sum_{a,a',s} result[a,a'] * A[a,s,b] * A[a',s,b']
+            # = sum_s (sum_a result[a,:] @ A[a,s,:])^T @ (sum_a' A[a',s,:])
+            new_result = np.zeros((chi_right, chi_right), dtype=self.dtype)
+            for s in range(d):
+                # A_s has shape (chi_left, chi_right)
+                A_s = tensor[:, s, :]
+                # result @ A_s has shape (chi_left, chi_right)
+                left_contracted = result @ A_s
+                # (left_contracted)^T @ A_s = A_s^T @ result^T @ A_s
+                # But we want sum_a,a' result[a,a'] * A[a,s,b] * A[a',s,b']
+                # = (A_s^T @ result @ A_s)[b, b']... no that's wrong
+                # Let's do it explicitly:
+                # new_result[b,b'] += sum_{a,a'} result[a,a'] * A[a,s,b] * A[a',s,b']
+                #                  = sum_a (result @ A_s)[a, b'] * A[a,s,b]
+                #                  = (A_s.T @ (result @ A_s))[b, b']... still not right
+                # Actually: = A_s.T @ result @ A_s
+                new_result += A_s.T @ result @ A_s
+
+            result = new_result
+
+        # Result should be (1, 1) for a properly formed MPS
+        return np.sqrt(np.abs(result.sum()))
 
     def left_canonicalize(self, to_site: Optional[int] = None) -> None:
         """
@@ -482,6 +653,8 @@ class MatrixProductState:
         """
         Sample return configurations from the MPS distribution.
 
+        Uses direct sampling with proper conditional probabilities.
+
         Args:
             num_samples: Number of samples to generate
 
@@ -490,30 +663,55 @@ class MatrixProductState:
         """
         samples = np.zeros((num_samples, self.num_assets), dtype=self.dtype)
 
+        # Precompute right environments for efficient sampling
+        # right_envs[i] represents the contraction of tensors i+1 to end
+        right_envs = [None] * (self.num_assets + 1)
+        right_envs[self.num_assets] = np.array([[1.0]], dtype=self.dtype)
+
+        for i in range(self.num_assets - 1, -1, -1):
+            tensor = self.tensors[i]
+            # Contract: R_new[a,b] = sum_{s,c,d} A[a,s,c] * A[b,s,d] * R[c,d]
+            right_envs[i] = np.einsum(
+                'asc, bsd, cd -> ab', tensor, tensor, right_envs[i + 1], optimize=True
+            )
+
         for s in range(num_samples):
-            # Sample each asset conditioned on previous
-            left_vector = np.ones((1,), dtype=self.dtype)
+            # Left environment starts as identity for the dummy left bond
+            left_env = np.array([[1.0]], dtype=self.dtype)
 
             for i in range(self.num_assets):
                 tensor = self.tensors[i]
+                right_env = right_envs[i + 1]
 
-                # Contract with left vector
+                # Compute probability for each physical state
                 probs = np.zeros(self.physical_dim, dtype=self.dtype)
                 for d in range(self.physical_dim):
-                    contracted = left_vector @ tensor[:, d, :]
-                    probs[d] = np.sum(contracted ** 2)
+                    slice_d = tensor[:, d, :]  # shape (chi_left, chi_right)
+                    # P(d) = Tr(L * |d><d| * R)
+                    prob = np.einsum('ab, ac, bd, cd ->', left_env, slice_d, slice_d, right_env, optimize=True)
+                    probs[d] = np.abs(prob)
 
-                # Normalize
+                # Normalize to get valid probability distribution
                 probs = np.maximum(probs, 0)
-                probs = probs / (probs.sum() + 1e-10)
+                total = probs.sum()
+                if total < 1e-10:
+                    # Fallback to uniform if all probs are zero
+                    probs = np.ones(self.physical_dim, dtype=self.dtype) / self.physical_dim
+                else:
+                    probs = probs / total
 
-                # Sample
+                # Sample from the distribution
                 idx = np.random.choice(self.physical_dim, p=probs)
                 samples[s, i] = self.discretizer.bin_centers[idx]
 
-                # Update left vector
-                left_vector = left_vector @ tensor[:, idx, :]
-                left_vector = left_vector / (np.linalg.norm(left_vector) + 1e-10)
+                # Update left environment for the sampled state
+                slice_idx = tensor[:, idx, :]  # shape (chi_left, chi_right)
+                # new_L[c,d] = sum_{a,b} L[a,b] * A[a,idx,c] * A[b,idx,d]
+                left_env = np.einsum('ab, ac, bd -> cd', left_env, slice_idx, slice_idx, optimize=True)
+                # Normalize to prevent numerical overflow
+                norm = np.sqrt(np.abs(np.trace(left_env)) + 1e-10)
+                if norm > 1e-10:
+                    left_env = left_env / norm
 
         return samples
 
@@ -527,28 +725,37 @@ class MatrixProductState:
         Returns:
             Probability distribution of shape (physical_dim,)
         """
-        # Contract all tensors except the target
-        left = np.ones((1, 1), dtype=self.dtype)
+        # Build left environment: contract tensors 0 to asset_idx-1
+        # L[α, α'] represents the contraction of |ψ><ψ| from the left
+        chi_left = self.tensors[0].shape[0]  # Should be 1 for first tensor
+        left = np.eye(chi_left, dtype=self.dtype)
+
         for i in range(asset_idx):
             tensor = self.tensors[i]
-            # Sum over physical dimension
-            contracted = np.einsum("ijk,ljk->il", tensor, tensor)
-            left = left @ contracted
+            # Transfer matrix: new_L[α_R, α'_R] = Σ_{α_L, α'_L, s} L[α_L, α'_L] * A[α_L, s, α_R] * A[α'_L, s, α'_R]
+            # Indices: L[a,b], A1[a,s,c], A2[b,s,d] -> contract a,b,s -> result [c,d]
+            left = np.einsum('ab, asc, bsd -> cd', left, tensor, tensor, optimize=True)
 
-        right = np.ones((1, 1), dtype=self.dtype)
+        # Build right environment: contract tensors from num_assets-1 down to asset_idx+1
+        chi_right = self.tensors[-1].shape[2]  # Should be 1 for last tensor
+        right = np.eye(chi_right, dtype=self.dtype)
+
         for i in range(self.num_assets - 1, asset_idx, -1):
             tensor = self.tensors[i]
-            contracted = np.einsum("ijk,ljk->il", tensor, tensor)
-            right = contracted @ right
+            # Transfer matrix: new_R[α_L, α'_L] = Σ_{α_R, α'_R, s} A[α_L, s, α_R] * A[α'_L, s, α'_R] * R[α_R, α'_R]
+            # Indices: A1[a,s,c], A2[b,s,d], R[c,d] -> contract c,d,s -> result [a,b]
+            right = np.einsum('asc, bsd, cd -> ab', tensor, tensor, right, optimize=True)
 
-        # Compute marginal
+        # Compute marginal for each physical state
         target_tensor = self.tensors[asset_idx]
         marginal = np.zeros(self.physical_dim, dtype=self.dtype)
 
         for d in range(self.physical_dim):
+            # Slice for physical state d: shape (chi_left, chi_right)
             slice_d = target_tensor[:, d, :]
-            prob = left @ (slice_d @ right @ slice_d.T)
-            marginal[d] = np.abs(prob[0, 0])
+            # Probability: Tr(L * |d><d| * R) = Σ_{α,α',β,β'} L[α,α'] * A[α,d,β] * A[α',d,β'] * R[β,β']
+            prob = np.einsum('ab, ac, bd, cd ->', left, slice_d, slice_d, right, optimize=True)
+            marginal[d] = np.abs(prob)
 
         # Normalize
         marginal = marginal / (marginal.sum() + 1e-10)
@@ -575,11 +782,89 @@ class MatrixProductState:
 
         return float(total)
 
+    def two_site_marginal(self, asset_i: int, asset_j: int) -> np.ndarray:
+        """
+        Compute two-site marginal distribution P(r_i, r_j).
+
+        Args:
+            asset_i: First asset index
+            asset_j: Second asset index (must be >= asset_i)
+
+        Returns:
+            Joint probability distribution of shape (physical_dim, physical_dim)
+        """
+        if asset_i > asset_j:
+            # Swap and transpose result
+            return self.two_site_marginal(asset_j, asset_i).T
+
+        if asset_i == asset_j:
+            # Diagonal case - just return marginal as diagonal
+            marginal = self.marginal(asset_i)
+            return np.diag(marginal)
+
+        # Build left environment up to asset_i
+        chi_left = self.tensors[0].shape[0]
+        left = np.eye(chi_left, dtype=self.dtype)
+        for k in range(asset_i):
+            tensor = self.tensors[k]
+            left = np.einsum('ab, asc, bsd -> cd', left, tensor, tensor, optimize=True)
+
+        # Build right environment from asset_j+1 to end
+        chi_right = self.tensors[-1].shape[2]
+        right = np.eye(chi_right, dtype=self.dtype)
+        for k in range(self.num_assets - 1, asset_j, -1):
+            tensor = self.tensors[k]
+            right = np.einsum('asc, bsd, cd -> ab', tensor, tensor, right, optimize=True)
+
+        # Contract intermediate tensors between i and j (exclusive)
+        # These tensors should be traced over all physical indices
+        middle = np.eye(self.tensors[asset_i].shape[2], dtype=self.dtype)
+        for k in range(asset_i + 1, asset_j):
+            tensor = self.tensors[k]
+            middle = np.einsum('ab, asc, bsd -> cd', middle, tensor, tensor, optimize=True)
+
+        # Compute joint distribution for all pairs (d_i, d_j)
+        joint = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
+        tensor_i = self.tensors[asset_i]
+        tensor_j = self.tensors[asset_j]
+
+        for d_i in range(self.physical_dim):
+            slice_i = tensor_i[:, d_i, :]  # (chi_left_i, chi_right_i)
+            for d_j in range(self.physical_dim):
+                slice_j = tensor_j[:, d_j, :]  # (chi_left_j, chi_right_j)
+                # P(d_i, d_j) = Tr(left * slice_i * middle * slice_j * right)
+                prob = np.einsum(
+                    'ab, ac, bd, ce, df, ef ->',
+                    left, slice_i, slice_i, middle, slice_j, slice_j,
+                    optimize=True
+                )
+                # Simpler: contract sequentially
+                # Actually the above einsum is complex. Let's do it step by step.
+                pass
+
+        # Simpler approach: compute the full contraction for each (d_i, d_j)
+        for d_i in range(self.physical_dim):
+            slice_i = tensor_i[:, d_i, :]
+            # Left contribution after seeing d_i
+            left_i = np.einsum('ab, ac, bd -> cd', left, slice_i, slice_i, optimize=True)
+            # Apply middle transfer matrices
+            curr = np.einsum('ab, bc -> ac', left_i, middle, optimize=True)
+
+            for d_j in range(self.physical_dim):
+                slice_j = tensor_j[:, d_j, :]
+                # Right contribution for d_j
+                prob = np.einsum('ab, ac, bd, cd ->', curr, slice_j, slice_j, right, optimize=True)
+                joint[d_i, d_j] = np.abs(prob)
+
+        # Normalize
+        joint = joint / (joint.sum() + 1e-10)
+        return joint
+
     def variance(self, weights: np.ndarray) -> float:
         """
-        Compute portfolio variance using full joint distribution.
+        Compute portfolio variance using tensor contractions.
 
-        This captures the true variance including all correlations.
+        Computes Var(w^T r) = w^T Cov(r) w using marginal and two-site marginals.
 
         Args:
             weights: Portfolio weights
@@ -595,30 +880,35 @@ class MatrixProductState:
         if len(weights) != self.num_assets:
             raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
 
-        # Sample from distribution and compute empirical variance
-        num_samples = 10000
-        samples = self.sample(num_samples)
+        bin_centers = self.discretizer.bin_centers
 
-        # Validate samples
-        if not np.all(np.isfinite(samples)):
-            logger.warning("MPS sampling produced NaN/Inf values, using fallback")
-            # Fallback: compute variance from marginals (assumes independence)
-            var = 0.0
-            for i in range(self.num_assets):
-                marginal = self.marginal(i)
-                bin_centers = self.discretizer.bin_centers
-                mean_i = np.sum(marginal * bin_centers)
-                var_i = np.sum(marginal * (bin_centers - mean_i) ** 2)
-                var += (weights[i] ** 2) * var_i
-            return max(0.0, float(var))
+        # Compute marginal means E[r_i]
+        means = np.zeros(self.num_assets, dtype=self.dtype)
+        for i in range(self.num_assets):
+            marginal = self.marginal(i)
+            means[i] = np.sum(marginal * bin_centers)
 
-        portfolio_returns = samples @ weights
+        # Compute covariance matrix Cov[r_i, r_j] = E[r_i * r_j] - E[r_i] * E[r_j]
+        cov = np.zeros((self.num_assets, self.num_assets), dtype=self.dtype)
 
-        # Use numerically stable variance computation
-        # var = E[X^2] - E[X]^2, but compute directly to avoid negative values
-        variance = float(np.var(portfolio_returns, ddof=0))
+        for i in range(self.num_assets):
+            for j in range(i, self.num_assets):
+                if i == j:
+                    # Variance: E[r_i^2] - E[r_i]^2
+                    marginal = self.marginal(i)
+                    E_r2 = np.sum(marginal * (bin_centers ** 2))
+                    cov[i, i] = E_r2 - means[i] ** 2
+                else:
+                    # Covariance: E[r_i * r_j] - E[r_i] * E[r_j]
+                    joint = self.two_site_marginal(i, j)
+                    E_rirj = np.sum(joint * np.outer(bin_centers, bin_centers))
+                    cov[i, j] = E_rirj - means[i] * means[j]
+                    cov[j, i] = cov[i, j]
 
-        # Ensure non-negative (floating point can cause tiny negative values)
+        # Portfolio variance: w^T Cov w
+        variance = float(weights @ cov @ weights)
+
+        # Ensure non-negative
         if variance < 0:
             logger.warning("Variance computation returned negative value, clamping to 0",
                           raw_variance=variance)
