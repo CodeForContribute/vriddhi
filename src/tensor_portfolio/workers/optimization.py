@@ -25,7 +25,8 @@ from tensor_portfolio.data.models import (
     Holding,
     Security,
     Price,
-    OptimizationJob,
+    TaxLot,
+    OptimizationRun,
 )
 
 logger = structlog.get_logger(__name__)
@@ -51,6 +52,8 @@ def run_optimization(
     user_id: str,
     method: str = "mps",
     risk_aversion: float = 2.0,
+    tax_aware: bool = False,
+    regime_aware: bool = False,
     constraints: dict = None,
     mps_params: dict = None,
 ):
@@ -63,6 +66,8 @@ def run_optimization(
         user_id: User ID for authorization
         method: Optimization method (mps, mean_variance, etc.)
         risk_aversion: Risk aversion parameter
+        tax_aware: Whether to consider tax impact when rebalancing
+        regime_aware: Whether to adjust parameters based on market regime
         constraints: Optimization constraints
         mps_params: MPS-specific parameters
     """
@@ -112,27 +117,75 @@ def run_optimization(
                 
                 # Apply constraints
                 constraints_obj = _build_constraints(constraints or {}, len(symbols))
-                
+
+                # Detect market regime if regime-aware optimization is enabled
+                regime_data = None
+                effective_risk_aversion = risk_aversion
+                if regime_aware:
+                    regime_data = _detect_regime(returns, symbols)
+                    if regime_data:
+                        effective_risk_aversion = _adjust_risk_aversion_for_regime(
+                            risk_aversion, regime_data["regime"]
+                        )
+                        constraints_obj = _adjust_constraints_for_regime(
+                            constraints_obj, regime_data["regime"]
+                        )
+                        logger.info(
+                            "regime_detected",
+                            regime=regime_data["regime"],
+                            risk_level=regime_data["risk_level"],
+                            original_risk_aversion=risk_aversion,
+                            adjusted_risk_aversion=effective_risk_aversion,
+                        )
+
+                # Fetch tax lots if tax-aware optimization is enabled
+                tax_lots = []
+                tax_data = None
+                if tax_aware:
+                    tax_lots = await _fetch_tax_lots(db, portfolio_id)
+                    logger.info(
+                        "tax_lots_fetched",
+                        portfolio_id=portfolio_id,
+                        num_lots=len(tax_lots),
+                    )
+
                 await _update_job_status(db, job_id, "running", progress=30)
-                
+
+                # Calculate current weights for tax impact calculation
+                total_value = sum(float(h.current_price * h.quantity) for h in holdings)
+                current_weights = np.array([
+                    float(h.current_price * h.quantity) / total_value
+                    for h in holdings
+                ])
+
                 # Run optimization based on method
                 if method == "mps":
                     result = await _run_mps_optimization(
                         returns,
                         symbols,
-                        risk_aversion,
+                        effective_risk_aversion,
                         constraints_obj,
                         mps_params or {},
                         lambda p: asyncio.create_task(
                             _update_job_status(db, job_id, "running", progress=30 + int(p * 50))
                         ),
+                        tax_aware=tax_aware,
+                        tax_lots=tax_lots,
+                        holdings=holdings,
+                        current_weights=current_weights,
+                        total_value=total_value,
                     )
                 elif method == "mean_variance":
                     result = _run_mean_variance_optimization(
                         returns,
                         symbols,
-                        risk_aversion,
+                        effective_risk_aversion,
                         constraints_obj,
+                        tax_aware=tax_aware,
+                        tax_lots=tax_lots,
+                        holdings=holdings,
+                        current_weights=current_weights,
+                        total_value=total_value,
                     )
                 elif method == "risk_parity":
                     result = _run_risk_parity_optimization(returns, symbols)
@@ -140,6 +193,22 @@ def run_optimization(
                     result = _run_min_variance_optimization(returns, symbols, constraints_obj)
                 else:
                     raise ValueError(f"Unknown optimization method: {method}")
+
+                # Add regime data to result if regime-aware
+                if regime_aware and regime_data:
+                    result["regime_info"] = regime_data
+
+                # Calculate tax impact of the final recommended weights
+                if tax_aware and tax_lots:
+                    tax_data = _calculate_tax_impact(
+                        holdings,
+                        tax_lots,
+                        current_weights,
+                        result["weights"],
+                        total_value,
+                        symbols,
+                    )
+                    result["tax_impact"] = tax_data
                 
                 await _update_job_status(db, job_id, "running", progress=85)
                 
@@ -158,6 +227,11 @@ def run_optimization(
                     "optimized_metrics": metrics["optimized"],
                     "comparison": metrics["comparison"],
                     "convergence_info": result.get("convergence_info"),
+                    "tax_impact": result.get("tax_impact"),
+                    "tax_aware": tax_aware,
+                    "regime_info": result.get("regime_info"),
+                    "regime_aware": regime_aware,
+                    "effective_risk_aversion": effective_risk_aversion,
                 }
                 
                 await _update_job_status(
@@ -213,8 +287,8 @@ async def _update_job_status(
 
     try:
         # Use FOR UPDATE to acquire row-level lock
-        stmt = select(OptimizationJob).where(
-            OptimizationJob.id == job_id
+        stmt = select(OptimizationRun).where(
+            OptimizationRun.id == job_id
         ).with_for_update(nowait=False)
 
         result_set = await db.execute(stmt)
@@ -297,6 +371,399 @@ async def _fetch_prices(db: AsyncSession, symbols: list[str], lookback_days: int
         ).order_by(Price.date)
     )
     return result.scalars().all()
+
+
+async def _fetch_tax_lots(db: AsyncSession, portfolio_id: str) -> list:
+    """Fetch open tax lots for portfolio."""
+    result = await db.execute(
+        select(TaxLot).where(
+            TaxLot.portfolio_id == portfolio_id,
+            TaxLot.is_closed == False,
+        )
+    )
+    return result.scalars().all()
+
+
+def _calculate_tax_impact(
+    holdings: list,
+    tax_lots: list,
+    current_weights: np.ndarray,
+    target_weights: np.ndarray,
+    total_value: float,
+    symbols: list[str],
+) -> dict:
+    """
+    Calculate tax impact of rebalancing from current to target weights.
+
+    Uses India tax rates:
+    - STCG (< 12 months): 15%
+    - LTCG (>= 12 months): 10% above Rs 1.25 lakh exemption
+
+    Args:
+        holdings: Current holdings
+        tax_lots: Tax lots for the portfolio
+        current_weights: Current portfolio weights
+        target_weights: Target portfolio weights
+        total_value: Total portfolio value
+        symbols: List of symbols in order
+
+    Returns:
+        Dictionary with:
+        - tax_cost: Total estimated tax from rebalancing
+        - stcg_tax: Tax from short-term gains
+        - ltcg_tax: Tax from long-term gains
+        - per_symbol: Per-symbol tax breakdown
+    """
+    STCG_RATE = 0.15  # 15%
+    LTCG_RATE = 0.10  # 10%
+    LTCG_EXEMPTION = 125000.0  # Rs 1.25 lakh
+    LTCG_HOLDING_MONTHS = 12
+
+    # Build mapping from symbol to holdings and tax lots
+    symbol_to_holding = {h.symbol: h for h in holdings}
+    symbol_to_lots = {}
+    for lot in tax_lots:
+        # Get symbol from security relationship or from holding
+        lot_symbol = None
+        for h in holdings:
+            if str(h.security_id) == str(lot.security_id):
+                lot_symbol = h.symbol
+                break
+        if lot_symbol:
+            if lot_symbol not in symbol_to_lots:
+                symbol_to_lots[lot_symbol] = []
+            symbol_to_lots[lot_symbol].append(lot)
+
+    total_stcg_gains = Decimal("0")
+    total_ltcg_gains = Decimal("0")
+    per_symbol_tax = {}
+
+    today = date.today()
+
+    for i, symbol in enumerate(symbols):
+        weight_change = target_weights[i] - current_weights[i]
+
+        # Only calculate tax for sales (weight decrease)
+        if weight_change >= 0:
+            per_symbol_tax[symbol] = {
+                "action": "buy" if weight_change > 0 else "hold",
+                "weight_change": float(weight_change),
+                "tax": 0.0,
+                "stcg_tax": 0.0,
+                "ltcg_tax": 0.0,
+            }
+            continue
+
+        # Calculate value to sell
+        sell_value = Decimal(str(abs(weight_change) * total_value))
+
+        holding = symbol_to_holding.get(symbol)
+        if not holding:
+            per_symbol_tax[symbol] = {
+                "action": "sell",
+                "weight_change": float(weight_change),
+                "tax": 0.0,
+                "stcg_tax": 0.0,
+                "ltcg_tax": 0.0,
+            }
+            continue
+
+        current_price = Decimal(str(holding.current_price))
+        lots = symbol_to_lots.get(symbol, [])
+
+        if not lots:
+            # No tax lot data - assume no tax (conservative for optimization)
+            per_symbol_tax[symbol] = {
+                "action": "sell",
+                "weight_change": float(weight_change),
+                "tax": 0.0,
+                "stcg_tax": 0.0,
+                "ltcg_tax": 0.0,
+                "note": "no_tax_lots",
+            }
+            continue
+
+        # Sort lots by acquisition date (FIFO)
+        lots = sorted(lots, key=lambda x: x.acquisition_date)
+
+        symbol_stcg = Decimal("0")
+        symbol_ltcg = Decimal("0")
+        remaining_sell = sell_value
+
+        for lot in lots:
+            if remaining_sell <= 0:
+                break
+
+            lot_value = lot.remaining_quantity * current_price
+            sell_from_lot = min(remaining_sell, lot_value)
+
+            if sell_from_lot <= 0:
+                continue
+
+            # Calculate gain
+            quantity_sold = sell_from_lot / current_price
+            cost_basis = quantity_sold * lot.cost_per_share
+
+            # Apply grandfathering if applicable
+            effective_cost = cost_basis
+            if lot.grandfathered_value is not None:
+                # Grandfathered cost = max(actual cost, FMV) capped at sale price
+                grandfathered_per_share = max(lot.cost_per_share, lot.grandfathered_value)
+                if grandfathered_per_share > current_price:
+                    grandfathered_per_share = current_price
+                effective_cost = quantity_sold * grandfathered_per_share
+
+            gain = sell_from_lot - effective_cost
+
+            if gain > 0:
+                # Check holding period
+                from dateutil.relativedelta import relativedelta
+                ltcg_date = lot.acquisition_date + relativedelta(months=LTCG_HOLDING_MONTHS)
+
+                if today >= ltcg_date:
+                    total_ltcg_gains += gain
+                    symbol_ltcg += gain
+                else:
+                    total_stcg_gains += gain
+                    symbol_stcg += gain
+
+            remaining_sell -= sell_from_lot
+
+        # Calculate tax for this symbol
+        stcg_tax = float(symbol_stcg) * STCG_RATE
+        ltcg_tax = float(symbol_ltcg) * LTCG_RATE
+
+        per_symbol_tax[symbol] = {
+            "action": "sell",
+            "weight_change": float(weight_change),
+            "stcg_gains": float(symbol_stcg),
+            "ltcg_gains": float(symbol_ltcg),
+            "stcg_tax": stcg_tax,
+            "ltcg_tax": ltcg_tax,
+            "tax": stcg_tax + ltcg_tax,
+        }
+
+    # Calculate total tax with LTCG exemption applied at portfolio level
+    total_stcg_tax = float(total_stcg_gains) * STCG_RATE
+
+    # LTCG exemption applies to total LTCG gains
+    taxable_ltcg = max(0, float(total_ltcg_gains) - LTCG_EXEMPTION)
+    total_ltcg_tax = taxable_ltcg * LTCG_RATE
+
+    total_tax = total_stcg_tax + total_ltcg_tax
+
+    logger.info(
+        "tax_impact_calculated",
+        total_stcg_gains=float(total_stcg_gains),
+        total_ltcg_gains=float(total_ltcg_gains),
+        stcg_tax=total_stcg_tax,
+        ltcg_tax=total_ltcg_tax,
+        total_tax=total_tax,
+    )
+
+    return {
+        "tax_cost": total_tax,
+        "stcg_gains": float(total_stcg_gains),
+        "ltcg_gains": float(total_ltcg_gains),
+        "stcg_tax": total_stcg_tax,
+        "ltcg_tax": total_ltcg_tax,
+        "ltcg_exemption_used": min(float(total_ltcg_gains), LTCG_EXEMPTION),
+        "per_symbol": per_symbol_tax,
+    }
+
+
+def _detect_regime(returns: np.ndarray, symbols: list[str]) -> Optional[dict]:
+    """
+    Detect current market regime from return data.
+
+    Uses rule-based approach based on recent volatility and returns.
+    Falls back gracefully if insufficient data.
+
+    Args:
+        returns: Historical returns array (n_days, n_assets)
+        symbols: List of symbols
+
+    Returns:
+        Dict with regime info or None if detection fails
+    """
+    try:
+        from tensor_portfolio.risk.regime_detector import (
+            RegimeDetector,
+            RegimeFeatures,
+            MarketRegime,
+        )
+
+        n_days = returns.shape[0]
+        if n_days < 60:
+            logger.warning("Insufficient data for regime detection", n_days=n_days)
+            return None
+
+        # Calculate portfolio-level metrics for regime detection
+        # Use equal-weighted portfolio as proxy for market
+        portfolio_returns = np.mean(returns, axis=1)
+
+        # Calculate features from available data
+        vol_20d = float(np.std(portfolio_returns[-20:]) * np.sqrt(252))
+        ret_20d = float(np.sum(portfolio_returns[-20:]))
+        ret_60d = float(np.sum(portfolio_returns[-60:]))
+
+        # Estimate VIX-like measure from realized volatility
+        # Scale: typical India VIX is around 15-25
+        estimated_vix = vol_20d * 100  # Rough scaling
+
+        # VIX percentile based on historical volatility
+        all_20d_vols = []
+        for i in range(20, n_days):
+            all_20d_vols.append(np.std(portfolio_returns[i-20:i]))
+        if all_20d_vols:
+            current_vol = np.std(portfolio_returns[-20:])
+            vix_percentile = float(np.sum(np.array(all_20d_vols) < current_vol) / len(all_20d_vols) * 100)
+        else:
+            vix_percentile = 50.0
+
+        # Create features with available data
+        # Missing data (FII/DII flows, etc.) use neutral defaults
+        features = RegimeFeatures(
+            nifty_volatility_20d=vol_20d,
+            india_vix=estimated_vix,
+            vix_percentile=vix_percentile,
+            fii_flow_5d=0.0,  # Not available
+            dii_flow_5d=0.0,  # Not available
+            net_flow_5d=0.0,  # Not available
+            advance_decline_ratio=1.0,  # Neutral
+            percent_above_200dma=50.0,  # Neutral
+            sector_dispersion=vol_20d,  # Use portfolio vol as proxy
+            nifty_sp500_correlation=0.6,  # Historical average
+            inr_usd_change_5d=0.0,  # Not available
+            crude_change_5d=0.0,  # Not available
+            nifty_return_20d=ret_20d,
+            nifty_return_60d=ret_60d,
+        )
+
+        # Use detector with rule-based fallback (no fitted HMM)
+        detector = RegimeDetector()
+        prediction = detector.predict_regime(features)
+
+        logger.info(
+            "regime_prediction_complete",
+            regime=prediction.regime.value,
+            probability=prediction.probability,
+            confidence=prediction.confidence,
+            volatility_20d=vol_20d,
+            return_20d=ret_20d,
+        )
+
+        return {
+            "regime": prediction.regime.value,
+            "regime_display": prediction.regime.display_name,
+            "probability": prediction.probability,
+            "confidence": prediction.confidence,
+            "risk_level": prediction.regime.risk_level,
+            "recommended_equity": prediction.regime.recommended_equity_allocation,
+            "features": {
+                "volatility_20d": vol_20d,
+                "return_20d": ret_20d,
+                "return_60d": ret_60d,
+                "vix_percentile": vix_percentile,
+            },
+        }
+
+    except Exception as e:
+        logger.error("regime_detection_failed", error=str(e))
+        return None
+
+
+def _adjust_risk_aversion_for_regime(
+    base_risk_aversion: float,
+    regime: str,
+) -> float:
+    """
+    Adjust risk aversion based on market regime.
+
+    In volatile/bear regimes, increase risk aversion to be more defensive.
+    In calm bull regimes, use the base risk aversion.
+
+    Args:
+        base_risk_aversion: User's base risk aversion
+        regime: Detected market regime
+
+    Returns:
+        Adjusted risk aversion
+    """
+    # Risk aversion multipliers by regime
+    # Higher multiplier = more conservative (penalize volatility more)
+    REGIME_MULTIPLIERS = {
+        "bull_low_vol": 0.8,      # Be slightly more aggressive
+        "bull_high_vol": 1.2,     # More cautious
+        "bear_low_vol": 1.3,      # Defensive
+        "bear_high_vol": 1.5,     # Very defensive
+        "crisis": 2.0,            # Maximum defensiveness
+    }
+
+    multiplier = REGIME_MULTIPLIERS.get(regime, 1.0)
+    adjusted = base_risk_aversion * multiplier
+
+    # Clamp to reasonable range
+    adjusted = max(0.5, min(adjusted, 10.0))
+
+    return adjusted
+
+
+def _adjust_constraints_for_regime(
+    constraints: dict,
+    regime: str,
+) -> dict:
+    """
+    Adjust optimization constraints based on market regime.
+
+    In volatile regimes, reduce max_weight to enforce more diversification.
+    In crisis, enforce higher minimum positions.
+
+    Args:
+        constraints: Base constraints dict
+        regime: Detected market regime
+
+    Returns:
+        Adjusted constraints dict
+    """
+    adjusted = constraints.copy()
+
+    # Adjust max_weight based on regime
+    # More volatile regimes = lower max weight = more diversification
+    MAX_WEIGHT_FACTORS = {
+        "bull_low_vol": 1.0,      # No adjustment
+        "bull_high_vol": 0.9,     # Slightly reduce concentration
+        "bear_low_vol": 0.85,     # More diversification
+        "bear_high_vol": 0.8,     # Significant diversification
+        "crisis": 0.7,            # Maximum diversification
+    }
+
+    factor = MAX_WEIGHT_FACTORS.get(regime, 1.0)
+    adjusted["max_weight"] = constraints.get("max_weight", 0.10) * factor
+
+    # Adjust min_positions based on regime
+    # More volatile regimes = higher minimum positions
+    MIN_POSITIONS_ADDITIONS = {
+        "bull_low_vol": 0,
+        "bull_high_vol": 1,
+        "bear_low_vol": 2,
+        "bear_high_vol": 3,
+        "crisis": 5,
+    }
+
+    addition = MIN_POSITIONS_ADDITIONS.get(regime, 0)
+    adjusted["min_positions"] = constraints.get("min_positions", 5) + addition
+
+    logger.info(
+        "constraints_adjusted_for_regime",
+        regime=regime,
+        original_max_weight=constraints.get("max_weight"),
+        adjusted_max_weight=adjusted["max_weight"],
+        original_min_positions=constraints.get("min_positions"),
+        adjusted_min_positions=adjusted["min_positions"],
+    )
+
+    return adjusted
 
 
 class InsufficientDataError(ValueError):
@@ -401,17 +868,27 @@ async def _run_mps_optimization(
     constraints: dict,
     mps_params: dict,
     progress_callback,
+    tax_aware: bool = False,
+    tax_lots: list = None,
+    holdings: list = None,
+    current_weights: np.ndarray = None,
+    total_value: float = 0,
 ):
-    """Run MPS-based optimization."""
+    """
+    Run MPS-based optimization with optional tax awareness.
+
+    When tax_aware=True, the optimization considers the tax cost of selling
+    positions and penalizes high-turnover solutions accordingly.
+    """
     from tensor_portfolio.core.mps import MatrixProductState
     from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
     from tensor_portfolio.core.mpo import MatrixProductOperator
-    
+
     n_assets = len(symbols)
     bond_dim = mps_params.get("bond_dimension", 32)
     physical_dim = mps_params.get("physical_dimension", 40)
     max_sweeps = mps_params.get("max_sweeps", 10)
-    
+
     # Build MPS from returns
     mps = MatrixProductState(
         num_assets=n_assets,
@@ -471,36 +948,85 @@ def _run_mean_variance_optimization(
     symbols: list[str],
     risk_aversion: float,
     constraints: dict,
+    tax_aware: bool = False,
+    tax_lots: list = None,
+    holdings: list = None,
+    current_weights: np.ndarray = None,
+    total_value: float = 0,
 ):
-    """Run classic mean-variance optimization."""
+    """
+    Run classic mean-variance optimization with optional tax awareness.
+
+    When tax_aware=True, the objective includes a tax penalty for selling
+    positions with embedded capital gains.
+    """
     from scipy.optimize import minimize
-    
+
     n_assets = len(symbols)
     mean_returns = np.mean(returns, axis=0)
     cov_matrix = np.cov(returns.T)
-    
+
+    # Annual expected return (for comparing with tax cost)
+    annual_return_factor = 252  # Trading days
+
+    # Tax penalty coefficient - how much to penalize tax cost vs return
+    # A value of 1.0 means 1 rupee of tax is equivalent to 1 rupee of lost return
+    TAX_PENALTY = 1.0
+
     def objective(weights):
-        port_return = np.dot(weights, mean_returns)
-        port_var = np.dot(weights, np.dot(cov_matrix, weights))
-        return -(port_return - risk_aversion * port_var)
-    
+        port_return = np.dot(weights, mean_returns) * annual_return_factor
+        port_var = np.dot(weights, np.dot(cov_matrix, weights)) * annual_return_factor
+
+        # Base mean-variance objective
+        base_objective = -(port_return - risk_aversion * port_var)
+
+        # Add tax penalty if tax-aware
+        if tax_aware and tax_lots and holdings and current_weights is not None and total_value > 0:
+            tax_impact = _calculate_tax_impact(
+                holdings,
+                tax_lots,
+                current_weights,
+                weights,
+                total_value,
+                symbols,
+            )
+            # Normalize tax cost as fraction of portfolio value
+            tax_cost_fraction = tax_impact["tax_cost"] / total_value
+            base_objective += TAX_PENALTY * tax_cost_fraction
+
+        return base_objective
+
     # Constraints
     cons = [
         {"type": "eq", "fun": lambda w: np.sum(w) - 1},  # Budget
     ]
-    
+
     # Bounds
     bounds = [(constraints["min_weight"], constraints["max_weight"])] * n_assets
-    
+
+    # Initial point - start from current weights if tax-aware (less turnover)
+    if tax_aware and current_weights is not None:
+        x0 = current_weights
+    else:
+        x0 = np.ones(n_assets) / n_assets
+
     # Optimize
     result = minimize(
         objective,
-        x0=np.ones(n_assets) / n_assets,
+        x0=x0,
         method="SLSQP",
         bounds=bounds,
         constraints=cons,
+        options={"maxiter": 200},
     )
-    
+
+    logger.info(
+        "mean_variance_optimization_complete",
+        tax_aware=tax_aware,
+        converged=result.success,
+        iterations=result.nit,
+    )
+
     return {"weights": result.x}
 
 
@@ -637,9 +1163,10 @@ def run_backtest(
     method: str = "mps",
     rebalance_frequency: str = "monthly",
     initial_capital: float = 1000000,
+    transaction_cost_bps: float = 40,
 ):
     """
-    Run portfolio backtest.
+    Run portfolio backtest with transaction costs.
 
     Args:
         job_id: Unique job identifier
@@ -648,8 +1175,10 @@ def run_backtest(
         end_date: Backtest end date (ISO format)
         initial_weights: Initial portfolio weights
         method: Rebalancing method
-        rebalance_frequency: How often to rebalance
+        rebalance_frequency: How often to rebalance ('daily', 'weekly', 'monthly', 'quarterly')
         initial_capital: Starting capital
+        transaction_cost_bps: Transaction cost in basis points for rebalancing (default: 40 bps)
+            India typical costs: ~40 bps includes brokerage, STT, stamp duty, GST
     """
     import asyncio
     
@@ -667,7 +1196,7 @@ def run_backtest(
                 
                 await _update_job_status(db, job_id, "running", progress=20)
                 
-                # Run backtest simulation
+                # Run backtest simulation with transaction costs
                 result = _simulate_backtest(
                     prices,
                     symbols,
@@ -676,6 +1205,7 @@ def run_backtest(
                     start_date,
                     end_date,
                     rebalance_frequency,
+                    transaction_cost_bps=transaction_cost_bps,
                 )
                 
                 await _update_job_status(
@@ -704,60 +1234,175 @@ def _simulate_backtest(
     start_date: str,
     end_date: str,
     rebalance_frequency: str,
+    transaction_cost_bps: float = 40,  # 40 bps = 0.4% round trip (India)
 ):
-    """Simulate portfolio backtest."""
+    """
+    Simulate portfolio backtest with realistic transaction costs.
+
+    India transaction costs (approximate per trade):
+    - Brokerage: 0.03% (discount broker)
+    - STT: 0.1% on sell side
+    - Exchange/SEBI: ~0.0035%
+    - GST on brokerage: 18%
+    - Stamp duty: 0.015% on buy
+    Total: ~0.2% per trade, ~0.4% for buy+sell (rebalance)
+
+    Args:
+        prices: List of Price objects
+        symbols: List of symbols
+        initial_weights: Target weights
+        initial_capital: Starting capital
+        start_date: Backtest start
+        end_date: Backtest end
+        rebalance_frequency: 'daily', 'weekly', 'monthly', 'quarterly'
+        transaction_cost_bps: Transaction cost in basis points for full rebalance
+    """
     import pandas as pd
-    
+
+    # Transaction cost as decimal
+    TC = transaction_cost_bps / 10000
+
+    # Rebalance period mapping (trading days)
+    REBALANCE_PERIODS = {
+        "daily": 1,
+        "weekly": 5,
+        "monthly": 21,
+        "quarterly": 63,
+        "yearly": 252,
+    }
+    rebalance_period = REBALANCE_PERIODS.get(rebalance_frequency, 21)
+
     # Build price DataFrame
     df = pd.DataFrame([
         {"date": p.date, "symbol": p.symbol, "close": float(p.close)}
         for p in prices
     ])
-    
+
     if df.empty:
         return {"error": "No price data available"}
-    
+
     pivot = df.pivot(index="date", columns="symbol", values="close")
     returns = pivot.pct_change().dropna()
-    
+
+    # Ensure symbols are in correct order
+    returns = returns[symbols]
+
     # Filter date range
     start = pd.to_datetime(start_date).date()
     end = pd.to_datetime(end_date).date()
     returns = returns[(returns.index >= start) & (returns.index <= end)]
-    
+
     if returns.empty:
         return {"error": "No data in specified date range"}
-    
-    # Simulate portfolio
+
+    # Simulation tracking
     portfolio_values = [initial_capital]
+    target_weights = initial_weights.copy()
     weights = initial_weights.copy()
     dates = [returns.index[0]]
-    
+
+    # Cost tracking
+    total_transaction_costs = 0
+    num_rebalances = 0
+    rebalance_dates = []
+    days_since_rebalance = 0
+
     for i, (date, row) in enumerate(returns.iterrows()):
         # Calculate daily return
         daily_return = np.dot(weights, row.values)
         new_value = portfolio_values[-1] * (1 + daily_return)
+
+        # Update weights based on price movements (drift)
+        drifted_weights = weights * (1 + row.values)
+        drifted_weights = drifted_weights / drifted_weights.sum()
+
+        days_since_rebalance += 1
+
+        # Check if rebalancing is needed
+        if days_since_rebalance >= rebalance_period:
+            # Calculate turnover (sum of absolute weight changes)
+            turnover = np.sum(np.abs(target_weights - drifted_weights))
+
+            # Apply transaction costs proportional to turnover
+            # Turnover of 1 means 100% of portfolio traded
+            rebalance_cost = new_value * turnover * TC
+
+            # Deduct transaction cost from portfolio
+            new_value -= rebalance_cost
+            total_transaction_costs += rebalance_cost
+
+            # Reset to target weights
+            weights = target_weights.copy()
+            num_rebalances += 1
+            rebalance_dates.append(date)
+            days_since_rebalance = 0
+        else:
+            # Keep drifted weights
+            weights = drifted_weights
+
         portfolio_values.append(new_value)
         dates.append(date)
-        
-        # Update weights based on returns
-        new_weights = weights * (1 + row.values)
-        weights = new_weights / new_weights.sum()
-    
+
     # Calculate metrics
     total_return = (portfolio_values[-1] / initial_capital - 1)
     returns_series = pd.Series(portfolio_values).pct_change().dropna()
-    
+
+    # Calculate metrics without transaction costs for comparison
+    portfolio_no_tc = [initial_capital]
+    weights_no_tc = initial_weights.copy()
+    days_since_rebalance_no_tc = 0
+
+    for i, (date, row) in enumerate(returns.iterrows()):
+        daily_return = np.dot(weights_no_tc, row.values)
+        new_value_no_tc = portfolio_no_tc[-1] * (1 + daily_return)
+
+        drifted = weights_no_tc * (1 + row.values)
+        drifted = drifted / drifted.sum()
+
+        days_since_rebalance_no_tc += 1
+
+        if days_since_rebalance_no_tc >= rebalance_period:
+            weights_no_tc = initial_weights.copy()
+            days_since_rebalance_no_tc = 0
+        else:
+            weights_no_tc = drifted
+
+        portfolio_no_tc.append(new_value_no_tc)
+
+    return_no_tc = (portfolio_no_tc[-1] / initial_capital - 1)
+    tc_drag = return_no_tc - total_return
+
+    # Annualize
+    n_years = len(returns) / 252
+
+    logger.info(
+        "backtest_completed",
+        num_rebalances=num_rebalances,
+        total_transaction_costs=round(total_transaction_costs, 2),
+        tc_drag_pct=round(tc_drag * 100, 4),
+        periods=len(returns),
+    )
+
     return {
         "final_value": round(portfolio_values[-1], 2),
         "total_return": round(total_return * 100, 2),
-        "annualized_return": round(total_return / len(returns) * 252 * 100, 2),
+        "annualized_return": round((1 + total_return) ** (1 / n_years) - 1, 4) * 100 if n_years > 0 else 0,
         "volatility": round(returns_series.std() * np.sqrt(252) * 100, 2),
         "sharpe_ratio": round(
             (returns_series.mean() / returns_series.std()) * np.sqrt(252), 2
         ) if returns_series.std() > 0 else 0,
         "max_drawdown": round(_calculate_max_drawdown(portfolio_values) * 100, 2),
         "periods": len(returns),
+        "num_rebalances": num_rebalances,
+        "transaction_costs": {
+            "total": round(total_transaction_costs, 2),
+            "as_pct_of_initial": round(total_transaction_costs / initial_capital * 100, 4),
+            "cost_per_rebalance": round(total_transaction_costs / max(num_rebalances, 1), 2),
+            "drag_on_return_pct": round(tc_drag * 100, 4),
+            "cost_bps_used": transaction_cost_bps,
+        },
+        "return_without_tc": round(return_no_tc * 100, 2),
+        "rebalance_frequency": rebalance_frequency,
     }
 
 
