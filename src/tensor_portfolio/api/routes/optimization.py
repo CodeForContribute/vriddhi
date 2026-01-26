@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import Portfolio, OptimizationJob
+from tensor_portfolio.data.models import Portfolio, OptimizationRun
 from tensor_portfolio.workers.optimization import run_optimization, run_backtest
 
 logger = structlog.get_logger(__name__)
@@ -222,21 +222,23 @@ async def start_optimization(
             detail="Portfolio not found",
         )
 
-    # Create optimization job in database
+    # Create optimization run in database
     job_id = str(uuid4())
-    job = OptimizationJob(
+    job = OptimizationRun(
         id=UUID(job_id),
         portfolio_id=portfolio_uuid,
-        user_id=UUID(user_id),
+        risk_aversion=request.risk_aversion,
+        tax_awareness=request.tax_aware,
+        constraints=request.constraints.model_dump() if request.constraints else {},
+        bond_dimension=request.bond_dimension,
+        num_sweeps=100,
+        convergence_achieved=False,
+        expected_return=Decimal("0"),
+        expected_volatility=Decimal("0"),
+        sharpe_ratio=Decimal("0"),
+        recommended_weights={},
         status="pending",
-        method="mps" if request.bond_dimension else "mean_variance",
-        parameters=json.dumps({
-            "risk_aversion": float(request.risk_aversion),
-            "tax_aware": request.tax_aware,
-            "bond_dimension": request.bond_dimension,
-            "regime_aware": request.regime_aware,
-            "constraints": request.constraints.model_dump() if request.constraints else None,
-        }),
+        started_at=datetime.utcnow(),
     )
     db.add(job)
     await db.flush()
@@ -284,10 +286,13 @@ async def get_optimization_result(
             detail="Invalid job ID format",
         )
 
+    # Query optimization run with portfolio ownership check
     result = await db.execute(
-        select(OptimizationJob).where(
-            OptimizationJob.id == job_uuid,
-            OptimizationJob.user_id == UUID(user_id),
+        select(OptimizationRun)
+        .join(Portfolio, OptimizationRun.portfolio_id == Portfolio.id)
+        .where(
+            OptimizationRun.id == job_uuid,
+            Portfolio.user_id == UUID(user_id),
         )
     )
     job = result.scalar_one_or_none()
@@ -302,47 +307,32 @@ async def get_optimization_result(
     recommended_weights = []
     expected_return = Decimal("0")
     expected_volatility = Decimal("0")
-    sharpe_ratio = Decimal("0")
-    cvar_95 = None
-    estimated_tax_cost = None
+    # Use fields directly from the model
+    expected_return = job.expected_return or Decimal("0")
+    expected_volatility = job.expected_volatility or Decimal("0")
+    sharpe_ratio = job.sharpe_ratio or Decimal("0")
+    cvar_95 = job.cvar_95
+    estimated_tax_cost = job.estimated_tax_cost
     tax_savings = None
-    bond_dim = 32
-    num_sweeps = 0
-    convergence_achieved = False
-    truncation_error = None
-    duration_seconds = None
+    bond_dim = job.bond_dimension
+    num_sweeps = job.num_sweeps
+    convergence_achieved = job.convergence_achieved
+    truncation_error = float(job.truncation_error) if job.truncation_error else None
+    duration_seconds = float(job.duration_seconds) if job.duration_seconds else None
 
-    if job.result and job.status == "completed":
-        result_data = json.loads(job.result) if isinstance(job.result, str) else job.result
-
-        # Extract weights
-        weights = result_data.get("weights", {})
+    # Extract weights from recommended_weights field
+    if job.recommended_weights and job.status == "completed":
+        weights = job.recommended_weights
         for symbol, weight in weights.items():
             recommended_weights.append(
                 RecommendedWeight(
                     symbol=symbol,
                     security_id="",
                     current_weight=Decimal("0"),
-                    target_weight=Decimal(str(round(weight, 4))),
+                    target_weight=Decimal(str(round(float(weight), 4))),
                     change=Decimal("0"),
                 )
             )
-
-        # Extract metrics
-        optimized = result_data.get("optimized_metrics", {})
-        expected_return = Decimal(str(optimized.get("expected_return", 0)))
-        expected_volatility = Decimal(str(optimized.get("volatility", 0)))
-        sharpe_ratio = Decimal(str(optimized.get("sharpe_ratio", 0)))
-        cvar_95 = Decimal(str(optimized.get("cvar_95", 0))) if optimized.get("cvar_95") else None
-
-        # Extract convergence info
-        conv_info = result_data.get("convergence_info", {})
-        num_sweeps = conv_info.get("sweeps", 0)
-        convergence_achieved = conv_info.get("converged", False)
-
-    # Parse parameters
-    params = json.loads(job.parameters) if job.parameters else {}
-    bond_dim = params.get("bond_dimension", 32)
 
     return OptimizationResult(
         job_id=job_id,
@@ -384,10 +374,13 @@ async def cancel_optimization(
             detail="Invalid job ID format",
         )
 
+    # Query optimization run with portfolio ownership check
     result = await db.execute(
-        select(OptimizationJob).where(
-            OptimizationJob.id == job_uuid,
-            OptimizationJob.user_id == UUID(user_id),
+        select(OptimizationRun)
+        .join(Portfolio, OptimizationRun.portfolio_id == Portfolio.id)
+        .where(
+            OptimizationRun.id == job_uuid,
+            Portfolio.user_id == UUID(user_id),
         )
     )
     job = result.scalar_one_or_none()
@@ -440,10 +433,13 @@ async def get_optimization_status(
             detail="Invalid job ID format",
         )
 
+    # Query optimization run with portfolio ownership check
     result = await db.execute(
-        select(OptimizationJob).where(
-            OptimizationJob.id == job_uuid,
-            OptimizationJob.user_id == UUID(user_id),
+        select(OptimizationRun)
+        .join(Portfolio, OptimizationRun.portfolio_id == Portfolio.id)
+        .where(
+            OptimizationRun.id == job_uuid,
+            Portfolio.user_id == UUID(user_id),
         )
     )
     job = result.scalar_one_or_none()
@@ -493,10 +489,13 @@ async def get_optimization_result_endpoint(
             detail="Invalid job ID format",
         )
 
+    # Query optimization run with portfolio ownership check
     result = await db.execute(
-        select(OptimizationJob).where(
-            OptimizationJob.id == job_uuid,
-            OptimizationJob.user_id == UUID(user_id),
+        select(OptimizationRun)
+        .join(Portfolio, OptimizationRun.portfolio_id == Portfolio.id)
+        .where(
+            OptimizationRun.id == job_uuid,
+            Portfolio.user_id == UUID(user_id),
         )
     )
     job = result.scalar_one_or_none()
@@ -511,47 +510,32 @@ async def get_optimization_result_endpoint(
     recommended_weights = []
     expected_return = Decimal("0")
     expected_volatility = Decimal("0")
-    sharpe_ratio = Decimal("0")
-    cvar_95 = None
-    estimated_tax_cost = None
+    # Use fields directly from the model
+    expected_return = job.expected_return or Decimal("0")
+    expected_volatility = job.expected_volatility or Decimal("0")
+    sharpe_ratio = job.sharpe_ratio or Decimal("0")
+    cvar_95 = job.cvar_95
+    estimated_tax_cost = job.estimated_tax_cost
     tax_savings = None
-    bond_dim = 32
-    num_sweeps = 0
-    convergence_achieved = False
-    truncation_error = None
-    duration_seconds = None
+    bond_dim = job.bond_dimension
+    num_sweeps = job.num_sweeps
+    convergence_achieved = job.convergence_achieved
+    truncation_error = float(job.truncation_error) if job.truncation_error else None
+    duration_seconds = float(job.duration_seconds) if job.duration_seconds else None
 
-    if job.result and job.status == "completed":
-        result_data = json.loads(job.result) if isinstance(job.result, str) else job.result
-
-        # Extract weights
-        weights = result_data.get("weights", {})
+    # Extract weights from recommended_weights field
+    if job.recommended_weights and job.status == "completed":
+        weights = job.recommended_weights
         for symbol, weight in weights.items():
             recommended_weights.append(
                 RecommendedWeight(
                     symbol=symbol,
                     security_id="",
                     current_weight=Decimal("0"),
-                    target_weight=Decimal(str(round(weight, 4))),
+                    target_weight=Decimal(str(round(float(weight), 4))),
                     change=Decimal("0"),
                 )
             )
-
-        # Extract metrics
-        optimized = result_data.get("optimized_metrics", {})
-        expected_return = Decimal(str(optimized.get("expected_return", 0)))
-        expected_volatility = Decimal(str(optimized.get("volatility", 0)))
-        sharpe_ratio = Decimal(str(optimized.get("sharpe_ratio", 0)))
-        cvar_95 = Decimal(str(optimized.get("cvar_95", 0))) if optimized.get("cvar_95") else None
-
-        # Extract convergence info
-        conv_info = result_data.get("convergence_info", {})
-        num_sweeps = conv_info.get("sweeps", 0)
-        convergence_achieved = conv_info.get("converged", False)
-
-    # Parse parameters
-    params = json.loads(job.parameters) if job.parameters else {}
-    bond_dim = params.get("bond_dimension", 32)
 
     return OptimizationResult(
         job_id=job_id,
@@ -619,19 +603,26 @@ async def start_backtest(
 
     # Create backtest job in database
     job_id = str(uuid4())
-    job = OptimizationJob(
+    job = OptimizationRun(
         id=UUID(job_id),
         portfolio_id=portfolio_uuid,
-        user_id=UUID(user_id),
-        status="pending",
-        method="backtest",
-        parameters=json.dumps({
+        risk_aversion=request.risk_aversion,
+        tax_awareness=request.tax_aware,
+        constraints={
+            "backtest": True,
             "start_date": request.start_date,
             "end_date": request.end_date,
             "rebalance_frequency": request.rebalance_frequency,
-            "tax_aware": request.tax_aware,
-            "risk_aversion": float(request.risk_aversion),
-        }),
+        },
+        bond_dimension=32,
+        num_sweeps=100,
+        convergence_achieved=False,
+        expected_return=Decimal("0"),
+        expected_volatility=Decimal("0"),
+        sharpe_ratio=Decimal("0"),
+        recommended_weights={},
+        status="pending",
+        started_at=datetime.utcnow(),
     )
     db.add(job)
     await db.flush()
@@ -677,11 +668,13 @@ async def get_backtest_result(
             detail="Invalid job ID format",
         )
 
+    # Query backtest run with portfolio ownership check
     result = await db.execute(
-        select(OptimizationJob).where(
-            OptimizationJob.id == job_uuid,
-            OptimizationJob.user_id == UUID(user_id),
-            OptimizationJob.method == "backtest",
+        select(OptimizationRun)
+        .join(Portfolio, OptimizationRun.portfolio_id == Portfolio.id)
+        .where(
+            OptimizationRun.id == job_uuid,
+            Portfolio.user_id == UUID(user_id),
         )
     )
     job = result.scalar_one_or_none()
@@ -698,16 +691,16 @@ async def get_backtest_result(
             detail=f"Backtest job status: {job.status}. Results available when completed.",
         )
 
-    # Parse result
-    result_data = json.loads(job.result) if isinstance(job.result, str) else (job.result or {})
+    # Parse result from recommended_weights (used to store backtest results)
+    result_data = job.recommended_weights or {}
 
     return BacktestResult(
         job_id=job_id,
         portfolio_id=str(job.portfolio_id),
         total_return=Decimal(str(result_data.get("total_return", 0))),
         annualized_return=Decimal(str(result_data.get("annualized_return", 0))),
-        volatility=Decimal(str(result_data.get("volatility", 0))),
-        sharpe_ratio=Decimal(str(result_data.get("sharpe_ratio", 0))),
+        volatility=job.expected_volatility or Decimal("0"),
+        sharpe_ratio=job.sharpe_ratio or Decimal("0"),
         sortino_ratio=Decimal(str(result_data.get("sortino_ratio", 0))),
         max_drawdown=Decimal(str(result_data.get("max_drawdown", 0))),
         calmar_ratio=Decimal(str(result_data.get("calmar_ratio", 0))),

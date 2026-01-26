@@ -208,7 +208,7 @@ class Portfolio(Base):
     holdings: Mapped[list["Holding"]] = relationship("Holding", back_populates="portfolio", cascade="all, delete-orphan")
     tax_lots: Mapped[list["TaxLot"]] = relationship("TaxLot", back_populates="portfolio", cascade="all, delete-orphan")
     trades: Mapped[list["Trade"]] = relationship("Trade", back_populates="portfolio", cascade="all, delete-orphan")
-    optimization_jobs: Mapped[list["OptimizationJob"]] = relationship("OptimizationJob", back_populates="portfolio", cascade="all, delete-orphan")
+    optimization_runs: Mapped[list["OptimizationRun"]] = relationship("OptimizationRun", back_populates="portfolio", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index("ix_portfolios_user_id", "user_id"),
@@ -373,31 +373,38 @@ class Trade(Base):
 
 
 # Optimization Models
-class OptimizationJob(Base):
-    """Portfolio optimization job."""
-    __tablename__ = "optimization_jobs"
+class OptimizationRun(Base):
+    """Portfolio optimization run."""
+    __tablename__ = "optimization_runs"
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     portfolio_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
-    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    status: Mapped[OptimizationStatus] = mapped_column(Enum(OptimizationStatus), default=OptimizationStatus.PENDING)
-    method: Mapped[str] = mapped_column(String(50), default="mps")  # mps, mean_variance, risk_parity
-    risk_aversion: Mapped[float] = mapped_column(Float, default=2.0)
-    constraints: Mapped[dict] = mapped_column(JSONB, default=dict)
-    mps_params: Mapped[dict] = mapped_column(JSONB, default=dict)
-    result: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    risk_aversion: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    tax_awareness: Mapped[bool] = mapped_column(Boolean, default=True)
+    constraints: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    bond_dimension: Mapped[int] = mapped_column(Integer, nullable=False, default=32)
+    num_sweeps: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    convergence_achieved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    truncation_error: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 10), nullable=True)
+    expected_return: Mapped[Decimal] = mapped_column(Numeric(10, 6), nullable=False, default=Decimal("0"))
+    expected_volatility: Mapped[Decimal] = mapped_column(Numeric(10, 6), nullable=False, default=Decimal("0"))
+    sharpe_ratio: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False, default=Decimal("0"))
+    cvar_95: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 6), nullable=True)
+    estimated_tax_cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    recommended_weights: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_seconds: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships
-    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="optimization_jobs")
+    portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="optimization_runs")
 
-    __table_args__ = (
-        Index("ix_optimization_jobs_portfolio", "portfolio_id"),
-        Index("ix_optimization_jobs_status", "status"),
-    )
+
+# Backwards compatibility alias
+OptimizationJob = OptimizationRun
 
 
 # Market Data Models
