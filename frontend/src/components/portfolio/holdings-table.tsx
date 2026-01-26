@@ -28,94 +28,6 @@ interface HoldingsTableProps {
   isLoading?: boolean;
 }
 
-// Mock data for demo
-const mockHoldings: Holding[] = [
-  {
-    id: '1',
-    symbol: 'RELIANCE',
-    name: 'Reliance Industries Ltd',
-    quantity: 50,
-    average_price: 2400,
-    current_price: 2875,
-    invested_value: 120000,
-    current_value: 143750,
-    unrealized_pnl: 23750,
-    unrealized_pnl_percent: 19.79,
-    weight: 0.056,
-    day_change: 1250,
-    day_change_percent: 0.88,
-    is_ltcg_eligible: true,
-    holding_days: 456,
-  },
-  {
-    id: '2',
-    symbol: 'TCS',
-    name: 'Tata Consultancy Services Ltd',
-    quantity: 30,
-    average_price: 3200,
-    current_price: 3950,
-    invested_value: 96000,
-    current_value: 118500,
-    unrealized_pnl: 22500,
-    unrealized_pnl_percent: 23.44,
-    weight: 0.047,
-    day_change: -890,
-    day_change_percent: -0.75,
-    is_ltcg_eligible: true,
-    holding_days: 380,
-  },
-  {
-    id: '3',
-    symbol: 'HDFCBANK',
-    name: 'HDFC Bank Ltd',
-    quantity: 100,
-    average_price: 1580,
-    current_price: 1720,
-    invested_value: 158000,
-    current_value: 172000,
-    unrealized_pnl: 14000,
-    unrealized_pnl_percent: 8.86,
-    weight: 0.068,
-    day_change: 2100,
-    day_change_percent: 1.24,
-    is_ltcg_eligible: true,
-    holding_days: 520,
-  },
-  {
-    id: '4',
-    symbol: 'INFY',
-    name: 'Infosys Ltd',
-    quantity: 80,
-    average_price: 1450,
-    current_price: 1620,
-    invested_value: 116000,
-    current_value: 129600,
-    unrealized_pnl: 13600,
-    unrealized_pnl_percent: 11.72,
-    weight: 0.051,
-    day_change: 640,
-    day_change_percent: 0.50,
-    is_ltcg_eligible: false,
-    holding_days: 180,
-  },
-  {
-    id: '5',
-    symbol: 'ICICIBANK',
-    name: 'ICICI Bank Ltd',
-    quantity: 120,
-    average_price: 920,
-    current_price: 1085,
-    invested_value: 110400,
-    current_value: 130200,
-    unrealized_pnl: 19800,
-    unrealized_pnl_percent: 17.93,
-    weight: 0.051,
-    day_change: -360,
-    day_change_percent: -0.28,
-    is_ltcg_eligible: true,
-    holding_days: 400,
-  },
-];
 
 type SortKey = keyof Holding;
 type SortOrder = 'asc' | 'desc';
@@ -124,7 +36,7 @@ export function HoldingsTable({ holdings, isLoading }: HoldingsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('current_value');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
 
-  const data = holdings.length > 0 ? holdings : mockHoldings;
+  const data = holdings;
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -172,6 +84,17 @@ export function HoldingsTable({ holdings, isLoading }: HoldingsTableProps) {
         {[1, 2, 3, 4, 5].map((i) => (
           <div key={i} className="h-12 skeleton" />
         ))}
+      </div>
+    );
+  }
+
+  if (data.length === 0) {
+    return (
+      <div className="text-center py-12">
+        <p className="text-lg font-medium text-muted-foreground">No holdings</p>
+        <p className="text-sm text-muted-foreground mt-1">
+          Add holdings manually or import from your broker
+        </p>
       </div>
     );
   }

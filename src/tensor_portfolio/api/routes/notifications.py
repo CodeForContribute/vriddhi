@@ -7,13 +7,20 @@ Handles notification CRUD, marking as read, and filtering.
 from datetime import datetime
 from enum import Enum
 from typing import Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.data.models import (
+    Notification as NotificationModel,
+    NotificationCategory as NotificationCategoryEnum,
+)
 from tensor_portfolio.services.notification_service import (
     NotificationService,
     NotificationChannel,
@@ -34,13 +41,14 @@ router = APIRouter()
 
 
 class NotificationType(str, Enum):
-    """Notification type categories."""
+    """Notification type categories (matches DB enum)."""
 
-    PORTFOLIO_REBALANCE = "portfolio_rebalance"
-    TAX_LOSS_HARVESTING = "tax_loss_harvesting"
-    MARKET_REGIME = "market_regime"
-    PRICE_ALERT = "price_alert"
-    RISK_ALERT = "risk_alert"
+    PORTFOLIO_ALERTS = "portfolio_alerts"
+    TAX_NOTIFICATIONS = "tax_notifications"
+    MARKET_UPDATES = "market_updates"
+    PRICE_ALERTS = "price_alerts"
+    RISK_ALERTS = "risk_alerts"
+    SECURITY = "security"
     SYSTEM = "system"
 
 
@@ -104,129 +112,13 @@ class DeleteNotificationResponse(BaseModel):
 
 
 # =============================================================================
-# In-memory storage (would be database in production)
+# Helper functions for database operations
 # =============================================================================
 
-# Store notifications per user
-_user_notifications: dict[str, list[dict]] = {}
 
-
-def _get_mock_notifications(user_id: str) -> list[dict]:
-    """Get or create mock notifications for a user."""
-    if user_id not in _user_notifications:
-        _user_notifications[user_id] = [
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.PORTFOLIO_REBALANCE,
-                "priority": NotificationPriority.HIGH,
-                "title": "Portfolio Rebalance Recommended",
-                "message": "Your portfolio has drifted 5% from target allocation. Consider rebalancing to maintain your risk profile.",
-                "read": False,
-                "created_at": datetime(2026, 1, 12, 10, 30, 0),
-                "read_at": None,
-                "metadata": {"drift_percent": 5.2, "affected_assets": ["RELIANCE", "TCS", "HDFCBANK"]},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.TAX_LOSS_HARVESTING,
-                "priority": NotificationPriority.MEDIUM,
-                "title": "Tax Loss Harvesting Opportunity",
-                "message": "Potential tax savings of Rs 15,000 identified. INFY and WIPRO show unrealized losses that can offset gains.",
-                "read": False,
-                "created_at": datetime(2026, 1, 12, 7, 15, 0),
-                "read_at": None,
-                "metadata": {"potential_savings": 15000, "symbols": ["INFY", "WIPRO"]},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.MARKET_REGIME,
-                "priority": NotificationPriority.MEDIUM,
-                "title": "Market Regime Change Detected",
-                "message": "Detected shift to Bull-HighVol regime. Consider adjusting portfolio exposure.",
-                "read": True,
-                "created_at": datetime(2026, 1, 11, 14, 0, 0),
-                "read_at": datetime(2026, 1, 11, 16, 30, 0),
-                "metadata": {"from_regime": "Bull-LowVol", "to_regime": "Bull-HighVol", "confidence": 0.85},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.PRICE_ALERT,
-                "priority": NotificationPriority.LOW,
-                "title": "Price Target Reached: RELIANCE",
-                "message": "RELIANCE has reached your price target of Rs 2,850. Current price: Rs 2,875.",
-                "read": True,
-                "created_at": datetime(2026, 1, 10, 9, 45, 0),
-                "read_at": datetime(2026, 1, 10, 11, 0, 0),
-                "metadata": {"symbol": "RELIANCE", "target_price": 2850, "current_price": 2875},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.RISK_ALERT,
-                "priority": NotificationPriority.HIGH,
-                "title": "Portfolio Risk Elevated",
-                "message": "Your portfolio VaR has increased by 15% due to increased market volatility. Consider hedging strategies.",
-                "read": False,
-                "created_at": datetime(2026, 1, 9, 16, 20, 0),
-                "read_at": None,
-                "metadata": {"var_increase": 15, "current_var": 125000},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.TAX_LOSS_HARVESTING,
-                "priority": NotificationPriority.MEDIUM,
-                "title": "STCG to LTCG Transition",
-                "message": "TCS holding will become LTCG eligible in 5 days. Consider holding for tax benefits.",
-                "read": False,
-                "created_at": datetime(2026, 1, 8, 8, 0, 0),
-                "read_at": None,
-                "metadata": {"symbol": "TCS", "days_remaining": 5, "potential_tax_savings": 8500},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.SYSTEM,
-                "priority": NotificationPriority.LOW,
-                "title": "Sync Completed Successfully",
-                "message": "Portfolio sync completed. 5 holdings updated with latest prices.",
-                "read": True,
-                "created_at": datetime(2026, 1, 7, 18, 30, 0),
-                "read_at": datetime(2026, 1, 7, 19, 0, 0),
-                "metadata": {"holdings_updated": 5, "sync_duration_ms": 1250},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.PORTFOLIO_REBALANCE,
-                "priority": NotificationPriority.MEDIUM,
-                "title": "Sector Concentration Alert",
-                "message": "Banking sector now represents 35% of your portfolio, exceeding your 30% limit.",
-                "read": True,
-                "created_at": datetime(2026, 1, 6, 11, 15, 0),
-                "read_at": datetime(2026, 1, 6, 14, 0, 0),
-                "metadata": {"sector": "Banking", "current_weight": 35, "limit": 30},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.PRICE_ALERT,
-                "priority": NotificationPriority.LOW,
-                "title": "52-Week High: HDFCBANK",
-                "message": "HDFCBANK has reached a new 52-week high of Rs 1,720.",
-                "read": True,
-                "created_at": datetime(2026, 1, 5, 15, 45, 0),
-                "read_at": datetime(2026, 1, 5, 16, 0, 0),
-                "metadata": {"symbol": "HDFCBANK", "high_price": 1720, "previous_high": 1685},
-            },
-            {
-                "id": str(uuid4()),
-                "type": NotificationType.MARKET_REGIME,
-                "priority": NotificationPriority.MEDIUM,
-                "title": "Volatility Index Spike",
-                "message": "India VIX has spiked 20% today. Consider reviewing your risk exposure.",
-                "read": True,
-                "created_at": datetime(2026, 1, 4, 10, 30, 0),
-                "read_at": datetime(2026, 1, 4, 12, 0, 0),
-                "metadata": {"vix_change": 20, "current_vix": 18.5},
-            },
-        ]
-    return _user_notifications[user_id]
+def _map_notification_type(api_type: NotificationType) -> NotificationCategoryEnum:
+    """Map API notification type to DB enum."""
+    return NotificationCategoryEnum(api_type.value)
 
 
 # =============================================================================
@@ -241,6 +133,7 @@ async def list_notifications(
     notification_type: Optional[NotificationType] = Query(None, description="Filter by notification type"),
     unread_only: bool = Query(False, description="Show only unread notifications"),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     List all notifications for the current user with pagination.
@@ -248,30 +141,47 @@ async def list_notifications(
     Supports filtering by type and read status.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
+
+    # Build base query
+    query = select(NotificationModel).where(NotificationModel.user_id == user_uuid)
 
     # Apply filters
-    filtered = notifications.copy()
-
     if notification_type:
-        filtered = [n for n in filtered if n["type"] == notification_type]
+        db_type = _map_notification_type(notification_type)
+        query = query.where(NotificationModel.category == db_type)
 
     if unread_only:
-        filtered = [n for n in filtered if not n["read"]]
+        query = query.where(NotificationModel.is_read == False)
 
-    # Sort by created_at descending (newest first)
-    filtered.sort(key=lambda x: x["created_at"], reverse=True)
+    # Get total count
+    count_query = select(func.count(NotificationModel.id)).where(NotificationModel.user_id == user_uuid)
+    if notification_type:
+        db_type = _map_notification_type(notification_type)
+        count_query = count_query.where(NotificationModel.category == db_type)
+    if unread_only:
+        count_query = count_query.where(NotificationModel.is_read == False)
 
-    # Calculate pagination
-    total = len(filtered)
-    total_pages = (total + page_size - 1) // page_size
-    start_idx = (page - 1) * page_size
-    end_idx = start_idx + page_size
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
 
-    paginated = filtered[start_idx:end_idx]
+    # Get unread count (from all notifications, not filtered)
+    unread_query = select(func.count(NotificationModel.id)).where(
+        NotificationModel.user_id == user_uuid,
+        NotificationModel.is_read == False
+    )
+    unread_result = await db.execute(unread_query)
+    unread_count = unread_result.scalar() or 0
 
-    # Calculate unread count (from all notifications, not filtered)
-    unread_count = sum(1 for n in notifications if not n["read"])
+    # Apply sorting and pagination
+    query = query.order_by(NotificationModel.created_at.desc())
+    offset = (page - 1) * page_size
+    query = query.offset(offset).limit(page_size)
+
+    result = await db.execute(query)
+    notifications = result.scalars().all()
+
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
     logger.info(
         "listing_notifications",
@@ -284,17 +194,17 @@ async def list_notifications(
     return NotificationListResponse(
         notifications=[
             NotificationResponse(
-                id=n["id"],
-                type=n["type"],
-                priority=n["priority"],
-                title=n["title"],
-                message=n["message"],
-                read=n["read"],
-                created_at=n["created_at"],
-                read_at=n["read_at"],
-                metadata=n.get("metadata"),
+                id=str(n.id),
+                type=NotificationType(n.category.value),
+                priority=NotificationPriority(n.priority.value),
+                title=n.title,
+                message=n.message,
+                read=n.is_read,
+                created_at=n.created_at,
+                read_at=n.read_at,
+                metadata=n.metadata_json,
             )
-            for n in paginated
+            for n in notifications
         ],
         total=total,
         page=page,
@@ -307,6 +217,7 @@ async def list_notifications(
 @router.get("/unread-count")
 async def get_unread_count(
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get the count of unread notifications.
@@ -314,8 +225,14 @@ async def get_unread_count(
     Lightweight endpoint for badge updates.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
-    unread_count = sum(1 for n in notifications if not n["read"])
+    user_uuid = UUID(user_id)
+
+    unread_query = select(func.count(NotificationModel.id)).where(
+        NotificationModel.user_id == user_uuid,
+        NotificationModel.is_read == False
+    )
+    result = await db.execute(unread_query)
+    unread_count = result.scalar() or 0
 
     return {"unread_count": unread_count}
 
@@ -324,14 +241,28 @@ async def get_unread_count(
 async def get_notification(
     notification_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get a specific notification by ID.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
 
-    notification = next((n for n in notifications if n["id"] == notification_id), None)
+    try:
+        notification_uuid = UUID(notification_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid notification ID format",
+        )
+
+    query = select(NotificationModel).where(
+        NotificationModel.id == notification_uuid,
+        NotificationModel.user_id == user_uuid,
+    )
+    result = await db.execute(query)
+    notification = result.scalar_one_or_none()
 
     if not notification:
         raise HTTPException(
@@ -340,15 +271,15 @@ async def get_notification(
         )
 
     return NotificationResponse(
-        id=notification["id"],
-        type=notification["type"],
-        priority=notification["priority"],
-        title=notification["title"],
-        message=notification["message"],
-        read=notification["read"],
-        created_at=notification["created_at"],
-        read_at=notification["read_at"],
-        metadata=notification.get("metadata"),
+        id=str(notification.id),
+        type=NotificationType(notification.category.value),
+        priority=NotificationPriority(notification.priority.value),
+        title=notification.title,
+        message=notification.message,
+        read=notification.is_read,
+        created_at=notification.created_at,
+        read_at=notification.read_at,
+        metadata=notification.metadata_json,
     )
 
 
@@ -356,14 +287,28 @@ async def get_notification(
 async def mark_notification_read(
     notification_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Mark a specific notification as read.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
 
-    notification = next((n for n in notifications if n["id"] == notification_id), None)
+    try:
+        notification_uuid = UUID(notification_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid notification ID format",
+        )
+
+    query = select(NotificationModel).where(
+        NotificationModel.id == notification_uuid,
+        NotificationModel.user_id == user_uuid,
+    )
+    result = await db.execute(query)
+    notification = result.scalar_one_or_none()
 
     if not notification:
         raise HTTPException(
@@ -372,8 +317,9 @@ async def mark_notification_read(
         )
 
     read_at = datetime.utcnow()
-    notification["read"] = True
-    notification["read_at"] = read_at
+    notification.is_read = True
+    notification.read_at = read_at
+    await db.commit()
 
     logger.info(
         "notification_marked_read",
@@ -392,14 +338,28 @@ async def mark_notification_read(
 async def mark_notification_unread(
     notification_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Mark a specific notification as unread.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
 
-    notification = next((n for n in notifications if n["id"] == notification_id), None)
+    try:
+        notification_uuid = UUID(notification_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid notification ID format",
+        )
+
+    query = select(NotificationModel).where(
+        NotificationModel.id == notification_uuid,
+        NotificationModel.user_id == user_uuid,
+    )
+    result = await db.execute(query)
+    notification = result.scalar_one_or_none()
 
     if not notification:
         raise HTTPException(
@@ -407,8 +367,9 @@ async def mark_notification_unread(
             detail="Notification not found",
         )
 
-    notification["read"] = False
-    notification["read_at"] = None
+    notification.is_read = False
+    notification.read_at = None
+    await db.commit()
 
     logger.info(
         "notification_marked_unread",
@@ -427,6 +388,7 @@ async def mark_notification_unread(
 async def mark_all_notifications_read(
     notification_type: Optional[NotificationType] = Query(None, description="Only mark specific type as read"),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Mark all notifications as read.
@@ -434,21 +396,29 @@ async def mark_all_notifications_read(
     Optionally filter by notification type.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
 
     read_at = datetime.utcnow()
-    marked_count = 0
 
+    # Build query for unread notifications
+    query = select(NotificationModel).where(
+        NotificationModel.user_id == user_uuid,
+        NotificationModel.is_read == False
+    )
+
+    if notification_type:
+        db_type = _map_notification_type(notification_type)
+        query = query.where(NotificationModel.category == db_type)
+
+    result = await db.execute(query)
+    notifications = result.scalars().all()
+
+    marked_count = len(notifications)
     for notification in notifications:
-        if notification["read"]:
-            continue
+        notification.is_read = True
+        notification.read_at = read_at
 
-        if notification_type and notification["type"] != notification_type:
-            continue
-
-        notification["read"] = True
-        notification["read_at"] = read_at
-        marked_count += 1
+    await db.commit()
 
     logger.info(
         "all_notifications_marked_read",
@@ -467,25 +437,37 @@ async def mark_all_notifications_read(
 async def delete_notification(
     notification_id: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Delete a specific notification.
     """
     user_id = current_user["user_id"]
-    notifications = _get_mock_notifications(user_id)
+    user_uuid = UUID(user_id)
 
-    notification_idx = next(
-        (i for i, n in enumerate(notifications) if n["id"] == notification_id),
-        None,
+    try:
+        notification_uuid = UUID(notification_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid notification ID format",
+        )
+
+    query = select(NotificationModel).where(
+        NotificationModel.id == notification_uuid,
+        NotificationModel.user_id == user_uuid,
     )
+    result = await db.execute(query)
+    notification = result.scalar_one_or_none()
 
-    if notification_idx is None:
+    if not notification:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Notification not found",
         )
 
-    notifications.pop(notification_idx)
+    await db.delete(notification)
+    await db.commit()
 
     logger.info(
         "notification_deleted",

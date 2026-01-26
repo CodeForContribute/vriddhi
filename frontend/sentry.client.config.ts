@@ -38,12 +38,6 @@ Sentry.init({
       showEmail: true,
       isNameRequired: false,
       isEmailRequired: true,
-      triggerLabel: "Report a Bug",
-      formTitle: "Report an Issue",
-      submitButtonLabel: "Submit Report",
-      cancelButtonLabel: "Cancel",
-      confirmButtonLabel: "Confirm",
-      successMessageText: "Thank you for your feedback!",
     }),
   ],
 

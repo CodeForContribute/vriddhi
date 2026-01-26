@@ -202,10 +202,12 @@ def upgrade() -> None:
         WHERE current_weight > 0.01
     """)
 
-    # Tax lots eligible for long-term capital gains (held > 1 year)
+    # Tax lots eligible for long-term capital gains analysis
+    # Note: Cannot use CURRENT_DATE in partial index (not immutable)
+    # Using a regular index on purchase_date for LTCG queries instead
     op.execute("""
-        CREATE INDEX ix_tax_lots_ltcg_eligible ON tax_lots (portfolio_id, security_id)
-        WHERE is_closed = false AND purchase_date < (CURRENT_DATE - INTERVAL '1 year')
+        CREATE INDEX ix_tax_lots_ltcg_analysis ON tax_lots (portfolio_id, security_id, purchase_date)
+        WHERE is_closed = false
     """)
 
     # ==========================================================================
@@ -233,7 +235,7 @@ def downgrade() -> None:
     op.execute("ALTER TABLE prices RESET (autovacuum_analyze_scale_factor)")
 
     # Drop expression indexes
-    op.execute("DROP INDEX IF EXISTS ix_tax_lots_ltcg_eligible")
+    op.execute("DROP INDEX IF EXISTS ix_tax_lots_ltcg_analysis")
     op.execute("DROP INDEX IF EXISTS ix_holdings_significant")
 
     # Drop partial indexes

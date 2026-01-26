@@ -59,87 +59,75 @@ export default function OptimizePage() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const { data: portfolio } = useQuery({
-    queryKey: ['portfolio', 'primary'],
-    queryFn: () => api.getPortfolio('primary'),
-  });
-
-  const { data: optimizationResult, isLoading: resultLoading } = useQuery({
-    queryKey: ['optimization', jobId],
-    queryFn: () => api.getOptimizationStatus(jobId!),
-    enabled: !!jobId,
-    refetchInterval: (data) => 
-      data?.status === 'running' ? 2000 : false,
-  });
-
-  const [mockResult, setMockResult] = useState<any>(null);
-  const [isOptimizing, setIsOptimizing] = useState(false);
-  const [progress, setProgress] = useState(0);
-
-  const startOptimization = useMutation({
-    mutationFn: async () => {
-      // Simulate optimization with mock data
-      setIsOptimizing(true);
-      setProgress(0);
-      setMockResult(null);
-
-      // Simulate progress
-      for (let i = 0; i <= 100; i += 10) {
-        await new Promise(resolve => setTimeout(resolve, 200));
-        setProgress(i);
-      }
-
-      // Generate mock optimization result matching OptimizationResults component interface
-      const mockOptimizationResult = {
-        status: 'completed',
-        job_id: 'mock-' + Date.now(),
-        method: selectedMethod,
-        // Metrics for EfficientFrontierChart (as decimals, will be multiplied by 100)
-        current_metrics: {
-          expected_return: 0.125,  // 12.5%
-          volatility: 0.182,       // 18.2%
-          sharpe_ratio: 0.68,
-        },
-        optimized_metrics: {
-          expected_return: 0.158,  // 15.8%
-          volatility: 0.165,       // 16.5%
-          sharpe_ratio: 0.96,
-        },
-        // Comparison array for the Performance Comparison section (values as decimals)
-        comparison: [
-          { metric: 'expected_return', current: 0.125, optimized: 0.158, change: 0.033 },
-          { metric: 'volatility', current: 0.182, optimized: 0.165, change: -0.017 },
-          { metric: 'sharpe_ratio', current: 0.68, optimized: 0.96, change: 0.28 },
-          { metric: 'var_95', current: 0.028, optimized: 0.024, change: -0.004 },
-        ],
-        // Combined weights array matching component interface (weights as decimals)
-        weights: [
-          { symbol: 'RELIANCE', name: 'Reliance Industries', current_weight: 0.152, target_weight: 0.10, weight_change: -0.052, trade_direction: 'sell' as const, trade_value: 132600 },
-          { symbol: 'TCS', name: 'Tata Consultancy', current_weight: 0.128, target_weight: 0.10, weight_change: -0.028, trade_direction: 'sell' as const, trade_value: 71400 },
-          { symbol: 'HDFCBANK', name: 'HDFC Bank', current_weight: 0.115, target_weight: 0.10, weight_change: -0.015, trade_direction: 'sell' as const, trade_value: 38250 },
-          { symbol: 'INFY', name: 'Infosys', current_weight: 0.098, target_weight: 0.10, weight_change: 0.002, trade_direction: 'buy' as const, trade_value: 5100 },
-          { symbol: 'ICICIBANK', name: 'ICICI Bank', current_weight: 0.085, target_weight: 0.10, weight_change: 0.015, trade_direction: 'buy' as const, trade_value: 38250 },
-          { symbol: 'HINDUNILVR', name: 'Hindustan Unilever', current_weight: 0.072, target_weight: 0.10, weight_change: 0.028, trade_direction: 'buy' as const, trade_value: 71400 },
-          { symbol: 'ITC', name: 'ITC Ltd', current_weight: 0.065, target_weight: 0.10, weight_change: 0.035, trade_direction: 'buy' as const, trade_value: 89250 },
-          { symbol: 'BHARTIARTL', name: 'Bharti Airtel', current_weight: 0.058, target_weight: 0.10, weight_change: 0.042, trade_direction: 'buy' as const, trade_value: 107100 },
-          { symbol: 'KOTAKBANK', name: 'Kotak Bank', current_weight: 0.055, target_weight: 0.10, weight_change: 0.045, trade_direction: 'buy' as const, trade_value: 114750 },
-          { symbol: 'BAJFINANCE', name: 'Bajaj Finance', current_weight: 0, target_weight: 0.10, weight_change: 0.10, trade_direction: 'buy' as const, trade_value: 255000 },
-        ],
-        // Financial summary
-        total_buy_value: 680850,
-        total_sell_value: 242250,
-        estimated_fees: 1200,
-        estimated_tax: 4500,
-      };
-
-      setMockResult(mockOptimizationResult);
-      setIsOptimizing(false);
-      return mockOptimizationResult;
+  // Fetch user's portfolios to get the actual portfolio ID
+  const { data: portfolios } = useQuery({
+    queryKey: ['portfolios'],
+    queryFn: async () => {
+      const response = await api.portfolios.list();
+      return response.data;
     },
   });
 
-  const isRunning = isOptimizing;
-  const isComplete = mockResult?.status === 'completed';
+  const portfolioId = portfolios?.[0]?.id;
+
+  const [optimizationResult, setOptimizationResult] = useState<any>(null);
+  const [isOptimizing, setIsOptimizing] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const startOptimization = useMutation({
+    mutationFn: async () => {
+      setIsOptimizing(true);
+      setProgress(0);
+      setOptimizationResult(null);
+      setError(null);
+
+      // Start optimization job
+      if (!portfolioId) {
+        throw new Error('No portfolio found. Please create a portfolio first.');
+      }
+      const job = await api.startOptimization(portfolioId, {
+        method: selectedMethod,
+        risk_profile: selectedRisk,
+      });
+
+      setJobId(job.job_id);
+
+      // Poll for result
+      let attempts = 0;
+      const maxAttempts = 60;
+
+      while (attempts < maxAttempts) {
+        const status = await api.getOptimizationStatus(job.job_id);
+
+        if (status.progress !== undefined && status.progress !== null) {
+          setProgress(status.progress);
+        }
+
+        if (status.status === 'completed') {
+          setOptimizationResult(status);
+          setIsOptimizing(false);
+          return status;
+        }
+
+        if (status.status === 'failed') {
+          throw new Error(status.error || 'Optimization failed');
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        attempts++;
+      }
+
+      throw new Error('Optimization timeout');
+    },
+    onError: (err: any) => {
+      setIsOptimizing(false);
+      setError(err.message || 'Optimization failed. Please try again.');
+    },
+  });
+
+  const isRunning = isOptimizing || startOptimization.isPending;
+  const isComplete = optimizationResult?.status === 'completed';
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -152,6 +140,23 @@ export default function OptimizePage() {
           </p>
         </div>
       </div>
+
+      {/* Error Display */}
+      {error && (
+        <Card className="border-red-200 dark:border-red-800">
+          <CardContent className="py-4">
+            <div className="flex items-center gap-3 text-red-600">
+              <div className="p-2 rounded-full bg-red-100 dark:bg-red-900/30">
+                <Zap className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium">Optimization Failed</p>
+                <p className="text-sm text-muted-foreground">{error}</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Main Content */}
       <div className="grid gap-6 lg:grid-cols-3">
@@ -284,7 +289,7 @@ export default function OptimizePage() {
             className="w-full"
             size="lg"
             onClick={() => startOptimization.mutate()}
-            disabled={isRunning || startOptimization.isPending}
+            disabled={isRunning || startOptimization.isPending || !portfolioId}
           >
             {isRunning || startOptimization.isPending ? (
               <>
@@ -338,15 +343,15 @@ export default function OptimizePage() {
             </CardHeader>
             <CardContent className="h-[350px]">
               <EfficientFrontierChart
-                currentPortfolio={isComplete ? mockResult?.current_metrics : null}
-                optimizedPortfolio={isComplete ? mockResult?.optimized_metrics : null}
+                currentPortfolio={isComplete ? optimizationResult?.current_metrics : null}
+                optimizedPortfolio={isComplete ? optimizationResult?.optimized_metrics : null}
               />
             </CardContent>
           </Card>
 
           {/* Results */}
-          {isComplete && mockResult && (
-            <OptimizationResults result={mockResult} />
+          {isComplete && optimizationResult && (
+            <OptimizationResults result={optimizationResult} />
           )}
         </div>
       </div>

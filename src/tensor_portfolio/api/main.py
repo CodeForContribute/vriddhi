@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from tensor_portfolio import __version__
 from tensor_portfolio.config import settings
-from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports, notifications, mobile, brokers, reports, websocket
+from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports, notifications, mobile, brokers, reports, websocket, alerts
 from tensor_portfolio.api.middleware.rate_limit import RateLimitMiddleware
 from tensor_portfolio.api.dependencies import get_engine, get_redis
 
@@ -204,6 +204,11 @@ def create_app() -> FastAPI:
         websocket.router,
         prefix=f"/api/{settings.api_version}/ws",
         tags=["WebSocket"],
+    )
+    app.include_router(
+        alerts.router,
+        prefix=f"/api/{settings.api_version}/alerts",
+        tags=["Alerts"],
     )
 
     return app

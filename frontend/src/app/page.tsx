@@ -1,11 +1,11 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  Wallet, 
-  PieChart, 
+import {
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  PieChart,
   Activity,
   AlertTriangle,
   ArrowUpRight,
@@ -20,9 +20,43 @@ import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
 export default function Dashboard() {
-  const { data: portfolio, isLoading: portfolioLoading } = useQuery({
-    queryKey: ['portfolio', 'primary'],
-    queryFn: () => api.getPortfolio('primary'),
+  // First, fetch the list of portfolios to get the user's portfolio ID
+  const { data: portfolios, isLoading: portfoliosLoading } = useQuery({
+    queryKey: ['portfolios'],
+    queryFn: async () => {
+      const response = await api.portfolios.list();
+      return response.data;
+    },
+  });
+
+  // Get the first portfolio (or null if none)
+  const portfolioId = portfolios?.[0]?.id;
+
+  // Fetch portfolio summary (only if we have a portfolio ID)
+  const { data: summary, isLoading: summaryLoading } = useQuery({
+    queryKey: ['portfolio-summary', portfolioId],
+    queryFn: async () => {
+      const response = await api.portfolios.getSummary(portfolioId!);
+      return response.data;
+    },
+    enabled: !!portfolioId,
+  });
+
+  // Fetch holdings
+  const { data: holdings, isLoading: holdingsLoading } = useQuery({
+    queryKey: ['portfolio-holdings', portfolioId],
+    queryFn: async () => {
+      const response = await api.portfolios.getHoldings(portfolioId!);
+      return response.data;
+    },
+    enabled: !!portfolioId,
+  });
+
+  // Fetch tax data for STCG/LTCG breakdown
+  const { data: taxData } = useQuery({
+    queryKey: ['unrealized-gains', portfolioId],
+    queryFn: () => api.getUnrealizedGains(portfolioId!),
+    enabled: !!portfolioId,
   });
 
   const { data: regime, isLoading: regimeLoading } = useQuery({
@@ -35,20 +69,50 @@ export default function Dashboard() {
     queryFn: () => api.getAlerts(),
   });
 
-  // Mock data for demo
-  const summaryData = portfolio?.summary || {
-    current_value: 2547832,
-    total_invested: 2100000,
-    total_pnl: 447832,
-    total_pnl_percent: 21.32,
-    day_change: 12450,
-    day_change_percent: 0.49,
-    unrealized_stcg: 125000,
-    unrealized_ltcg: 322832,
-  };
+  const portfolioLoading = portfoliosLoading || summaryLoading || holdingsLoading;
 
-  const isPositive = summaryData.total_pnl >= 0;
-  const isDayPositive = summaryData.day_change >= 0;
+  // Map backend response to frontend expected format
+  const summaryData = summary ? {
+    current_value: Number(summary.total_value) || 0,
+    total_invested: Number(summary.total_cost) || 0,
+    total_pnl: Number(summary.total_gain) || 0,
+    total_pnl_percent: Number(summary.total_gain_pct) || 0,
+    day_change: Number(summary.day_change) || 0,
+    day_change_percent: Number(summary.day_change_pct) || 0,
+    unrealized_stcg: Number(taxData?.unrealized_stcg) || 0,
+    unrealized_ltcg: Number(taxData?.unrealized_ltcg) || 0,
+  } : null;
+
+  const isPositive = (summaryData?.total_pnl ?? 0) >= 0;
+  const isDayPositive = (summaryData?.day_change ?? 0) >= 0;
+
+  // Show message if no portfolio exists
+  if (!portfolioLoading && !portfolioId) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold">Dashboard</h1>
+            <p className="text-muted-foreground">
+              Welcome! Get started by creating a portfolio.
+            </p>
+          </div>
+          <RegimeIndicator regime={regime} isLoading={regimeLoading} />
+        </div>
+        <Card className="p-6">
+          <div className="text-center">
+            <h2 className="text-lg font-semibold mb-2">No Portfolio Found</h2>
+            <p className="text-muted-foreground mb-4">
+              Create a portfolio to start tracking your investments.
+            </p>
+            <a href="/portfolio" className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+              Go to Portfolio
+            </a>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -72,7 +136,7 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">
-              {formatCurrency(summaryData.current_value)}
+              {summaryLoading ? '...' : formatCurrency(summaryData?.current_value ?? 0)}
             </div>
             <div className={cn(
               "flex items-center text-xs",
@@ -83,7 +147,7 @@ export default function Dashboard() {
               ) : (
                 <ArrowDownRight className="h-3 w-3 mr-1" />
               )}
-              {formatCurrency(Math.abs(summaryData.day_change))} today
+              {formatCurrency(Math.abs(summaryData?.day_change ?? 0))} today
             </div>
           </CardContent>
         </Card>
@@ -102,13 +166,13 @@ export default function Dashboard() {
               "text-2xl font-bold tabular-nums",
               isPositive ? "text-positive" : "text-negative"
             )}>
-              {isPositive ? '+' : ''}{formatCurrency(summaryData.total_pnl)}
+              {summaryLoading ? '...' : (isPositive ? '+' : '') + formatCurrency(summaryData?.total_pnl ?? 0)}
             </div>
             <p className={cn(
               "text-xs",
               isPositive ? "text-positive" : "text-negative"
             )}>
-              {isPositive ? '+' : ''}{formatPercent(summaryData.total_pnl_percent)} return
+              {isPositive ? '+' : ''}{formatPercent(summaryData?.total_pnl_percent ?? 0)} return
             </p>
           </CardContent>
         </Card>
@@ -120,7 +184,7 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">
-              {formatCurrency(summaryData.unrealized_stcg)}
+              {summaryLoading ? '...' : formatCurrency(summaryData?.unrealized_stcg ?? 0)}
             </div>
             <p className="text-xs text-muted-foreground">
               15% tax if realized
@@ -135,7 +199,7 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">
-              {formatCurrency(summaryData.unrealized_ltcg)}
+              {summaryLoading ? '...' : formatCurrency(summaryData?.unrealized_ltcg ?? 0)}
             </div>
             <p className="text-xs text-muted-foreground">
               10% tax above Rs 1.25L
@@ -182,7 +246,7 @@ export default function Dashboard() {
             <CardTitle>Asset Allocation</CardTitle>
           </CardHeader>
           <CardContent className="h-[350px]">
-            <AllocationPieChart data={portfolio?.asset_allocation} />
+            <AllocationPieChart data={holdings} />
           </CardContent>
         </Card>
       </div>
@@ -193,7 +257,7 @@ export default function Dashboard() {
           <CardTitle>Holdings</CardTitle>
         </CardHeader>
         <CardContent>
-          <HoldingsTable holdings={portfolio?.holdings || []} isLoading={portfolioLoading} />
+          <HoldingsTable holdings={holdings || []} isLoading={portfolioLoading} />
         </CardContent>
       </Card>
     </div>

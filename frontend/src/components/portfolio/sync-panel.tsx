@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   RefreshCw,
@@ -76,47 +76,16 @@ interface SyncHistoryItem {
   errors_count: number;
 }
 
-// Mock data for demo mode
-const mockSyncStatus: SyncStatus = {
+// Default status when API is unavailable
+const defaultSyncStatus: SyncStatus = {
   portfolio_id: 'primary',
-  last_sync_time: new Date(Date.now() - 30 * 60 * 1000).toISOString(), // 30 mins ago
-  last_sync_status: 'completed',
-  last_sync_type: 'full',
+  last_sync_time: null,
+  last_sync_status: 'idle',
+  last_sync_type: null,
   current_sync: null,
-  total_value: 2547832,
-  total_unrealized_gain: 447832,
-  holdings_count: 5,
-};
-
-const mockSyncResult: SyncResult = {
-  sync_id: 'mock-sync-1',
-  status: 'completed',
-  prices_synced: 5,
-  prices_failed: 0,
-  valuation_summary: {
-    total_value: 2547832,
-    total_cost_basis: 2100000,
-    total_unrealized_gain: 447832,
-    total_unrealized_gain_pct: 21.32,
-    day_change: 12450,
-    day_change_pct: 0.49,
-  },
-  corporate_actions_found: 2,
-  corporate_actions: [
-    {
-      symbol: 'RELIANCE',
-      action_type: 'dividend',
-      ex_date: '2024-12-15',
-      details: { amount: 10, type: 'interim' },
-    },
-    {
-      symbol: 'HDFCBANK',
-      action_type: 'dividend',
-      ex_date: '2024-11-20',
-      details: { amount: 19, type: 'final' },
-    },
-  ],
-  duration_seconds: 3.5,
+  total_value: null,
+  total_unrealized_gain: null,
+  holdings_count: 0,
 };
 
 export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: SyncPanelProps) {
@@ -135,7 +104,7 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
       try {
         return await api.getSyncStatus(portfolioId);
       } catch {
-        return mockSyncStatus;
+        return defaultSyncStatus;
       }
     },
     refetchInterval: isSyncing ? 1000 : false, // Poll during sync
@@ -160,14 +129,7 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
       setIsSyncing(true);
       setSyncProgress(0);
       setSyncStep('Initializing sync...');
-
-      try {
-        const result = await api.fullSync(portfolioId, true);
-        return result;
-      } catch {
-        // Demo mode: simulate sync
-        return simulateSync();
-      }
+      return await api.fullSync(portfolioId, true);
     },
     onSuccess: async (data) => {
       // Poll for result
@@ -217,23 +179,22 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
         attempts++;
       }
 
-      // Timeout - use mock result
-      setLastResult(mockSyncResult);
+      // Timeout - sync may have completed
       setIsSyncing(false);
-      toast.success(
-        'Full sync completed',
-        'Updated 5 prices. Day change: +Rs 12,450'
+      queryClient.invalidateQueries({ queryKey: ['sync-status'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+      toast.error(
+        'Sync timeout',
+        'Sync took longer than expected. Please check your portfolio.'
       );
       if (onSyncComplete) onSyncComplete();
     },
     onError: () => {
-      setLastResult(mockSyncResult);
       setIsSyncing(false);
-      toast.success(
-        'Full sync completed',
-        'Updated 5 prices. Day change: +Rs 12,450'
+      toast.error(
+        'Sync failed',
+        'Unable to sync portfolio. Please check your broker connection.'
       );
-      if (onSyncComplete) onSyncComplete();
     },
   });
 
@@ -243,13 +204,7 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
       setIsSyncing(true);
       setSyncProgress(0);
       setSyncStep('Fetching latest prices...');
-
-      try {
-        return await api.quickSync(portfolioId);
-      } catch {
-        // Demo mode: simulate quick sync
-        return simulateQuickSync();
-      }
+      return await api.quickSync(portfolioId);
     },
     onSuccess: (data) => {
       setLastResult(data);
@@ -269,50 +224,14 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
       if (onSyncComplete) onSyncComplete();
     },
     onError: () => {
-      setLastResult(mockSyncResult);
       setIsSyncing(false);
-      toast.success(
-        'Quick sync completed',
-        'Updated 5 prices. Day change: +Rs 12,450'
+      toast.error(
+        'Quick sync failed',
+        'Unable to fetch latest prices. Please try again.'
       );
-      if (onSyncComplete) onSyncComplete();
     },
   });
 
-  // Simulate sync for demo mode
-  const simulateSync = useCallback(async (): Promise<any> => {
-    const steps = [
-      { progress: 20, step: 'Fetching portfolio holdings...' },
-      { progress: 40, step: 'Fetching latest prices...' },
-      { progress: 60, step: 'Calculating valuations...' },
-      { progress: 80, step: 'Syncing corporate actions...' },
-      { progress: 100, step: 'Sync completed!' },
-    ];
-
-    for (const { progress, step } of steps) {
-      setSyncProgress(progress);
-      setSyncStep(step);
-      await new Promise((resolve) => setTimeout(resolve, 800));
-    }
-
-    return { sync_id: 'demo-sync-' + Date.now() };
-  }, []);
-
-  const simulateQuickSync = useCallback(async (): Promise<SyncResult> => {
-    const steps = [
-      { progress: 30, step: 'Fetching prices for 5 holdings...' },
-      { progress: 70, step: 'Updating valuations...' },
-      { progress: 100, step: 'Complete!' },
-    ];
-
-    for (const { progress, step } of steps) {
-      setSyncProgress(progress);
-      setSyncStep(step);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-
-    return mockSyncResult;
-  }, []);
 
   // Format relative time
   const formatRelativeTime = (dateStr: string | null): string => {
@@ -349,7 +268,7 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
     }
   };
 
-  const status = syncStatus || mockSyncStatus;
+  const status = syncStatus || defaultSyncStatus;
   const statusDisplay = getStatusDisplay(status.last_sync_status);
   const StatusIcon = statusDisplay.icon;
 

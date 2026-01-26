@@ -14,47 +14,8 @@ interface StressTestTableProps {
   scenarios?: StressScenario[];
 }
 
-const defaultScenarios: StressScenario[] = [
-  {
-    scenario_name: 'COVID Crash (Mar 2020)',
-    scenario_description: 'Rapid market decline due to pandemic uncertainty',
-    portfolio_impact: -485000,
-    portfolio_impact_percent: -19.0,
-  },
-  {
-    scenario_name: 'Global Financial Crisis (2008)',
-    scenario_description: 'Lehman collapse and credit crisis',
-    portfolio_impact: -892000,
-    portfolio_impact_percent: -35.0,
-  },
-  {
-    scenario_name: 'Demonetization (Nov 2016)',
-    scenario_description: 'Currency demonetization shock',
-    portfolio_impact: -178500,
-    portfolio_impact_percent: -7.0,
-  },
-  {
-    scenario_name: 'IL&FS Crisis (Sep 2018)',
-    scenario_description: 'NBFC liquidity crisis',
-    portfolio_impact: -306000,
-    portfolio_impact_percent: -12.0,
-  },
-  {
-    scenario_name: 'Taper Tantrum (May 2013)',
-    scenario_description: 'Fed tapering announcement shock',
-    portfolio_impact: -229500,
-    portfolio_impact_percent: -9.0,
-  },
-  {
-    scenario_name: 'Rate Hike Cycle (2022)',
-    scenario_description: 'Aggressive central bank tightening',
-    portfolio_impact: -255000,
-    portfolio_impact_percent: -10.0,
-  },
-];
-
 export function StressTestTable({ scenarios }: StressTestTableProps) {
-  const data = scenarios || defaultScenarios;
+  const data = scenarios || [];
 
   const getSeverityColor = (percent: number) => {
     const abs = Math.abs(percent);
@@ -63,6 +24,18 @@ export function StressTestTable({ scenarios }: StressTestTableProps) {
     if (abs >= 10) return 'bg-yellow-500';
     return 'bg-green-500';
   };
+
+  if (data.length === 0) {
+    return (
+      <div className="text-center py-8">
+        <TrendingDown className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
+        <p className="text-muted-foreground">No stress test data available</p>
+        <p className="text-sm text-muted-foreground mt-1">
+          Add holdings to your portfolio to see stress test scenarios
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="overflow-x-auto">

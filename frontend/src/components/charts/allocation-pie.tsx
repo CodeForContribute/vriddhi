@@ -13,16 +13,6 @@ const COLORS = [
   'hsl(45, 93%, 47%)',   // Yellow
 ];
 
-// Mock data
-const defaultData = [
-  { name: 'Large Cap', value: 35 },
-  { name: 'Mid Cap', value: 25 },
-  { name: 'Small Cap', value: 15 },
-  { name: 'IT', value: 10 },
-  { name: 'Banking', value: 8 },
-  { name: 'Pharma', value: 5 },
-  { name: 'Others', value: 2 },
-];
 
 interface AllocationPieChartProps {
   data?: Record<string, number>;
@@ -56,7 +46,20 @@ export function AllocationPieChart({ data, type = 'sector' }: AllocationPieChart
         name,
         value: Number(value) * 100, // Convert to percentage
       }))
-    : defaultData;
+    : [];
+
+  if (chartData.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-center">
+          <p className="text-muted-foreground">No allocation data</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Add holdings to see {type} allocation
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center h-full">

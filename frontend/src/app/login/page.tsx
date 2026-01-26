@@ -69,7 +69,15 @@ export default function LoginPage() {
 
         if (!registerResponse.ok) {
           const errorData = await registerResponse.json();
-          throw new Error(errorData.detail || 'Registration failed');
+          // Handle validation errors (array format) and simple errors (string format)
+          let errorMessage = 'Registration failed';
+          if (Array.isArray(errorData.detail)) {
+            // Pydantic validation error format: [{loc: [...], msg: "...", type: "..."}]
+            errorMessage = errorData.detail.map((e: any) => e.msg).join('. ');
+          } else if (typeof errorData.detail === 'string') {
+            errorMessage = errorData.detail;
+          }
+          throw new Error(errorMessage);
         }
 
         const data = await registerResponse.json();
@@ -89,7 +97,13 @@ export default function LoginPage() {
 
         if (!loginResponse.ok) {
           const errorData = await loginResponse.json();
-          throw new Error(errorData.detail || 'Invalid credentials');
+          let errorMessage = 'Invalid credentials';
+          if (Array.isArray(errorData.detail)) {
+            errorMessage = errorData.detail.map((e: any) => e.msg).join('. ');
+          } else if (typeof errorData.detail === 'string') {
+            errorMessage = errorData.detail;
+          }
+          throw new Error(errorMessage);
         }
 
         const data = await loginResponse.json();
@@ -120,7 +134,13 @@ export default function LoginPage() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to initiate Google login');
+        let errorMessage = 'Failed to initiate Google login';
+        if (Array.isArray(errorData.detail)) {
+          errorMessage = errorData.detail.map((e: any) => e.msg).join('. ');
+        } else if (typeof errorData.detail === 'string') {
+          errorMessage = errorData.detail;
+        }
+        throw new Error(errorMessage);
       }
 
       const data = await response.json();

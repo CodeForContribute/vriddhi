@@ -51,41 +51,8 @@ interface HarvestingOpportunitiesProps {
   portfolioId?: string;
 }
 
-const defaultOpportunities: HarvestingOpportunity[] = [
-  {
-    symbol: 'TATAMOTORS',
-    name: 'Tata Motors Ltd',
-    quantity: 50,
-    cost_basis: 95000,
-    current_value: 78500,
-    unrealized_loss: -16500,
-    tax_savings: 2475,
-    replacement_suggestion: 'M&M',
-  },
-  {
-    symbol: 'ADANIPORTS',
-    name: 'Adani Ports and SEZ',
-    quantity: 40,
-    cost_basis: 52000,
-    current_value: 44800,
-    unrealized_loss: -7200,
-    tax_savings: 1080,
-    replacement_suggestion: 'JSWSTEEL',
-  },
-  {
-    symbol: 'WIPRO',
-    name: 'Wipro Ltd',
-    quantity: 100,
-    cost_basis: 48000,
-    current_value: 42500,
-    unrealized_loss: -5500,
-    tax_savings: 825,
-    replacement_suggestion: 'TECHM',
-  },
-];
-
 export function HarvestingOpportunities({ opportunities, portfolioId = 'default' }: HarvestingOpportunitiesProps) {
-  const [data, setData] = useState(opportunities || defaultOpportunities);
+  const [data, setData] = useState(opportunities || []);
   const [harvestingSymbol, setHarvestingSymbol] = useState<string | null>(null);
   const [harvestingAll, setHarvestingAll] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);

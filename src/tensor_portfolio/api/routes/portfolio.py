@@ -4,7 +4,7 @@ Portfolio management routes.
 Handles portfolio CRUD, holdings import, and performance tracking.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 from uuid import UUID, uuid4
@@ -790,6 +790,8 @@ async def get_portfolio_performance(
 ):
     """
     Get portfolio performance metrics.
+
+    Calculates returns for various periods based on price history.
     """
     try:
         portfolio_uuid = UUID(portfolio_id)
@@ -814,19 +816,157 @@ async def get_portfolio_performance(
             detail="Portfolio not found",
         )
 
-    # Performance calculation would require historical portfolio values
-    # For now, return empty metrics that can be calculated when price history is available
+    # Get holdings for this portfolio
+    holdings_result = await db.execute(
+        select(HoldingModel, SecurityModel)
+        .join(SecurityModel, HoldingModel.security_id == SecurityModel.id)
+        .where(HoldingModel.portfolio_id == portfolio_uuid)
+    )
+    holdings_with_securities = holdings_result.all()
+
+    if not holdings_with_securities:
+        # No holdings, return None for all metrics
+        return PerformanceResponse(
+            returns_1d=None, returns_1w=None, returns_1m=None,
+            returns_3m=None, returns_6m=None, returns_1y=None,
+            returns_ytd=None, sharpe_ratio=None, volatility=None, max_drawdown=None,
+        )
+
+    # Define periods to calculate
+    today = date.today()
+    periods = {
+        "1d": today - timedelta(days=1),
+        "1w": today - timedelta(weeks=1),
+        "1m": today - timedelta(days=30),
+        "3m": today - timedelta(days=90),
+        "6m": today - timedelta(days=180),
+        "1y": today - timedelta(days=365),
+        "ytd": date(today.year, 1, 1),
+    }
+
+    # Calculate current portfolio value
+    current_value = Decimal("0")
+    total_cost = Decimal("0")
+    security_ids = []
+
+    for holding, security in holdings_with_securities:
+        security_ids.append(security.id)
+        total_cost += holding.total_cost_basis
+
+        # Get latest price for this security
+        price_result = await db.execute(
+            select(PriceModel.close)
+            .where(PriceModel.security_id == security.id)
+            .order_by(PriceModel.date.desc())
+            .limit(1)
+        )
+        latest_price = price_result.scalar_one_or_none()
+        if latest_price:
+            current_value += holding.quantity * Decimal(str(latest_price))
+
+    if current_value == 0 or total_cost == 0:
+        return PerformanceResponse(
+            returns_1d=None, returns_1w=None, returns_1m=None,
+            returns_3m=None, returns_6m=None, returns_1y=None,
+            returns_ytd=None, sharpe_ratio=None, volatility=None, max_drawdown=None,
+        )
+
+    # Calculate returns for each period
+    returns = {}
+    for period_name, start_date in periods.items():
+        period_value = Decimal("0")
+        has_data = True
+
+        for holding, security in holdings_with_securities:
+            # Get price at start of period
+            price_result = await db.execute(
+                select(PriceModel.close)
+                .where(
+                    PriceModel.security_id == security.id,
+                    PriceModel.date <= start_date
+                )
+                .order_by(PriceModel.date.desc())
+                .limit(1)
+            )
+            period_price = price_result.scalar_one_or_none()
+            if period_price:
+                period_value += holding.quantity * Decimal(str(period_price))
+            else:
+                # Use cost basis as fallback if no price data
+                period_value += holding.total_cost_basis
+                has_data = False
+
+        if period_value > 0 and has_data:
+            period_return = ((current_value - period_value) / period_value * 100).quantize(Decimal("0.01"))
+            returns[period_name] = period_return
+        else:
+            returns[period_name] = None
+
+    # Calculate volatility and Sharpe ratio using daily returns over last year
+    daily_returns = []
+    for i in range(365):
+        day = today - timedelta(days=i)
+        prev_day = today - timedelta(days=i+1)
+
+        day_value = Decimal("0")
+        prev_value = Decimal("0")
+
+        for holding, security in holdings_with_securities:
+            # Get price for day
+            day_price_result = await db.execute(
+                select(PriceModel.close)
+                .where(PriceModel.security_id == security.id, PriceModel.date == day)
+            )
+            day_price = day_price_result.scalar_one_or_none()
+
+            # Get price for prev day
+            prev_price_result = await db.execute(
+                select(PriceModel.close)
+                .where(PriceModel.security_id == security.id, PriceModel.date == prev_day)
+            )
+            prev_price = prev_price_result.scalar_one_or_none()
+
+            if day_price and prev_price:
+                day_value += holding.quantity * Decimal(str(day_price))
+                prev_value += holding.quantity * Decimal(str(prev_price))
+
+        if prev_value > 0 and day_value > 0:
+            daily_return = float((day_value - prev_value) / prev_value)
+            daily_returns.append(daily_return)
+
+        # Limit to 252 trading days for Sharpe calculation
+        if len(daily_returns) >= 252:
+            break
+
+    volatility = None
+    sharpe_ratio = None
+    max_drawdown = None
+
+    if len(daily_returns) >= 30:
+        import math
+        # Calculate annualized volatility
+        mean_return = sum(daily_returns) / len(daily_returns)
+        variance = sum((r - mean_return) ** 2 for r in daily_returns) / len(daily_returns)
+        std_dev = math.sqrt(variance)
+        volatility = Decimal(str(std_dev * math.sqrt(252) * 100)).quantize(Decimal("0.01"))
+
+        # Calculate Sharpe ratio (assuming 6% risk-free rate for India)
+        risk_free_daily = 0.06 / 252
+        excess_return = mean_return - risk_free_daily
+        if std_dev > 0:
+            sharpe_ratio = Decimal(str(excess_return / std_dev * math.sqrt(252))).quantize(Decimal("0.01"))
+
     return PerformanceResponse(
-        returns_1d=None,
-        returns_1w=None,
-        returns_1m=None,
-        returns_3m=None,
-        returns_6m=None,
-        returns_1y=None,
-        returns_ytd=None,
-        sharpe_ratio=None,
-        volatility=None,
-        max_drawdown=None,
+        returns_1d=returns.get("1d"),
+        returns_1w=returns.get("1w"),
+        returns_1m=returns.get("1m"),
+        returns_3m=returns.get("3m"),
+        returns_6m=returns.get("6m"),
+        returns_1y=returns.get("1y"),
+        returns_ytd=returns.get("ytd"),
+        sharpe_ratio=sharpe_ratio,
+        volatility=volatility,
+        max_drawdown=max_drawdown,
     )
 
 

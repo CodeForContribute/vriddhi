@@ -28,31 +28,45 @@ export default function TaxPage() {
   const [showYearDropdown, setShowYearDropdown] = useState(false);
   const years = [2024, 2023, 2022, 2021];
 
+  // Fetch user's portfolios to get the actual portfolio ID
+  const { data: portfolios } = useQuery({
+    queryKey: ['portfolios'],
+    queryFn: async () => {
+      const response = await api.portfolios.list();
+      return response.data;
+    },
+  });
+
+  const portfolioId = portfolios?.[0]?.id;
+
   const { data: unrealizedGains } = useQuery({
-    queryKey: ['unrealized-gains', 'primary'],
-    queryFn: () => api.getUnrealizedGains('primary'),
+    queryKey: ['unrealized-gains', portfolioId],
+    queryFn: () => api.getUnrealizedGains(portfolioId!),
+    enabled: !!portfolioId,
   });
 
   const { data: taxLots } = useQuery({
-    queryKey: ['tax-lots', 'primary'],
-    queryFn: () => api.getTaxLots('primary'),
+    queryKey: ['tax-lots', portfolioId],
+    queryFn: () => api.getTaxLots(portfolioId!),
+    enabled: !!portfolioId,
   });
 
   const { data: harvestingOps } = useQuery({
-    queryKey: ['harvesting', 'primary'],
-    queryFn: () => api.getHarvestingOpportunities('primary'),
+    queryKey: ['harvesting', portfolioId],
+    queryFn: () => api.getHarvestingOpportunities(portfolioId!),
+    enabled: !!portfolioId,
   });
 
-  // Mock data
+  // Use API data or default to zeros
   const gains = unrealizedGains || {
-    unrealized_stcg: 125000,
-    unrealized_ltcg: 322832,
-    realized_stcg_ytd: 45000,
-    realized_ltcg_ytd: 85000,
-    stcg_tax_liability: 6750,
-    ltcg_tax_liability: 7283,
-    ltcg_exemption_used: 85000,
-    ltcg_exemption_remaining: 40000,
+    unrealized_stcg: 0,
+    unrealized_ltcg: 0,
+    realized_stcg_ytd: 0,
+    realized_ltcg_ytd: 0,
+    stcg_tax_liability: 0,
+    ltcg_tax_liability: 0,
+    ltcg_exemption_used: 0,
+    ltcg_exemption_remaining: 125000,
   };
 
   const downloadScheduleCG = async () => {
@@ -352,11 +366,12 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
 }
 
 function NearLTCGTable() {
-  const nearLTCG = [
-    { symbol: 'INFY', quantity: 80, daysRemaining: 15, unrealizedGain: 13600, potentialSaving: 816 },
-    { symbol: 'BAJFINANCE', quantity: 10, daysRemaining: 22, unrealizedGain: 8500, potentialSaving: 425 },
-    { symbol: 'MARUTI', quantity: 5, daysRemaining: 28, unrealizedGain: 12000, potentialSaving: 600 },
-  ];
+  const { data: nearLTCGData } = useQuery({
+    queryKey: ['near-ltcg', 'primary'],
+    queryFn: () => api.getNearLTCG('primary'),
+  });
+
+  const nearLTCG = nearLTCGData || [];
 
   if (nearLTCG.length === 0) {
     return (

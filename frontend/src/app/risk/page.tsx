@@ -37,18 +37,18 @@ export default function RiskPage() {
     queryFn: () => api.getStressTests('primary'),
   });
 
-  // Mock data
+  // Use API data or default to zeros
   const metrics = riskMetrics || {
-    volatility_annual: 0.18,
-    beta: 1.05,
-    var_95: 0.028,
-    cvar_95: 0.042,
-    max_drawdown: 0.15,
-    sharpe_ratio: 1.2,
-    sortino_ratio: 1.5,
-    downside_deviation: 0.12,
-    skewness: -0.3,
-    kurtosis: 3.5,
+    volatility_annual: 0,
+    beta: 0,
+    var_95: 0,
+    cvar_95: 0,
+    max_drawdown: 0,
+    sharpe_ratio: 0,
+    sortino_ratio: 0,
+    downside_deviation: 0,
+    skewness: 0,
+    kurtosis: 0,
   };
 
   return (

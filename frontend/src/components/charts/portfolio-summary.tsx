@@ -13,31 +13,15 @@ import {
 } from 'recharts';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
-// Mock data for demo
-const generateMockData = () => {
-  const data = [];
-  let value = 2000000;
-  const startDate = new Date();
-  startDate.setMonth(startDate.getMonth() - 12);
+interface PerformanceData {
+  date: string;
+  value: number;
+  benchmark?: number;
+}
 
-  for (let i = 0; i < 252; i++) {
-    const date = new Date(startDate);
-    date.setDate(date.getDate() + i);
-    
-    // Random walk with slight upward bias
-    const change = (Math.random() - 0.48) * 0.02;
-    value = value * (1 + change);
-    
-    data.push({
-      date: date.toISOString().split('T')[0],
-      value: Math.round(value),
-      benchmark: Math.round(value * (0.9 + Math.random() * 0.1)),
-    });
-  }
-  return data;
-};
-
-const data = generateMockData();
+interface PortfolioSummaryChartProps {
+  data?: PerformanceData[];
+}
 
 interface CustomTooltipProps {
   active?: boolean;
@@ -66,7 +50,20 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
   return null;
 };
 
-export function PortfolioSummaryChart() {
+export function PortfolioSummaryChart({ data = [] }: PortfolioSummaryChartProps) {
+  if (data.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-center">
+          <p className="text-muted-foreground">No performance data</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Add holdings to see portfolio performance
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>

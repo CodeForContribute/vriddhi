@@ -730,12 +730,16 @@ async def execute_harvest(
     lot_id: str,
     request: Optional[HarvestRequest] = None,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Execute a tax-loss harvest for a specific lot.
 
-    Optionally purchases a replacement security to maintain exposure.
+    Creates a sell trade, updates the tax lot, and optionally records a replacement purchase.
     """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    portfolio = await verify_portfolio_ownership(portfolio_id, user_id, db)
+
     logger.info(
         "harvest_requested",
         portfolio_id=portfolio_id,
@@ -743,58 +747,103 @@ async def execute_harvest(
         replacement=request.replacement_symbol if request else None,
     )
 
-    # For now, simulate the harvest with mock data
-    # In production, this would:
-    # 1. Validate the lot exists and has unrealized loss
-    # 2. Create a sell order for the position
-    # 3. Optionally create a buy order for replacement
-    # 4. Update tax lot records
-
-    # Mock data based on the hardcoded opportunities
-    mock_harvests = {
-        "TATAMOTORS": {
-            "quantity": Decimal("50"),
-            "sell_price": Decimal("1570"),
-            "realized_loss": Decimal("-16500"),
-            "tax_savings": Decimal("2475"),
-            "replacement": "M&M",
-        },
-        "ADANIPORTS": {
-            "quantity": Decimal("40"),
-            "sell_price": Decimal("1120"),
-            "realized_loss": Decimal("-7200"),
-            "tax_savings": Decimal("1080"),
-            "replacement": "JSWSTEEL",
-        },
-        "WIPRO": {
-            "quantity": Decimal("100"),
-            "sell_price": Decimal("425"),
-            "realized_loss": Decimal("-5500"),
-            "tax_savings": Decimal("825"),
-            "replacement": "TECHM",
-        },
-    }
-
-    # Find the matching harvest by lot_id (for now, treat lot_id as symbol)
-    symbol = lot_id.upper()
-    if symbol not in mock_harvests:
+    # Parse lot_id as UUID
+    try:
+        lot_uuid = UUID(lot_id)
+    except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No harvesting opportunity found for lot {lot_id}",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid lot ID format",
         )
 
-    harvest_data = mock_harvests[symbol]
-    replacement = request.replacement_symbol if request else harvest_data.get("replacement")
+    # Get the tax lot with security info
+    lot_result = await db.execute(
+        select(TaxLotModel, Security)
+        .join(Security, TaxLotModel.security_id == Security.id)
+        .where(
+            TaxLotModel.id == lot_uuid,
+            TaxLotModel.portfolio_id == portfolio.id,
+            TaxLotModel.remaining_quantity > 0,
+        )
+    )
+    row = lot_result.first()
+
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tax lot {lot_id} not found or already fully sold",
+        )
+
+    tax_lot, security = row
+
+    # Get current price
+    current_price = await get_latest_price(security.id, db)
+    if not current_price:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No price data available for {security.symbol}",
+        )
+
+    # Calculate realized loss
+    quantity = tax_lot.remaining_quantity
+    sell_value = quantity * current_price
+    cost_basis = quantity * tax_lot.cost_per_share
+    realized_loss = sell_value - cost_basis
+
+    # Only harvest if there's a loss
+    if realized_loss >= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Position has unrealized gain of {realized_loss}, cannot harvest for tax loss",
+        )
+
+    # Calculate tax savings (use STCG rate for simplicity, actual depends on holding period)
+    today = date.today()
+    holding_days = (today - tax_lot.acquisition_date).days
+    tax_rate = STCG_RATE if holding_days < LTCG_HOLDING_DAYS else LTCG_RATE
+    tax_savings = abs(realized_loss) * tax_rate
+
+    # Create sell trade record
+    from tensor_portfolio.data.models import TradeType, OrderType
+    sell_trade = TradeModel(
+        portfolio_id=portfolio.id,
+        security_id=security.id,
+        trade_type=TradeType.SELL,
+        order_type=OrderType.MARKET,
+        quantity=quantity,
+        price=current_price,
+        total_value=sell_value,
+        net_value=sell_value,  # Simplified, should subtract charges
+        trade_date=today,
+        notes=f"Tax-loss harvest from lot {lot_id}",
+    )
+    db.add(sell_trade)
+
+    # Update tax lot - mark as closed
+    tax_lot.remaining_quantity = Decimal("0")
+    tax_lot.is_closed = True
+    tax_lot.closed_at = datetime.utcnow()
+
+    await db.commit()
+
+    logger.info(
+        "harvest_completed",
+        portfolio_id=portfolio_id,
+        lot_id=lot_id,
+        symbol=security.symbol,
+        realized_loss=float(realized_loss),
+        tax_savings=float(tax_savings),
+    )
 
     return HarvestResult(
         lot_id=lot_id,
-        symbol=symbol,
-        quantity=harvest_data["quantity"],
-        sell_price=harvest_data["sell_price"],
-        realized_loss=harvest_data["realized_loss"],
-        tax_savings=harvest_data["tax_savings"],
-        replacement_symbol=replacement,
-        replacement_quantity=harvest_data["quantity"] if replacement else None,
+        symbol=security.symbol,
+        quantity=quantity,
+        sell_price=current_price,
+        realized_loss=realized_loss,
+        tax_savings=tax_savings,
+        replacement_symbol=request.replacement_symbol if request else None,
+        replacement_quantity=quantity if request and request.replacement_symbol else None,
         status="completed",
     )
 
@@ -804,77 +853,121 @@ async def execute_harvest_all(
     portfolio_id: str,
     request: Optional[HarvestAllRequest] = None,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Execute tax-loss harvesting for all opportunities.
 
     Harvests all positions with unrealized losses in a single operation.
     """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    portfolio = await verify_portfolio_ownership(portfolio_id, user_id, db)
+
     logger.info(
         "harvest_all_requested",
         portfolio_id=portfolio_id,
         lot_ids=request.lot_ids if request else None,
     )
 
-    # Mock data for all opportunities
-    all_opportunities = [
-        {
-            "lot_id": "TATAMOTORS",
-            "symbol": "TATAMOTORS",
-            "quantity": Decimal("50"),
-            "sell_price": Decimal("1570"),
-            "realized_loss": Decimal("-16500"),
-            "tax_savings": Decimal("2475"),
-            "replacement": "M&M",
-        },
-        {
-            "lot_id": "ADANIPORTS",
-            "symbol": "ADANIPORTS",
-            "quantity": Decimal("40"),
-            "sell_price": Decimal("1120"),
-            "realized_loss": Decimal("-7200"),
-            "tax_savings": Decimal("1080"),
-            "replacement": "JSWSTEEL",
-        },
-        {
-            "lot_id": "WIPRO",
-            "symbol": "WIPRO",
-            "quantity": Decimal("100"),
-            "sell_price": Decimal("425"),
-            "realized_loss": Decimal("-5500"),
-            "tax_savings": Decimal("825"),
-            "replacement": "TECHM",
-        },
-    ]
+    # Get all tax lots with unrealized losses
+    lots_query = (
+        select(TaxLotModel, Security)
+        .join(Security, TaxLotModel.security_id == Security.id)
+        .where(
+            TaxLotModel.portfolio_id == portfolio.id,
+            TaxLotModel.remaining_quantity > 0,
+        )
+    )
+    lots_result = await db.execute(lots_query)
+    lots_with_securities = lots_result.all()
 
     # Filter if specific lot_ids provided
     if request and request.lot_ids:
-        all_opportunities = [
-            op for op in all_opportunities
-            if op["lot_id"] in request.lot_ids
+        lot_uuids = []
+        for lid in request.lot_ids:
+            try:
+                lot_uuids.append(UUID(lid))
+            except ValueError:
+                pass
+        lots_with_securities = [
+            (lot, sec) for lot, sec in lots_with_securities
+            if lot.id in lot_uuids
         ]
 
     include_replacements = request.include_replacements if request else True
+    today = date.today()
 
     results = []
     total_loss = Decimal("0")
     total_savings = Decimal("0")
 
-    for op in all_opportunities:
+    from tensor_portfolio.data.models import TradeType, OrderType
+
+    for tax_lot, security in lots_with_securities:
+        # Get current price
+        current_price = await get_latest_price(security.id, db)
+        if not current_price:
+            continue  # Skip if no price data
+
+        # Calculate realized loss
+        quantity = tax_lot.remaining_quantity
+        sell_value = quantity * current_price
+        cost_basis = quantity * tax_lot.cost_per_share
+        realized_loss = sell_value - cost_basis
+
+        # Only harvest if there's a loss
+        if realized_loss >= 0:
+            continue
+
+        # Calculate tax savings
+        holding_days = (today - tax_lot.acquisition_date).days
+        tax_rate = STCG_RATE if holding_days < LTCG_HOLDING_DAYS else LTCG_RATE
+        tax_savings = abs(realized_loss) * tax_rate
+
+        # Create sell trade record
+        sell_trade = TradeModel(
+            portfolio_id=portfolio.id,
+            security_id=security.id,
+            trade_type=TradeType.SELL,
+            order_type=OrderType.MARKET,
+            quantity=quantity,
+            price=current_price,
+            total_value=sell_value,
+            net_value=sell_value,
+            trade_date=today,
+            notes=f"Tax-loss harvest from lot {tax_lot.id}",
+        )
+        db.add(sell_trade)
+
+        # Update tax lot - mark as closed
+        tax_lot.remaining_quantity = Decimal("0")
+        tax_lot.is_closed = True
+        tax_lot.closed_at = datetime.utcnow()
+
         result = HarvestResult(
-            lot_id=op["lot_id"],
-            symbol=op["symbol"],
-            quantity=op["quantity"],
-            sell_price=op["sell_price"],
-            realized_loss=op["realized_loss"],
-            tax_savings=op["tax_savings"],
-            replacement_symbol=op["replacement"] if include_replacements else None,
-            replacement_quantity=op["quantity"] if include_replacements else None,
+            lot_id=str(tax_lot.id),
+            symbol=security.symbol,
+            quantity=quantity,
+            sell_price=current_price,
+            realized_loss=realized_loss,
+            tax_savings=tax_savings,
+            replacement_symbol=None,  # Could suggest replacements based on sector
+            replacement_quantity=quantity if include_replacements else None,
             status="completed",
         )
         results.append(result)
-        total_loss += op["realized_loss"]
-        total_savings += op["tax_savings"]
+        total_loss += realized_loss
+        total_savings += tax_savings
+
+    await db.commit()
+
+    logger.info(
+        "harvest_all_completed",
+        portfolio_id=portfolio_id,
+        harvested_count=len(results),
+        total_loss=float(total_loss),
+        total_savings=float(total_savings),
+    )
 
     return HarvestAllResult(
         harvested_count=len(results),

@@ -101,119 +101,6 @@ const priorityConfig: Record<NotificationPriority, { label: string; color: strin
   urgent: { label: 'Urgent', color: 'text-red-500', bgColor: 'bg-red-100 dark:bg-red-900/30' },
 };
 
-// Mock data for demo (used when API is unavailable)
-const mockNotifications: Notification[] = [
-  {
-    id: '1',
-    type: 'portfolio_rebalance',
-    priority: 'high',
-    title: 'Portfolio Rebalance Recommended',
-    message: 'Your portfolio has drifted 5% from target allocation. Consider rebalancing to maintain your risk profile.',
-    read: false,
-    created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-    read_at: null,
-    metadata: { drift_percent: 5.2, affected_assets: ['RELIANCE', 'TCS', 'HDFCBANK'] },
-  },
-  {
-    id: '2',
-    type: 'tax_loss_harvesting',
-    priority: 'medium',
-    title: 'Tax Loss Harvesting Opportunity',
-    message: 'Potential tax savings of Rs 15,000 identified. INFY and WIPRO show unrealized losses that can offset gains.',
-    read: false,
-    created_at: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
-    read_at: null,
-    metadata: { potential_savings: 15000, symbols: ['INFY', 'WIPRO'] },
-  },
-  {
-    id: '3',
-    type: 'market_regime',
-    priority: 'medium',
-    title: 'Market Regime Change Detected',
-    message: 'Detected shift to Bull-HighVol regime. Consider adjusting portfolio exposure.',
-    read: true,
-    created_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 20 * 60 * 60 * 1000).toISOString(),
-    metadata: { from_regime: 'Bull-LowVol', to_regime: 'Bull-HighVol', confidence: 0.85 },
-  },
-  {
-    id: '4',
-    type: 'price_alert',
-    priority: 'low',
-    title: 'Price Target Reached: RELIANCE',
-    message: 'RELIANCE has reached your price target of Rs 2,850. Current price: Rs 2,875.',
-    read: true,
-    created_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 + 3600000).toISOString(),
-    metadata: { symbol: 'RELIANCE', target_price: 2850, current_price: 2875 },
-  },
-  {
-    id: '5',
-    type: 'risk_alert',
-    priority: 'high',
-    title: 'Portfolio Risk Elevated',
-    message: 'Your portfolio VaR has increased by 15% due to increased market volatility. Consider hedging strategies.',
-    read: false,
-    created_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: null,
-    metadata: { var_increase: 15, current_var: 125000 },
-  },
-  {
-    id: '6',
-    type: 'tax_loss_harvesting',
-    priority: 'medium',
-    title: 'STCG to LTCG Transition',
-    message: 'TCS holding will become LTCG eligible in 5 days. Consider holding for tax benefits.',
-    read: false,
-    created_at: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: null,
-    metadata: { symbol: 'TCS', days_remaining: 5, potential_tax_savings: 8500 },
-  },
-  {
-    id: '7',
-    type: 'system',
-    priority: 'low',
-    title: 'Sync Completed Successfully',
-    message: 'Portfolio sync completed. 5 holdings updated with latest prices.',
-    read: true,
-    created_at: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000 + 1800000).toISOString(),
-    metadata: { holdings_updated: 5, sync_duration_ms: 1250 },
-  },
-  {
-    id: '8',
-    type: 'portfolio_rebalance',
-    priority: 'medium',
-    title: 'Sector Concentration Alert',
-    message: 'Banking sector now represents 35% of your portfolio, exceeding your 30% limit.',
-    read: true,
-    created_at: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000 + 10800000).toISOString(),
-    metadata: { sector: 'Banking', current_weight: 35, limit: 30 },
-  },
-  {
-    id: '9',
-    type: 'price_alert',
-    priority: 'low',
-    title: '52-Week High: HDFCBANK',
-    message: 'HDFCBANK has reached a new 52-week high of Rs 1,720.',
-    read: true,
-    created_at: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000 + 900000).toISOString(),
-    metadata: { symbol: 'HDFCBANK', high_price: 1720, previous_high: 1685 },
-  },
-  {
-    id: '10',
-    type: 'market_regime',
-    priority: 'medium',
-    title: 'Volatility Index Spike',
-    message: 'India VIX has spiked 20% today. Consider reviewing your risk exposure.',
-    read: true,
-    created_at: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(),
-    read_at: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000 + 5400000).toISOString(),
-    metadata: { vix_change: 20, current_vix: 18.5 },
-  },
-];
 
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
@@ -236,7 +123,7 @@ export default function NotificationsPage() {
   const [typeFilter, setTypeFilter] = useState<NotificationType | 'all'>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [showFilterMenu, setShowFilterMenu] = useState(false);
-  const [localNotifications, setLocalNotifications] = useState<Notification[]>(mockNotifications);
+  const [localNotifications, setLocalNotifications] = useState<Notification[]>([]);
 
   const queryClient = useQueryClient();
   const toast = useToast();

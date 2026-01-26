@@ -669,6 +669,73 @@ async def get_factor_exposures(
     )
 
 
+# Historical crisis scenarios - configurable stress test scenarios
+# In production, these could be loaded from a config file or database
+CRISIS_SCENARIOS = [
+    {
+        "name": "2008 Global Financial Crisis",
+        "description": "Lehman collapse and global market meltdown",
+        "date": date(2008, 10, 1),
+        "nifty_return": -0.52,  # Nifty fell ~52% from peak
+        "sector_impacts": {
+            "Banking": -0.60, "Financials": -0.60, "NBFC": -0.55,
+            "Information Technology": -0.45, "IT": -0.45,
+            "Auto": -0.50, "Automobile": -0.50,
+            "Real Estate": -0.55, "Realty": -0.55,
+            "Oil & Gas": -0.40, "Metals": -0.45,
+        },
+    },
+    {
+        "name": "2020 COVID Crash",
+        "description": "March 2020 pandemic-induced crash",
+        "date": date(2020, 3, 23),
+        "nifty_return": -0.38,
+        "sector_impacts": {
+            "Travel": -0.55, "Tourism": -0.55, "Aviation": -0.60,
+            "Banking": -0.42, "Financials": -0.40,
+            "Pharma": 0.05, "Healthcare": 0.08,
+            "IT": -0.35, "Information Technology": -0.35,
+            "FMCG": -0.20, "Consumer Goods": -0.20,
+        },
+    },
+    {
+        "name": "2016 Demonetization",
+        "description": "Sudden demonetization announcement impact",
+        "date": date(2016, 11, 8),
+        "nifty_return": -0.06,
+        "sector_impacts": {
+            "Real Estate": -0.15, "Realty": -0.15,
+            "Banking": -0.10, "Financials": -0.08,
+            "FMCG": -0.03, "Consumer Goods": -0.03,
+            "Auto": -0.08, "Automobile": -0.08,
+        },
+    },
+    {
+        "name": "2018 IL&FS Crisis",
+        "description": "Shadow banking crisis in India",
+        "date": date(2018, 9, 1),
+        "nifty_return": -0.15,
+        "sector_impacts": {
+            "NBFC": -0.35, "Financials": -0.25,
+            "Banking": -0.20, "Infrastructure": -0.18,
+            "Real Estate": -0.22, "Realty": -0.22,
+        },
+    },
+    {
+        "name": "2022 Russia-Ukraine War",
+        "description": "Geopolitical tensions and commodity spike",
+        "date": date(2022, 2, 24),
+        "nifty_return": -0.08,
+        "sector_impacts": {
+            "Oil & Gas": 0.10, "Energy": 0.08,
+            "Metals": 0.05, "Mining": 0.05,
+            "IT": -0.12, "Information Technology": -0.12,
+            "Auto": -0.10, "Automobile": -0.10,
+        },
+    },
+]
+
+
 @router.get("/portfolio/{portfolio_id}/stress", response_model=StressTestResult)
 async def get_stress_test(
     portfolio_id: str,
@@ -678,7 +745,8 @@ async def get_stress_test(
     """
     Get stress test results for portfolio.
 
-    Tests portfolio against historical crisis scenarios.
+    Tests portfolio against historical crisis scenarios using actual
+    holdings data and factor exposures from the database.
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
     portfolio = await verify_portfolio_ownership(portfolio_id, user_id, db)
@@ -691,82 +759,92 @@ async def get_stress_test(
     )
     holdings = holdings_result.all()
 
-    # Calculate portfolio weights
-    total_value = sum(
-        float(h[0].quantity) * float(h[0].average_cost) for h in holdings
-    ) if holdings else 0
+    if not holdings:
+        # Return empty scenarios if no holdings
+        return StressTestResult(
+            portfolio_id=portfolio_id,
+            as_of_date=date.today(),
+            scenarios=[],
+        )
 
-    weights = {}
+    # Get latest prices for accurate current values
+    security_ids = [sec.id for _, sec in holdings]
+    prices_query = (
+        select(Price.security_id, Price.close)
+        .where(Price.security_id.in_(security_ids))
+        .order_by(Price.security_id, Price.date.desc())
+        .distinct(Price.security_id)
+    )
+    prices_result = await db.execute(prices_query)
+    latest_prices = {row[0]: float(row[1]) for row in prices_result.all()}
+
+    # Get factor exposures (market beta) for securities
+    factor_query = (
+        select(FactorExposureModel.security_id, FactorExposureModel.market_beta)
+        .where(FactorExposureModel.security_id.in_(security_ids))
+        .order_by(FactorExposureModel.security_id, FactorExposureModel.date.desc())
+        .distinct(FactorExposureModel.security_id)
+    )
+    factor_result = await db.execute(factor_query)
+    betas = {row[0]: float(row[1]) if row[1] else 1.0 for row in factor_result.all()}
+
+    # Calculate portfolio weights and collect info
     holdings_info = []
-    if total_value > 0:
-        for h, sec in holdings:
-            weight = float(h.quantity) * float(h.average_cost) / total_value
-            weights[sec.id] = weight
-            holdings_info.append({
-                "symbol": sec.symbol,
-                "weight": weight,
-                "security_id": sec.id,
+    total_value = Decimal("0")
+
+    for holding, security in holdings:
+        # Use latest price if available, otherwise use average cost
+        price = latest_prices.get(security.id, float(holding.average_cost))
+        value = float(holding.quantity) * price
+        total_value += Decimal(str(value))
+
+        holdings_info.append({
+            "symbol": security.symbol,
+            "sector": security.sector or "Other",
+            "value": value,
+            "security_id": security.id,
+            "beta": betas.get(security.id, 1.0),  # Default beta = 1
+        })
+
+    # Calculate weights
+    for h in holdings_info:
+        h["weight"] = h["value"] / float(total_value) if total_value > 0 else 0
+
+    # Calculate stress scenarios
+    scenarios = []
+    for crisis in CRISIS_SCENARIOS:
+        portfolio_return = 0.0
+        holding_impacts = []
+
+        for h in holdings_info:
+            # Get sector-specific impact or use market impact adjusted by beta
+            sector_impact = crisis["sector_impacts"].get(h["sector"])
+            if sector_impact is not None:
+                security_return = sector_impact
+            else:
+                # Use market return adjusted by security's beta
+                security_return = crisis["nifty_return"] * h["beta"]
+
+            holding_impact = security_return * h["weight"]
+            portfolio_return += holding_impact
+
+            holding_impacts.append({
+                "symbol": h["symbol"],
+                "weight": h["weight"],
+                "return": security_return,
+                "impact": holding_impact,
             })
 
-    # Historical crisis scenarios with estimated sector impacts
-    crisis_scenarios = [
-        {
-            "name": "2008 Global Financial Crisis",
-            "description": "Lehman collapse and global market meltdown",
-            "date": date(2008, 10, 1),
-            "nifty_return": -0.52,  # Nifty fell ~52% from peak
-            "sector_impacts": {"Financials": -0.60, "IT": -0.45, "Auto": -0.50},
-        },
-        {
-            "name": "2020 COVID Crash",
-            "description": "March 2020 pandemic-induced crash",
-            "date": date(2020, 3, 23),
-            "nifty_return": -0.38,
-            "sector_impacts": {"Travel": -0.55, "Banking": -0.42, "Pharma": 0.05},
-        },
-        {
-            "name": "2016 Demonetization",
-            "description": "Sudden demonetization announcement impact",
-            "date": date(2016, 11, 8),
-            "nifty_return": -0.06,
-            "sector_impacts": {"Real Estate": -0.15, "Banking": -0.10, "FMCG": -0.03},
-        },
-        {
-            "name": "2018 IL&FS Crisis",
-            "description": "Shadow banking crisis in India",
-            "date": date(2018, 9, 1),
-            "nifty_return": -0.15,
-            "sector_impacts": {"NBFC": -0.35, "Banking": -0.20, "Infrastructure": -0.18},
-        },
-        {
-            "name": "2022 Russia-Ukraine War",
-            "description": "Geopolitical tensions and commodity spike",
-            "date": date(2022, 2, 24),
-            "nifty_return": -0.08,
-            "sector_impacts": {"Oil & Gas": 0.10, "Metals": 0.05, "IT": -0.12},
-        },
-    ]
-
-    scenarios = []
-    for crisis in crisis_scenarios:
-        # Estimate portfolio return based on beta (simplified)
-        # In production, would use actual security betas and sector exposures
-        portfolio_return = crisis["nifty_return"] * 1.0  # Assuming beta = 1
-
-        # Find worst holdings (sorted by estimated impact)
-        worst = sorted(
-            holdings_info,
-            key=lambda x: x["weight"],
-            reverse=True
-        )[:3]
+        # Sort by impact (worst first, i.e., most negative)
+        holding_impacts.sort(key=lambda x: x["impact"])
 
         worst_holdings = [
             {
                 "symbol": h["symbol"],
                 "weight": round(h["weight"] * 100, 2),
-                "estimated_loss": round(crisis["nifty_return"] * h["weight"] * 100, 2),
+                "estimated_loss": round(h["impact"] * 100, 2),
             }
-            for h in worst
+            for h in holding_impacts[:3]
         ]
 
         scenarios.append(
