@@ -99,6 +99,7 @@ node_modules/
 .next/
 out/
 .turbo/
+*.tsbuildinfo
 
 # MacOS
 .DS_Store
