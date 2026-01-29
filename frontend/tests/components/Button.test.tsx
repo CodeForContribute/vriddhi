@@ -46,7 +46,7 @@ describe('Button Component', () => {
 
     const button = screen.getByRole('button');
     expect(button).toBeDisabled();
-    expect(button).toHaveClass('pointer-events-none');
+    expect(button).toHaveClass('disabled:pointer-events-none');
   });
 
   it('renders as a different element when asChild is true', () => {
