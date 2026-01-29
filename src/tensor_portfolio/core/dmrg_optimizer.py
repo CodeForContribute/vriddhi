@@ -6,15 +6,13 @@ that minimize a risk-adjusted objective function.
 """
 
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import numpy as np
-from scipy.optimize import minimize
 import structlog
+from scipy.optimize import minimize
 
-from tensor_portfolio.config import settings
+from tensor_portfolio.core.mpo import ConstraintConfig
 from tensor_portfolio.core.mps import MatrixProductState
-from tensor_portfolio.core.mpo import MatrixProductOperator, ConstraintConfig
 
 logger = structlog.get_logger(__name__)
 
@@ -27,7 +25,7 @@ class OptimizationResult:
     expected_return: float
     volatility: float
     sharpe_ratio: float
-    cvar_95: Optional[float]
+    cvar_95: float | None
     objective_value: float
     num_sweeps: int
     convergence_achieved: bool
@@ -48,8 +46,8 @@ class DMRGOptimizer:
         self,
         mps: MatrixProductState,
         risk_aversion: float = 2.0,
-        constraints: Optional[ConstraintConfig] = None,
-        expected_returns: Optional[np.ndarray] = None,
+        constraints: ConstraintConfig | None = None,
+        expected_returns: np.ndarray | None = None,
         risk_free_rate: float = 0.06,
     ):
         """
@@ -70,10 +68,12 @@ class DMRGOptimizer:
 
         # Compute expected returns from MPS marginals if not provided
         if expected_returns is None:
-            self.expected_returns = np.array([
-                np.sum(mps.marginal(i) * mps.discretizer.bin_centers)
-                for i in range(mps.num_assets)
-            ])
+            self.expected_returns = np.array(
+                [
+                    np.sum(mps.marginal(i) * mps.discretizer.bin_centers)
+                    for i in range(mps.num_assets)
+                ]
+            )
         else:
             self.expected_returns = np.asarray(expected_returns)
 
@@ -152,7 +152,7 @@ class DMRGOptimizer:
                 # The truncation error is the sum of squares of singular values
                 # beyond the bond dimension that would be kept
                 if len(s) > self.mps.bond_dim:
-                    truncation_error = np.sum(s_normalized[self.mps.bond_dim:] ** 2)
+                    truncation_error = np.sum(s_normalized[self.mps.bond_dim :] ** 2)
                     total_error += truncation_error
 
                 # Also add contribution from small singular values
@@ -232,8 +232,7 @@ class DMRGOptimizer:
         num_positions = np.sum(np.abs(weights) > 0.01)
         if num_positions < self.constraints.min_stocks:
             violations.append(
-                f"Diversification: positions={num_positions}, "
-                f"min={self.constraints.min_stocks}"
+                f"Diversification: positions={num_positions}, " f"min={self.constraints.min_stocks}"
             )
 
         return len(violations) == 0, violations
@@ -288,7 +287,7 @@ class DMRGOptimizer:
                 logger.warning(
                     "Equal weight infeasible, using minimum positions",
                     min_positions=min_positions,
-                    weight_per_position=1.0/min_positions,
+                    weight_per_position=1.0 / min_positions,
                 )
 
         # Post-normalization constraint verification
@@ -315,15 +314,13 @@ class DMRGOptimizer:
             raise ValueError("Constraint projection produced non-finite weights")
 
         if abs(np.sum(weights) - 1.0) > self.constraints.budget_tolerance:
-            raise ValueError(
-                f"Budget constraint violated: sum={np.sum(weights):.6f}, expected=1.0"
-            )
+            raise ValueError(f"Budget constraint violated: sum={np.sum(weights):.6f}, expected=1.0")
 
         return weights
 
     def optimize(
         self,
-        initial_weights: Optional[np.ndarray] = None,
+        initial_weights: np.ndarray | None = None,
         max_sweeps: int = 10,
         convergence_tol: float = 1e-6,
         include_cvar: bool = False,
@@ -410,7 +407,9 @@ class DMRGOptimizer:
         # Compute truncation error from MPS
         truncation_error = self.compute_truncation_error()
         saturation_error = self.estimate_bond_saturation_error()
-        total_truncation_error = truncation_error + saturation_error + self._cumulative_truncation_error
+        total_truncation_error = (
+            truncation_error + saturation_error + self._cumulative_truncation_error
+        )
 
         result = OptimizationResult(
             weights=self.weights.copy(),
@@ -549,18 +548,14 @@ class DMRGOptimizer:
             weights_up = self.weights.copy()
             weights_up[i] += perturbation
             weights_up = self._project_constraints(weights_up)
-            weight_sensitivity[i] = (
-                self.objective(weights_up) - base_obj
-            ) / perturbation
+            weight_sensitivity[i] = (self.objective(weights_up) - base_obj) / perturbation
 
         # Sensitivity to expected return estimates
         return_sensitivity = np.zeros(n_assets)
         for i in range(n_assets):
             old_return = self.expected_returns[i]
             self.expected_returns[i] += perturbation
-            return_sensitivity[i] = (
-                self.objective(self.weights) - base_obj
-            ) / perturbation
+            return_sensitivity[i] = (self.objective(self.weights) - base_obj) / perturbation
             self.expected_returns[i] = old_return
 
         return {
@@ -572,7 +567,7 @@ class DMRGOptimizer:
 def optimize_portfolio(
     returns: np.ndarray,
     risk_aversion: float = 2.0,
-    constraints: Optional[ConstraintConfig] = None,
+    constraints: ConstraintConfig | None = None,
     bond_dim: int = 32,
     max_sweeps: int = 10,
     include_cvar: bool = False,

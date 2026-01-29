@@ -4,9 +4,6 @@ SMS Service.
 Handles sending SMS via MSG91 (India-focused) or Twilio.
 """
 
-from typing import Optional
-import urllib.parse
-
 import structlog
 
 from tensor_portfolio.config import get_settings
@@ -194,7 +191,7 @@ class SMSService:
 
 
 # Singleton instance
-_sms_service: Optional[SMSService] = None
+_sms_service: SMSService | None = None
 
 
 def get_sms_service() -> SMSService:

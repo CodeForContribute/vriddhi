@@ -4,42 +4,35 @@ Broker Integration Routes.
 Handles broker OAuth connections, holdings sync, and order execution.
 """
 
+import secrets
 from datetime import datetime
 from decimal import Decimal
-import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Body
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
 import structlog
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.dependencies import (
-    get_db,
-    get_current_user,
     CurrentUser,
     get_broker_adapter,
+    get_current_user,
+    get_db,
 )
 from tensor_portfolio.api.schemas.auth import (
-    BrokerConnectRequest,
-    BrokerConnectResponse,
     BrokerCallbackRequest,
     BrokerConnectionResponse,
+    BrokerConnectRequest,
+    BrokerConnectResponse,
 )
-from tensor_portfolio.api.schemas.portfolio import HoldingResponse
-from tensor_portfolio.data.models import BrokerConnection, Portfolio, Holding
-from tensor_portfolio.execution.brokers.base import (
-    BrokerAdapter,
-    BrokerType,
-    Exchange,
-    Order,
-    OrderSide,
-    OrderType,
-)
+from tensor_portfolio.config import get_settings
+from tensor_portfolio.data.models import BrokerConnection, Holding, Portfolio
+from tensor_portfolio.execution.brokers.base import Exchange, Order, OrderSide, OrderType
+
 # Zerodha and Upstox are disabled - only Groww is active
 # from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
 # from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
 from tensor_portfolio.execution.brokers.groww import GrowwAdapter
-from tensor_portfolio.config import get_settings
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/brokers", tags=["brokers"])
@@ -64,7 +57,9 @@ async def list_broker_connections(
 
     # Build response with all supported brokers (only Groww for now)
     supported_brokers = ["groww"]
-    connection_map = {c.broker: c for c in connections}  # Note: model uses 'broker' not 'broker_type'
+    connection_map = {
+        c.broker: c for c in connections
+    }  # Note: model uses 'broker' not 'broker_type'
 
     responses = []
     for broker in supported_brokers:
@@ -187,7 +182,7 @@ async def initiate_broker_connection(
     Returns the authorization URL to redirect the user to.
     For Groww, use POST /brokers/groww/connect instead (API-based).
     """
-    settings = get_settings()
+    get_settings()
 
     # Generate state token for CSRF protection
     state = secrets.token_urlsafe(32)
@@ -242,10 +237,7 @@ async def initiate_broker_connection(
     await db.commit()
 
     # Add state to auth URL
-    if "?" in auth_url:
-        auth_url = f"{auth_url}&state={state}"
-    else:
-        auth_url = f"{auth_url}?state={state}"
+    auth_url = f"{auth_url}&state={state}" if "?" in auth_url else f"{auth_url}?state={state}"
 
     logger.info(
         "broker_connection_initiated",
@@ -267,7 +259,7 @@ async def handle_broker_callback(
 
     Exchanges auth code for access token and stores credentials.
     """
-    settings = get_settings()
+    get_settings()
 
     # Verify state
     result = await db.execute(
@@ -289,50 +281,7 @@ async def handle_broker_callback(
     # Zerodha and Upstox OAuth callbacks are disabled
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"OAuth callbacks are disabled. Only Groww API integration is supported.",
-    )
-
-    # Exchange code for token
-    try:
-        auth_token = await adapter.authenticate(request.auth_code, request.redirect_uri)
-    except Exception as e:
-        logger.error(
-            "broker_auth_failed",
-            user_id=current_user.id,
-            broker=request.broker_type,
-            error=str(e),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Authentication failed: {str(e)}",
-        )
-
-    # Update connection
-    connection.access_token = auth_token.access_token
-    connection.refresh_token = auth_token.refresh_token
-    connection.token_expires_at = auth_token.expires_at
-    connection.broker_user_id = auth_token.user_id
-    connection.broker_user_name = auth_token.user_name
-    connection.is_active = True
-    connection.oauth_state = None  # Clear state after use
-    connection.updated_at = datetime.now()
-
-    await db.commit()
-
-    logger.info(
-        "broker_connected",
-        user_id=current_user.id,
-        broker=request.broker_type,
-        broker_user=auth_token.user_id,
-    )
-
-    return BrokerConnectionResponse(
-        broker_type=request.broker_type,
-        is_connected=True,
-        broker_user_id=auth_token.user_id,
-        broker_user_name=auth_token.user_name,
-        connected_at=connection.created_at,
-        expires_at=auth_token.expires_at,
+        detail="OAuth callbacks are disabled. Only Groww API integration is supported.",
     )
 
 
@@ -475,8 +424,10 @@ async def sync_broker_holdings(
         )
 
     # Import Security model for lookups
-    from tensor_portfolio.data.models import Security, Exchange as ExchangeEnum, SecurityType
     from uuid import UUID as PyUUID
+
+    from tensor_portfolio.data.models import Exchange as ExchangeEnum
+    from tensor_portfolio.data.models import Security, SecurityType
 
     # Update portfolio holdings
     synced_count = 0
@@ -492,7 +443,9 @@ async def sync_broker_holdings(
             # Map exchange string to enum
             exchange_val = None
             if bh.exchange:
-                exchange_str = bh.exchange.value if hasattr(bh.exchange, 'value') else str(bh.exchange)
+                exchange_str = (
+                    bh.exchange.value if hasattr(bh.exchange, "value") else str(bh.exchange)
+                )
                 try:
                     exchange_val = ExchangeEnum(exchange_str.upper())
                 except ValueError:
@@ -749,9 +702,7 @@ async def get_quotes(
     exchange_enum = Exchange.NSE if exchange.upper() == "NSE" else Exchange.BSE
 
     try:
-        quotes = await adapter.get_quotes(
-            [(s, exchange_enum) for s in symbol_list]
-        )
+        quotes = await adapter.get_quotes([(s, exchange_enum) for s in symbol_list])
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

@@ -13,15 +13,13 @@ Indian Tax Rules for Loss Set-off:
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
-from typing import Optional
 
 import structlog
 
+from tensor_portfolio.tax.classification import TaxClassifier
 from tensor_portfolio.tax.lot_tracker import TaxLot
-from tensor_portfolio.tax.classification import TaxType, SecurityTaxCategory, TaxClassifier
-from tensor_portfolio.tax.fifo import FIFOEngine
 
 logger = structlog.get_logger(__name__)
 
@@ -46,7 +44,7 @@ class HarvestOpportunity:
     unrealized_loss: Decimal
     loss_type: LossType
     holding_days: int
-    days_to_ltcg: Optional[int]
+    days_to_ltcg: int | None
     estimated_tax_benefit: Decimal
     priority_score: float
     notes: list[str] = field(default_factory=list)
@@ -90,8 +88,8 @@ class ReplacementSuggestion:
     correlation_with_original: float
     sector: str
     market_cap_category: str
-    expense_ratio: Optional[Decimal]
-    tracking_difference: Optional[Decimal]
+    expense_ratio: Decimal | None
+    tracking_difference: Decimal | None
     reasoning: str
 
     def to_dict(self) -> dict:
@@ -104,7 +102,9 @@ class ReplacementSuggestion:
             "sector": self.sector,
             "market_cap_category": self.market_cap_category,
             "expense_ratio": str(self.expense_ratio) if self.expense_ratio else None,
-            "tracking_difference": str(self.tracking_difference) if self.tracking_difference else None,
+            "tracking_difference": (
+                str(self.tracking_difference) if self.tracking_difference else None
+            ),
             "reasoning": self.reasoning,
         }
 
@@ -163,7 +163,7 @@ class TaxHarvester:
 
     def __init__(
         self,
-        classifier: Optional[TaxClassifier] = None,
+        classifier: TaxClassifier | None = None,
         min_loss: Decimal = DEFAULT_MIN_LOSS,
         min_loss_pct: Decimal = DEFAULT_MIN_LOSS_PCT,
     ):
@@ -184,8 +184,8 @@ class TaxHarvester:
         self,
         lots: list[TaxLot],
         current_prices: dict[str, Decimal],
-        as_of_date: Optional[date] = None,
-        ytd_realized_gains: Optional[dict] = None,
+        as_of_date: date | None = None,
+        ytd_realized_gains: dict | None = None,
     ) -> HarvestingSummary:
         """
         Find tax-loss harvesting opportunities.
@@ -372,7 +372,7 @@ class TaxHarvester:
         self,
         symbol: str,
         security_type: str = "listed_equity",
-        sector: Optional[str] = None,
+        sector: str | None = None,
     ) -> list[ReplacementSuggestion]:
         """
         Suggest replacement securities after harvesting.
@@ -420,7 +420,7 @@ class TaxHarvester:
     def _get_sector_replacements(
         self,
         symbol: str,
-        sector: Optional[str],
+        sector: str | None,
     ) -> list[ReplacementSuggestion]:
         """Get sector-specific replacement suggestions."""
         # This would be populated from a securities database
@@ -453,7 +453,7 @@ class TaxHarvester:
                     market_cap_category="Large Cap",
                     expense_ratio=None,
                     tracking_difference=None,
-                    reasoning=f"Sector peer with similar business exposure",
+                    reasoning="Sector peer with similar business exposure",
                 )
             )
 
@@ -462,7 +462,7 @@ class TaxHarvester:
     def _get_index_alternatives(
         self,
         symbol: str,
-        sector: Optional[str],
+        sector: str | None,
     ) -> list[ReplacementSuggestion]:
         """Get index fund alternatives for broad exposure."""
         suggestions = []
@@ -513,7 +513,7 @@ class TaxHarvester:
         lot: TaxLot,
         current_price: Decimal,
         expected_recovery_days: int = 90,
-        as_of_date: Optional[date] = None,
+        as_of_date: date | None = None,
     ) -> dict:
         """
         Analyze optimal timing for harvesting.
@@ -555,22 +555,16 @@ class TaxHarvester:
                 f"Only {days_to_ltcg} days to LTCG status. "
                 "Consider waiting - STCL is more valuable than LTCL for offset."
             )
-            analysis["wait_until"] = (
-                as_of_date + timedelta(days=days_to_ltcg)
-            ).isoformat()
+            analysis["wait_until"] = (as_of_date + timedelta(days=days_to_ltcg)).isoformat()
         elif is_stcl_now:
             # STCL - harvest now for flexibility
             analysis["recommendation"] = "HARVEST_NOW"
-            analysis["reason"] = (
-                "STCL can offset both STCG and LTCG. Harvest now for tax benefit."
-            )
+            analysis["reason"] = "STCL can offset both STCG and LTCG. Harvest now for tax benefit."
             analysis["estimated_benefit"] = str(loss * self.STCG_RATE)
         else:
             # Already LTCL
             analysis["recommendation"] = "HARVEST_IF_LTCG_EXISTS"
-            analysis["reason"] = (
-                "LTCL can only offset LTCG. Harvest if you have LTCG to offset."
-            )
+            analysis["reason"] = "LTCL can only offset LTCG. Harvest if you have LTCG to offset."
             analysis["estimated_benefit"] = str(loss * self.LTCG_RATE)
 
         # End of financial year consideration
@@ -588,7 +582,7 @@ class TaxHarvester:
     def get_carry_forward_summary(
         self,
         loss_history: list[dict],
-        as_of_date: Optional[date] = None,
+        as_of_date: date | None = None,
     ) -> dict:
         """
         Summarize carry-forward losses.
@@ -625,18 +619,24 @@ class TaxHarvester:
                 continue
 
             # Assume proportional utilization
-            stcl_remaining = max(stcl - (utilized * stcl / (stcl + ltcl) if stcl + ltcl > 0 else 0), Decimal("0"))
-            ltcl_remaining = max(ltcl - (utilized * ltcl / (stcl + ltcl) if stcl + ltcl > 0 else 0), Decimal("0"))
+            stcl_remaining = max(
+                stcl - (utilized * stcl / (stcl + ltcl) if stcl + ltcl > 0 else 0), Decimal("0")
+            )
+            ltcl_remaining = max(
+                ltcl - (utilized * ltcl / (stcl + ltcl) if stcl + ltcl > 0 else 0), Decimal("0")
+            )
 
             available_stcl += stcl_remaining
             available_ltcl += ltcl_remaining
 
             if years_old >= 7:  # Expiring in next FY
-                expiring_soon.append({
-                    "year": fy_year,
-                    "amount": str(remaining),
-                    "expires_fy": fy_year + 8,
-                })
+                expiring_soon.append(
+                    {
+                        "year": fy_year,
+                        "amount": str(remaining),
+                        "expires_fy": fy_year + 8,
+                    }
+                )
 
         return {
             "available_stcl": str(available_stcl),

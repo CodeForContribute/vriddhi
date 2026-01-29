@@ -4,8 +4,8 @@ Optimization Schema Definitions.
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional, Literal
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -41,23 +41,23 @@ class OptimizationConstraints(BaseModel):
 
     # Sector constraints
     max_sector_weight: Decimal = Field(Decimal("0.30"), gt=0, le=1)
-    sector_weights: Optional[dict[str, tuple[Decimal, Decimal]]] = None  # min, max per sector
+    sector_weights: dict[str, tuple[Decimal, Decimal]] | None = None  # min, max per sector
 
     # Asset class constraints
-    asset_class_weights: Optional[dict[str, tuple[Decimal, Decimal]]] = None
+    asset_class_weights: dict[str, tuple[Decimal, Decimal]] | None = None
 
     # Risk constraints
-    max_volatility: Optional[Decimal] = Field(None, gt=0)
-    max_var_95: Optional[Decimal] = Field(None, gt=0)
-    max_cvar_95: Optional[Decimal] = Field(None, gt=0)
-    max_drawdown: Optional[Decimal] = Field(None, gt=0, le=1)
+    max_volatility: Decimal | None = Field(None, gt=0)
+    max_var_95: Decimal | None = Field(None, gt=0)
+    max_cvar_95: Decimal | None = Field(None, gt=0)
+    max_drawdown: Decimal | None = Field(None, gt=0, le=1)
 
     # Factor constraints
-    max_factor_exposure: Optional[dict[str, Decimal]] = None  # Factor name -> max exposure
-    min_factor_exposure: Optional[dict[str, Decimal]] = None
+    max_factor_exposure: dict[str, Decimal] | None = None  # Factor name -> max exposure
+    min_factor_exposure: dict[str, Decimal] | None = None
 
     # Turnover constraint
-    max_turnover: Optional[Decimal] = Field(None, gt=0, le=2)  # Max two-way turnover
+    max_turnover: Decimal | None = Field(None, gt=0, le=2)  # Max two-way turnover
 
     # Transaction cost threshold
     min_trade_value: Decimal = Field(Decimal("1000"), ge=0)
@@ -81,8 +81,8 @@ class OptimizationRequest(BaseModel):
     constraints: OptimizationConstraints = Field(default_factory=OptimizationConstraints)
 
     # Target specifications
-    target_return: Optional[Decimal] = None
-    target_risk: Optional[Decimal] = None
+    target_return: Decimal | None = None
+    target_risk: Decimal | None = None
 
     # MPS-specific parameters
     mps_bond_dimension: int = Field(32, ge=8, le=128)
@@ -97,8 +97,8 @@ class OptimizationRequest(BaseModel):
     current_regime_weight: Decimal = Field(Decimal("0.5"), ge=0, le=1)
 
     # Universe
-    include_symbols: Optional[list[str]] = None  # Additional symbols to consider
-    exclude_symbols: Optional[list[str]] = None
+    include_symbols: list[str] | None = None  # Additional symbols to consider
+    exclude_symbols: list[str] | None = None
 
 
 class OptimizationJobStatus(str, Enum):
@@ -117,18 +117,18 @@ class OptimizationStatus(BaseModel):
     job_id: str
     status: OptimizationJobStatus
     progress: int = Field(..., ge=0, le=100)
-    message: Optional[str] = None
+    message: str | None = None
     created_at: datetime
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-    error: Optional[str] = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
 
 
 class OptimizedWeight(BaseModel):
     """Single optimized weight."""
 
     symbol: str
-    name: Optional[str] = None
+    name: str | None = None
     current_weight: Decimal
     target_weight: Decimal
     weight_change: Decimal
@@ -136,7 +136,7 @@ class OptimizedWeight(BaseModel):
     target_value: Decimal
     trade_value: Decimal
     trade_direction: Literal["buy", "sell", "hold"]
-    tax_impact: Optional[Decimal] = None  # Expected tax if selling
+    tax_impact: Decimal | None = None  # Expected tax if selling
 
 
 class OptimizationMetrics(BaseModel):
@@ -175,7 +175,7 @@ class OptimizationResponse(BaseModel):
     method: OptimizationMethod
     status: OptimizationJobStatus
     created_at: datetime
-    completed_at: Optional[datetime] = None
+    completed_at: datetime | None = None
 
     # Current portfolio state
     current_value: Decimal
@@ -189,8 +189,8 @@ class OptimizationResponse(BaseModel):
     comparison: list[ComparisonMetrics]
 
     # Regime information
-    current_regime: Optional[str] = None
-    regime_probabilities: Optional[dict[str, Decimal]] = None
+    current_regime: str | None = None
+    regime_probabilities: dict[str, Decimal] | None = None
 
     # Execution summary
     total_buy_value: Decimal
@@ -200,14 +200,14 @@ class OptimizationResponse(BaseModel):
     estimated_tax: Decimal
 
     # Convergence info (for MPS)
-    convergence_info: Optional[dict] = None
+    convergence_info: dict | None = None
 
 
 class BacktestRequest(BaseModel):
     """Backtest request."""
 
-    portfolio_id: Optional[str] = None  # If None, use provided weights
-    initial_weights: Optional[dict[str, Decimal]] = None  # Symbol -> weight
+    portfolio_id: str | None = None  # If None, use provided weights
+    initial_weights: dict[str, Decimal] | None = None  # Symbol -> weight
     method: OptimizationMethod = OptimizationMethod.MPS
     constraints: OptimizationConstraints = Field(default_factory=OptimizationConstraints)
 
@@ -239,7 +239,7 @@ class BacktestPeriodMetrics(BaseModel):
     cumulative_return: Decimal
     benchmark_cumulative_return: Decimal
     drawdown: Decimal
-    regime: Optional[str] = None
+    regime: str | None = None
 
 
 class BacktestTradeLog(BaseModel):
@@ -252,7 +252,7 @@ class BacktestTradeLog(BaseModel):
     price: Decimal
     value: Decimal
     fees: Decimal
-    tax: Optional[Decimal] = None
+    tax: Decimal | None = None
     reason: str  # "rebalance", "threshold", "tax_harvest"
 
 

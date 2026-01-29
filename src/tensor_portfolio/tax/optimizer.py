@@ -14,22 +14,15 @@ Key Features:
 """
 
 from dataclasses import dataclass, field
-from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
-import numpy as np
 import structlog
 
+from tensor_portfolio.tax.classification import SecurityTaxCategory, TaxClassifier, TaxType
+from tensor_portfolio.tax.fifo import FIFOEngine
+from tensor_portfolio.tax.harvesting import HarvestingSummary, TaxHarvester
 from tensor_portfolio.tax.lot_tracker import TaxLot, TaxLotTracker
-from tensor_portfolio.tax.fifo import FIFOEngine, FIFOSaleResult
-from tensor_portfolio.tax.classification import (
-    TaxClassifier,
-    TaxType,
-    SecurityTaxCategory,
-    TaxCalculation,
-)
-from tensor_portfolio.tax.harvesting import TaxHarvester, HarvestingSummary
 
 logger = structlog.get_logger(__name__)
 
@@ -46,12 +39,12 @@ class TradeTaxImpact:
     gross_proceeds: Decimal
     cost_basis: Decimal
     capital_gain: Decimal
-    tax_type: Optional[TaxType]
+    tax_type: TaxType | None
     estimated_tax: Decimal
     after_tax_proceeds: Decimal
     lots_affected: list[str]
     is_ltcg: bool
-    holding_period_days: Optional[int]
+    holding_period_days: int | None
     notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -119,9 +112,9 @@ class TaxAwareOptimizer:
     def __init__(
         self,
         lot_tracker: TaxLotTracker,
-        classifier: Optional[TaxClassifier] = None,
-        harvester: Optional[TaxHarvester] = None,
-        fifo_engine: Optional[FIFOEngine] = None,
+        classifier: TaxClassifier | None = None,
+        harvester: TaxHarvester | None = None,
+        fifo_engine: FIFOEngine | None = None,
     ):
         """
         Initialize tax-aware optimizer.
@@ -145,7 +138,7 @@ class TaxAwareOptimizer:
         quantity: Decimal,
         current_price: Decimal,
         trade_type: str = "SELL",
-        sale_date: Optional[date] = None,
+        sale_date: date | None = None,
         security_category: SecurityTaxCategory = SecurityTaxCategory.LISTED_EQUITY,
     ) -> TradeTaxImpact:
         """
@@ -305,7 +298,7 @@ class TaxAwareOptimizer:
         current_prices: dict[str, Decimal],
         portfolio_value: Decimal,
         current_holdings: dict[str, Decimal],
-        sale_date: Optional[date] = None,
+        sale_date: date | None = None,
     ) -> TaxOptimizationResult:
         """
         Optimize rebalancing trades for tax efficiency.
@@ -356,10 +349,7 @@ class TaxAwareOptimizer:
         )
 
         # Calculate exemption utilization
-        ltcg_used = sum(
-            t.capital_gain for t in trade_impacts
-            if t.is_ltcg and t.capital_gain > 0
-        )
+        ltcg_used = sum(t.capital_gain for t in trade_impacts if t.is_ltcg and t.capital_gain > 0)
         exemption_remaining = max(
             self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd,
             Decimal("0"),
@@ -367,7 +357,7 @@ class TaxAwareOptimizer:
 
         # Calculate savings vs naive approach
         # (In this simplified version, savings come from trade ordering and exemption use)
-        naive_tax = sum(t.estimated_tax for t in trade_impacts)
+        sum(t.estimated_tax for t in trade_impacts)
         tax_savings = Decimal("0")  # Would be calculated with alternative strategies
 
         return TaxOptimizationResult(
@@ -408,14 +398,16 @@ class TaxAwareOptimizer:
             delta = target_qty - current_qty
 
             if delta != 0:
-                trades.append({
-                    "security_id": security_id,
-                    "symbol": security_id,  # Would map to symbol
-                    "trade_type": "BUY" if delta > 0 else "SELL",
-                    "quantity": abs(delta),
-                    "price": float(price),
-                    "value": float(abs(delta) * price),
-                })
+                trades.append(
+                    {
+                        "security_id": security_id,
+                        "symbol": security_id,  # Would map to symbol
+                        "trade_type": "BUY" if delta > 0 else "SELL",
+                        "quantity": abs(delta),
+                        "price": float(price),
+                        "value": float(abs(delta) * price),
+                    }
+                )
 
         return trades
 
@@ -434,21 +426,59 @@ class TaxAwareOptimizer:
         impact_map = {i.security_id: i for i in impacts}
 
         # Identify LTCG vs STCG sells
-        ltcg_sells = [t for t in trades if t["trade_type"] == "SELL" and impact_map.get(t["security_id"], TradeTaxImpact(
-            security_id="", symbol="", trade_type="", quantity=Decimal("0"), price=Decimal("0"),
-            gross_proceeds=Decimal("0"), cost_basis=Decimal("0"), capital_gain=Decimal("0"),
-            tax_type=None, estimated_tax=Decimal("0"), after_tax_proceeds=Decimal("0"),
-            lots_affected=[], is_ltcg=False, holding_period_days=None
-        )).is_ltcg]
-        stcg_sells = [t for t in trades if t["trade_type"] == "SELL" and not impact_map.get(t["security_id"], TradeTaxImpact(
-            security_id="", symbol="", trade_type="", quantity=Decimal("0"), price=Decimal("0"),
-            gross_proceeds=Decimal("0"), cost_basis=Decimal("0"), capital_gain=Decimal("0"),
-            tax_type=None, estimated_tax=Decimal("0"), after_tax_proceeds=Decimal("0"),
-            lots_affected=[], is_ltcg=False, holding_period_days=None
-        )).is_ltcg]
+        ltcg_sells = [
+            t
+            for t in trades
+            if t["trade_type"] == "SELL"
+            and impact_map.get(
+                t["security_id"],
+                TradeTaxImpact(
+                    security_id="",
+                    symbol="",
+                    trade_type="",
+                    quantity=Decimal("0"),
+                    price=Decimal("0"),
+                    gross_proceeds=Decimal("0"),
+                    cost_basis=Decimal("0"),
+                    capital_gain=Decimal("0"),
+                    tax_type=None,
+                    estimated_tax=Decimal("0"),
+                    after_tax_proceeds=Decimal("0"),
+                    lots_affected=[],
+                    is_ltcg=False,
+                    holding_period_days=None,
+                ),
+            ).is_ltcg
+        ]
+        stcg_sells = [
+            t
+            for t in trades
+            if t["trade_type"] == "SELL"
+            and not impact_map.get(
+                t["security_id"],
+                TradeTaxImpact(
+                    security_id="",
+                    symbol="",
+                    trade_type="",
+                    quantity=Decimal("0"),
+                    price=Decimal("0"),
+                    gross_proceeds=Decimal("0"),
+                    cost_basis=Decimal("0"),
+                    capital_gain=Decimal("0"),
+                    tax_type=None,
+                    estimated_tax=Decimal("0"),
+                    after_tax_proceeds=Decimal("0"),
+                    lots_affected=[],
+                    is_ltcg=False,
+                    holding_period_days=None,
+                ),
+            ).is_ltcg
+        ]
 
         # Recommendation: Prefer LTCG sells if exemption available
-        exemption_remaining = self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
+        exemption_remaining = (
+            self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
+        )
         if exemption_remaining > 0 and ltcg_sells:
             recommendations.append(
                 f"LTCG exemption available: Rs {exemption_remaining:,.0f}. "
@@ -484,18 +514,46 @@ class TaxAwareOptimizer:
         # Sort sells: LTCG first (to use exemption), then by gain (harvest losses)
         sell_trades.sort(
             key=lambda t: (
-                not impact_map.get(t["security_id"], TradeTaxImpact(
-                    security_id="", symbol="", trade_type="", quantity=Decimal("0"), price=Decimal("0"),
-                    gross_proceeds=Decimal("0"), cost_basis=Decimal("0"), capital_gain=Decimal("0"),
-                    tax_type=None, estimated_tax=Decimal("0"), after_tax_proceeds=Decimal("0"),
-                    lots_affected=[], is_ltcg=False, holding_period_days=None
-                )).is_ltcg,
-                float(impact_map.get(t["security_id"], TradeTaxImpact(
-                    security_id="", symbol="", trade_type="", quantity=Decimal("0"), price=Decimal("0"),
-                    gross_proceeds=Decimal("0"), cost_basis=Decimal("0"), capital_gain=Decimal("0"),
-                    tax_type=None, estimated_tax=Decimal("0"), after_tax_proceeds=Decimal("0"),
-                    lots_affected=[], is_ltcg=False, holding_period_days=None
-                )).capital_gain),
+                not impact_map.get(
+                    t["security_id"],
+                    TradeTaxImpact(
+                        security_id="",
+                        symbol="",
+                        trade_type="",
+                        quantity=Decimal("0"),
+                        price=Decimal("0"),
+                        gross_proceeds=Decimal("0"),
+                        cost_basis=Decimal("0"),
+                        capital_gain=Decimal("0"),
+                        tax_type=None,
+                        estimated_tax=Decimal("0"),
+                        after_tax_proceeds=Decimal("0"),
+                        lots_affected=[],
+                        is_ltcg=False,
+                        holding_period_days=None,
+                    ),
+                ).is_ltcg,
+                float(
+                    impact_map.get(
+                        t["security_id"],
+                        TradeTaxImpact(
+                            security_id="",
+                            symbol="",
+                            trade_type="",
+                            quantity=Decimal("0"),
+                            price=Decimal("0"),
+                            gross_proceeds=Decimal("0"),
+                            cost_basis=Decimal("0"),
+                            capital_gain=Decimal("0"),
+                            tax_type=None,
+                            estimated_tax=Decimal("0"),
+                            after_tax_proceeds=Decimal("0"),
+                            lots_affected=[],
+                            is_ltcg=False,
+                            holding_period_days=None,
+                        ),
+                    ).capital_gain
+                ),
             )
         )
 
@@ -508,7 +566,7 @@ class TaxAwareOptimizer:
         self,
         current_prices: dict[str, Decimal],
         sale_date: date,
-    ) -> Optional[HarvestingSummary]:
+    ) -> HarvestingSummary | None:
         """Check for tax-loss harvesting opportunities."""
         all_lots = []
         for security_id in current_prices:
@@ -529,7 +587,7 @@ class TaxAwareOptimizer:
         security_id: str,
         quantity: Decimal,
         current_price: Decimal,
-        sale_date: Optional[date] = None,
+        sale_date: date | None = None,
     ) -> dict:
         """
         Determine most tax-efficient way to sell a quantity.
@@ -568,7 +626,9 @@ class TaxAwareOptimizer:
         if fifo_result.stcg_amount > 0:
             fifo_tax += fifo_result.stcg_amount * Decimal("0.15")
         if fifo_result.ltcg_amount > 0:
-            taxable_ltcg = max(fifo_result.ltcg_amount - self.classifier.ltcg_exemption, Decimal("0"))
+            taxable_ltcg = max(
+                fifo_result.ltcg_amount - self.classifier.ltcg_exemption, Decimal("0")
+            )
             fifo_tax += taxable_ltcg * Decimal("0.10")
 
         # Hypothetical: Sell LTCG lots first
@@ -578,7 +638,9 @@ class TaxAwareOptimizer:
         )
 
         # Hypothetical: Sell highest cost lots first (minimize gain)
-        sorted_high_cost = sorted(lots, key=lambda l: l.effective_cost_per_unit(current_price), reverse=True)
+        sorted_high_cost = sorted(
+            lots, key=lambda l: l.effective_cost_per_unit(current_price), reverse=True
+        )
         hypothetical_high_cost = self._simulate_alternative_order(
             sorted_high_cost, quantity, current_price, sale_date
         )
@@ -676,34 +738,45 @@ class TaxAwareOptimizer:
                 continue
             days_to_ltcg = lot.days_to_ltcg(today)
             if days_to_ltcg and 0 < days_to_ltcg <= 60:
-                stcg_lots_near_threshold.append({
-                    "lot_id": lot.id,
-                    "quantity": str(lot.remaining_quantity),
-                    "days_to_ltcg": days_to_ltcg,
-                    "ltcg_date": (today + timedelta(days=days_to_ltcg)).isoformat(),
-                })
+                stcg_lots_near_threshold.append(
+                    {
+                        "lot_id": lot.id,
+                        "quantity": str(lot.remaining_quantity),
+                        "days_to_ltcg": days_to_ltcg,
+                        "ltcg_date": (today + timedelta(days=days_to_ltcg)).isoformat(),
+                    }
+                )
 
         if stcg_lots_near_threshold:
-            recommendations.append({
-                "type": "WAIT_FOR_LTCG",
-                "message": f"{len(stcg_lots_near_threshold)} lot(s) approaching LTCG threshold",
-                "lots": stcg_lots_near_threshold,
-                "tax_savings": "~5% (15% STCG vs 10% LTCG)",
-            })
+            recommendations.append(
+                {
+                    "type": "WAIT_FOR_LTCG",
+                    "message": f"{len(stcg_lots_near_threshold)} lot(s) approaching LTCG threshold",
+                    "lots": stcg_lots_near_threshold,
+                    "tax_savings": "~5% (15% STCG vs 10% LTCG)",
+                }
+            )
 
         # Check FY end
-        from datetime import timedelta
         fy_end = date(today.year if today.month <= 3 else today.year + 1, 3, 31)
         days_to_fy_end = (fy_end - today).days
 
         if days_to_fy_end <= 90:
-            exemption_remaining = self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
-            recommendations.append({
-                "type": "FY_END_CONSIDERATION",
-                "message": f"Financial year ends in {days_to_fy_end} days",
-                "ltcg_exemption_remaining": str(exemption_remaining),
-                "suggestion": "Consider utilizing LTCG exemption before March 31" if exemption_remaining > 0 else "LTCG exemption exhausted for this FY",
-            })
+            exemption_remaining = (
+                self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
+            )
+            recommendations.append(
+                {
+                    "type": "FY_END_CONSIDERATION",
+                    "message": f"Financial year ends in {days_to_fy_end} days",
+                    "ltcg_exemption_remaining": str(exemption_remaining),
+                    "suggestion": (
+                        "Consider utilizing LTCG exemption before March 31"
+                        if exemption_remaining > 0
+                        else "LTCG exemption exhausted for this FY"
+                    ),
+                }
+            )
 
         # Simulate sell now vs later
         sell_now = self.estimate_trade_tax(

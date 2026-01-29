@@ -9,40 +9,34 @@ Provides fixtures for:
 """
 
 import asyncio
-import os
+from collections.abc import AsyncGenerator, Generator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import AsyncGenerator, Generator
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from jose import jwt
-from sqlalchemy import create_engine, event
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from unittest.mock import AsyncMock, MagicMock, patch
 
-from tensor_portfolio.api.main import app, create_app
-from tensor_portfolio.config import Settings, get_settings
+from tensor_portfolio.api.main import app
+from tensor_portfolio.config import Settings
 from tensor_portfolio.data.models import (
     Base,
-    User,
-    Portfolio,
-    Security,
-    Holding,
-    Price,
-    TaxLot,
-    BrokerConnection,
-    DeviceToken,
-    SecurityType,
     Exchange,
+    Holding,
+    Portfolio,
+    Price,
+    Security,
+    SecurityType,
+    TaxLot,
+    User,
 )
 
 
@@ -99,15 +93,17 @@ def sample_prices() -> pd.DataFrame:
     volatility = 0.02 + 0.01 * np.abs(np.sin(np.arange(n) / 20))
     prices = prices * (1 + np.random.normal(0, volatility))
 
-    df = pd.DataFrame({
-        "date": dates,
-        "open": prices * (1 + np.random.uniform(-0.01, 0.01, n)),
-        "high": prices * (1 + np.random.uniform(0, 0.02, n)),
-        "low": prices * (1 + np.random.uniform(-0.02, 0, n)),
-        "close": prices,
-        "volume": np.random.randint(100000, 10000000, n),
-        "adj_close": prices,
-    })
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "open": prices * (1 + np.random.uniform(-0.01, 0.01, n)),
+            "high": prices * (1 + np.random.uniform(0, 0.02, n)),
+            "low": prices * (1 + np.random.uniform(-0.02, 0, n)),
+            "close": prices,
+            "volume": np.random.randint(100000, 10000000, n),
+            "adj_close": prices,
+        }
+    )
 
     # Ensure OHLC integrity
     df["high"] = df[["open", "high", "low", "close"]].max(axis=1)
@@ -132,13 +128,15 @@ def sample_multi_asset_returns() -> dict[str, np.ndarray]:
     n_assets = 5
 
     # Correlation matrix
-    corr = np.array([
-        [1.0, 0.6, 0.4, 0.3, 0.2],
-        [0.6, 1.0, 0.5, 0.4, 0.3],
-        [0.4, 0.5, 1.0, 0.6, 0.4],
-        [0.3, 0.4, 0.6, 1.0, 0.5],
-        [0.2, 0.3, 0.4, 0.5, 1.0],
-    ])
+    corr = np.array(
+        [
+            [1.0, 0.6, 0.4, 0.3, 0.2],
+            [0.6, 1.0, 0.5, 0.4, 0.3],
+            [0.4, 0.5, 1.0, 0.6, 0.4],
+            [0.3, 0.4, 0.6, 1.0, 0.5],
+            [0.2, 0.3, 0.4, 0.5, 1.0],
+        ]
+    )
 
     # Cholesky decomposition for correlated samples
     L = np.linalg.cholesky(corr)
@@ -289,18 +287,20 @@ def sample_regime_features() -> pd.DataFrame:
 
     np.random.seed(42)
 
-    return pd.DataFrame({
-        "date": dates,
-        "nifty_volatility_20d": np.abs(np.random.normal(0.15, 0.05, n)),
-        "india_vix": np.abs(np.random.normal(15, 5, n)),
-        "fii_flow_5d_normalized": np.random.normal(0, 1, n),
-        "dii_flow_5d_normalized": np.random.normal(0, 1, n),
-        "advance_decline_ratio": np.abs(np.random.normal(1.2, 0.3, n)),
-        "sector_dispersion": np.abs(np.random.normal(0.02, 0.01, n)),
-        "nifty_sp500_correlation_20d": np.random.uniform(0.3, 0.8, n),
-        "inr_usd_volatility": np.abs(np.random.normal(0.005, 0.002, n)),
-        "crude_change_5d": np.random.normal(0, 0.05, n),
-    }).set_index("date")
+    return pd.DataFrame(
+        {
+            "date": dates,
+            "nifty_volatility_20d": np.abs(np.random.normal(0.15, 0.05, n)),
+            "india_vix": np.abs(np.random.normal(15, 5, n)),
+            "fii_flow_5d_normalized": np.random.normal(0, 1, n),
+            "dii_flow_5d_normalized": np.random.normal(0, 1, n),
+            "advance_decline_ratio": np.abs(np.random.normal(1.2, 0.3, n)),
+            "sector_dispersion": np.abs(np.random.normal(0.02, 0.01, n)),
+            "nifty_sp500_correlation_20d": np.random.uniform(0.3, 0.8, n),
+            "inr_usd_volatility": np.abs(np.random.normal(0.005, 0.002, n)),
+            "crude_change_5d": np.random.normal(0, 0.05, n),
+        }
+    ).set_index("date")
 
 
 # =============================================================================
@@ -485,7 +485,7 @@ async def test_holdings(
     ]
 
     holdings = []
-    for security, data in zip(test_securities, holdings_data):
+    for security, data in zip(test_securities, holdings_data, strict=False):
         holding = Holding(
             id=uuid4(),
             portfolio_id=test_portfolio.id,
@@ -558,40 +558,46 @@ async def test_tax_lots_db(
     reliance = next(s for s in test_securities if s.symbol == "RELIANCE")
     reliance_holding = next(h for h in test_holdings if h.security_id == reliance.id)
 
-    tax_lots.append(TaxLot(
-        id=uuid4(),
-        holding_id=reliance_holding.id,
-        security_id=reliance.id,
-        purchase_date=today - timedelta(days=400),  # LTCG eligible
-        quantity=Decimal("70"),
-        cost_per_unit=Decimal("2400.00"),
-        remaining_quantity=Decimal("70"),
-    ))
+    tax_lots.append(
+        TaxLot(
+            id=uuid4(),
+            holding_id=reliance_holding.id,
+            security_id=reliance.id,
+            purchase_date=today - timedelta(days=400),  # LTCG eligible
+            quantity=Decimal("70"),
+            cost_per_unit=Decimal("2400.00"),
+            remaining_quantity=Decimal("70"),
+        )
+    )
 
-    tax_lots.append(TaxLot(
-        id=uuid4(),
-        holding_id=reliance_holding.id,
-        security_id=reliance.id,
-        purchase_date=today - timedelta(days=180),  # STCG
-        quantity=Decimal("30"),
-        cost_per_unit=Decimal("2700.00"),
-        remaining_quantity=Decimal("30"),
-    ))
+    tax_lots.append(
+        TaxLot(
+            id=uuid4(),
+            holding_id=reliance_holding.id,
+            security_id=reliance.id,
+            purchase_date=today - timedelta(days=180),  # STCG
+            quantity=Decimal("30"),
+            cost_per_unit=Decimal("2700.00"),
+            remaining_quantity=Decimal("30"),
+        )
+    )
 
     # TCS - grandfathering lot
     tcs = next(s for s in test_securities if s.symbol == "TCS")
     tcs_holding = next(h for h in test_holdings if h.security_id == tcs.id)
 
-    tax_lots.append(TaxLot(
-        id=uuid4(),
-        holding_id=tcs_holding.id,
-        security_id=tcs.id,
-        purchase_date=date(2017, 12, 1),  # Before grandfathering cutoff
-        quantity=Decimal("50"),
-        cost_per_unit=Decimal("2800.00"),
-        remaining_quantity=Decimal("50"),
-        fmv_jan_2018=Decimal("3100.00"),  # Grandfathering FMV
-    ))
+    tax_lots.append(
+        TaxLot(
+            id=uuid4(),
+            holding_id=tcs_holding.id,
+            security_id=tcs.id,
+            purchase_date=date(2017, 12, 1),  # Before grandfathering cutoff
+            quantity=Decimal("50"),
+            cost_per_unit=Decimal("2800.00"),
+            remaining_quantity=Decimal("50"),
+            fmv_jan_2018=Decimal("3100.00"),  # Grandfathering FMV
+        )
+    )
 
     for lot in tax_lots:
         test_db_session.add(lot)
@@ -649,6 +655,7 @@ async def authenticated_headers(test_user: User) -> dict[str, str]:
 # Mock Fixtures for External Services
 # =============================================================================
 
+
 @pytest.fixture
 def mock_redis():
     """Create a mock Redis client."""
@@ -662,62 +669,65 @@ def mock_redis():
     redis_mock.zremrangebyscore = AsyncMock(return_value=0)
     redis_mock.zrange = AsyncMock(return_value=[])
     redis_mock.expire = AsyncMock(return_value=True)
-    redis_mock.pipeline = MagicMock(return_value=AsyncMock(
-        execute=AsyncMock(return_value=[0, 0, 1, True])
-    ))
+    redis_mock.pipeline = MagicMock(
+        return_value=AsyncMock(execute=AsyncMock(return_value=[0, 0, 1, True]))
+    )
     return redis_mock
 
 
 @pytest.fixture
 def mock_broker_adapter():
     """Create a mock broker adapter."""
-    from tensor_portfolio.execution.brokers.base import (
-        Holding as BrokerHolding,
-        MarketQuote,
-        OrderResponse,
-        OrderStatus,
-    )
+    from tensor_portfolio.execution.brokers.base import Holding as BrokerHolding
+    from tensor_portfolio.execution.brokers.base import MarketQuote, OrderResponse, OrderStatus
 
     adapter = MagicMock()
-    adapter.get_holdings = AsyncMock(return_value=[
-        BrokerHolding(
+    adapter.get_holdings = AsyncMock(
+        return_value=[
+            BrokerHolding(
+                symbol="RELIANCE",
+                exchange="NSE",
+                isin="INE002A01018",
+                quantity=100,
+                average_price=2500.0,
+                last_price=2850.0,
+                pnl=35000.0,
+                pnl_percentage=14.0,
+                product="CNC",
+            ),
+        ]
+    )
+    adapter.get_quote = AsyncMock(
+        return_value=MarketQuote(
             symbol="RELIANCE",
             exchange="NSE",
-            isin="INE002A01018",
-            quantity=100,
-            average_price=2500.0,
             last_price=2850.0,
-            pnl=35000.0,
-            pnl_percentage=14.0,
-            product="CNC",
-        ),
-    ])
-    adapter.get_quote = AsyncMock(return_value=MarketQuote(
-        symbol="RELIANCE",
-        exchange="NSE",
-        last_price=2850.0,
-        bid_price=2849.0,
-        ask_price=2851.0,
-        open=2800.0,
-        high=2860.0,
-        low=2790.0,
-        close=2830.0,
-        volume=1000000,
-        timestamp=datetime.now(),
-    ))
-    adapter.place_order = AsyncMock(return_value=OrderResponse(
-        order_id="TEST123",
-        status=OrderStatus.COMPLETE,
-        message="Order executed successfully",
-        filled_quantity=100,
-        average_price=2850.0,
-    ))
+            bid_price=2849.0,
+            ask_price=2851.0,
+            open=2800.0,
+            high=2860.0,
+            low=2790.0,
+            close=2830.0,
+            volume=1000000,
+            timestamp=datetime.now(),
+        )
+    )
+    adapter.place_order = AsyncMock(
+        return_value=OrderResponse(
+            order_id="TEST123",
+            status=OrderStatus.COMPLETE,
+            message="Order executed successfully",
+            filled_quantity=100,
+            average_price=2850.0,
+        )
+    )
     return adapter
 
 
 # =============================================================================
 # Sample CSV/Import Data Fixtures
 # =============================================================================
+
 
 @pytest.fixture
 def sample_zerodha_csv() -> str:

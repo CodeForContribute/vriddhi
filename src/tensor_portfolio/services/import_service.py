@@ -14,8 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from typing import Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
 
@@ -24,6 +23,7 @@ logger = structlog.get_logger(__name__)
 
 class BrokerFormat(str, Enum):
     """Supported broker export formats."""
+
     ZERODHA = "zerodha"
     GROWW = "groww"
     UPSTOX = "upstox"
@@ -37,6 +37,7 @@ class BrokerFormat(str, Enum):
 
 class ImportStatus(str, Enum):
     """Status of individual import rows."""
+
     VALID = "valid"
     DUPLICATE = "duplicate"
     INVALID = "invalid"
@@ -53,11 +54,11 @@ class ImportedHolding:
     average_price: Decimal
 
     # Optional fields
-    isin: Optional[str] = None
+    isin: str | None = None
     exchange: str = "NSE"
-    name: Optional[str] = None
-    purchase_date: Optional[date] = None
-    current_price: Optional[Decimal] = None
+    name: str | None = None
+    purchase_date: date | None = None
+    current_price: Decimal | None = None
 
     # Metadata
     row_number: int = 0
@@ -67,7 +68,7 @@ class ImportedHolding:
 
     # For duplicate detection
     hash_key: str = ""
-    existing_holding_id: Optional[UUID] = None
+    existing_holding_id: UUID | None = None
 
     def __post_init__(self):
         """Generate hash key for duplicate detection."""
@@ -169,9 +170,9 @@ class BrokerParser(ABC):
         if not symbol:
             return ""
         # Remove exchange prefix (NSE:, BSE:)
-        symbol = re.sub(r'^(NSE|BSE):', '', symbol.upper())
+        symbol = re.sub(r"^(NSE|BSE):", "", symbol.upper())
         # Remove -EQ suffix
-        symbol = re.sub(r'-EQ$', '', symbol)
+        symbol = re.sub(r"-EQ$", "", symbol)
         # Remove whitespace
         symbol = symbol.strip().replace(" ", "")
         return symbol
@@ -182,12 +183,12 @@ class BrokerParser(ABC):
             return default
         try:
             # Remove commas, currency symbols, and whitespace
-            cleaned = re.sub(r'[,\s\u20b9$]', '', str(value))
+            cleaned = re.sub(r"[,\s\u20b9$]", "", str(value))
             return Decimal(cleaned)
         except (InvalidOperation, ValueError):
             return default
 
-    def parse_date(self, value: str) -> Optional[date]:
+    def parse_date(self, value: str) -> date | None:
         """Parse date from various formats."""
         if not value:
             return None
@@ -218,7 +219,7 @@ class BrokerParser(ABC):
             if key in row:
                 return str(row[key]).strip()
             # Try case-insensitive match
-            for row_key in row.keys():
+            for row_key in row:
                 if row_key.lower().strip() == key.lower():
                     return str(row[row_key]).strip()
         return default
@@ -254,7 +255,9 @@ class ZerodhaParser(BrokerParser):
             errors.append(f"Invalid quantity: {qty_str}")
 
         # Average price
-        avg_price_str = self.get_cell(row, "Avg. cost", "Avg Cost", "Average Price", "average_price")
+        avg_price_str = self.get_cell(
+            row, "Avg. cost", "Avg Cost", "Average Price", "average_price"
+        )
         average_price = self.parse_decimal(avg_price_str)
         if average_price <= 0:
             errors.append(f"Invalid average price: {avg_price_str}")
@@ -303,10 +306,7 @@ class GrowwParser(BrokerParser):
         warnings = []
 
         # Symbol
-        symbol = self.get_cell(
-            row, "Stock Symbol", "Symbol", "Company",
-            "Stock Name", "Scrip Name"
-        )
+        symbol = self.get_cell(row, "Stock Symbol", "Symbol", "Company", "Stock Name", "Scrip Name")
         symbol = self.normalize_symbol(symbol)
 
         if not symbol:
@@ -320,8 +320,7 @@ class GrowwParser(BrokerParser):
 
         # Average price (Groww uses "Avg Price" or "Buy Average")
         avg_price_str = self.get_cell(
-            row, "Avg Price", "Average Price", "Buy Average",
-            "Avg. Cost", "Purchase Price"
+            row, "Avg Price", "Average Price", "Buy Average", "Avg. Cost", "Purchase Price"
         )
         average_price = self.parse_decimal(avg_price_str)
         if average_price <= 0:
@@ -536,8 +535,7 @@ class HDFCSecuritiesParser(BrokerParser):
 
         # HDFC uses "Scrip Code" or "Symbol" for stock identifier
         symbol = self.get_cell(
-            row, "Scrip Code", "Symbol", "NSE Symbol", "BSE Symbol",
-            "Trading Symbol", "Scrip Name"
+            row, "Scrip Code", "Symbol", "NSE Symbol", "BSE Symbol", "Trading Symbol", "Scrip Name"
         )
         symbol = self.normalize_symbol(symbol)
 
@@ -552,8 +550,7 @@ class HDFCSecuritiesParser(BrokerParser):
 
         # Average price - HDFC uses "Avg Cost" or "Average Cost" or "Buy Avg Price"
         avg_price_str = self.get_cell(
-            row, "Avg Cost", "Average Cost", "Buy Avg Price",
-            "Avg Buy Price", "Purchase Price"
+            row, "Avg Cost", "Average Cost", "Buy Avg Price", "Avg Buy Price", "Purchase Price"
         )
         average_price = self.parse_decimal(avg_price_str)
         if average_price <= 0:
@@ -561,8 +558,7 @@ class HDFCSecuritiesParser(BrokerParser):
 
         # Current price
         ltp_str = self.get_cell(
-            row, "Current Market Price", "CMP", "LTP",
-            "Market Price", "Current Price"
+            row, "Current Market Price", "CMP", "LTP", "Market Price", "Current Price"
         )
         current_price = self.parse_decimal(ltp_str) if ltp_str else None
 
@@ -616,8 +612,7 @@ class KotakSecuritiesParser(BrokerParser):
 
         # Kotak uses "Symbol" or "Script Name" or "Security"
         symbol = self.get_cell(
-            row, "Symbol", "Script Name", "Security", "Scrip",
-            "Trading Symbol", "Stock Symbol"
+            row, "Symbol", "Script Name", "Security", "Scrip", "Trading Symbol", "Stock Symbol"
         )
         symbol = self.normalize_symbol(symbol)
 
@@ -625,18 +620,20 @@ class KotakSecuritiesParser(BrokerParser):
             errors.append("Missing symbol")
 
         # Quantity - Kotak uses various column names
-        qty_str = self.get_cell(
-            row, "Quantity", "Qty", "Holdings",
-            "Total Quantity", "Net Qty"
-        )
+        qty_str = self.get_cell(row, "Quantity", "Qty", "Holdings", "Total Quantity", "Net Qty")
         quantity = self.parse_decimal(qty_str)
         if quantity <= 0:
             errors.append(f"Invalid quantity: {qty_str}")
 
         # Average price
         avg_price_str = self.get_cell(
-            row, "Average Price", "Avg Price", "Buy Average",
-            "Avg Cost", "Purchase Price", "Cost Price"
+            row,
+            "Average Price",
+            "Avg Price",
+            "Buy Average",
+            "Avg Cost",
+            "Purchase Price",
+            "Cost Price",
         )
         average_price = self.parse_decimal(avg_price_str)
         if average_price <= 0:
@@ -644,8 +641,7 @@ class KotakSecuritiesParser(BrokerParser):
 
         # Current price - Kotak uses "LTP" or "Current Price" or "Market Price"
         ltp_str = self.get_cell(
-            row, "LTP", "Current Price", "Market Price",
-            "Last Traded Price", "CMP"
+            row, "LTP", "Current Price", "Market Price", "Last Traded Price", "CMP"
         )
         current_price = self.parse_decimal(ltp_str) if ltp_str else None
 
@@ -705,8 +701,15 @@ class GenericParser(BrokerParser):
 
         # Try various symbol column names
         symbol = self.get_cell(
-            row, "symbol", "Symbol", "Stock", "Ticker",
-            "Scrip", "Instrument", "Trading Symbol", "Stock Symbol"
+            row,
+            "symbol",
+            "Symbol",
+            "Stock",
+            "Ticker",
+            "Scrip",
+            "Instrument",
+            "Trading Symbol",
+            "Stock Symbol",
         )
         symbol = self.normalize_symbol(symbol)
 
@@ -715,8 +718,7 @@ class GenericParser(BrokerParser):
 
         # Try various quantity column names
         qty_str = self.get_cell(
-            row, "quantity", "Quantity", "qty", "Qty",
-            "Units", "Shares", "Holdings"
+            row, "quantity", "Quantity", "qty", "Qty", "Units", "Shares", "Holdings"
         )
         quantity = self.parse_decimal(qty_str)
         if quantity <= 0:
@@ -724,8 +726,16 @@ class GenericParser(BrokerParser):
 
         # Try various price column names
         avg_price_str = self.get_cell(
-            row, "average_price", "Average Price", "avg_price", "Avg Price",
-            "Buy Price", "Purchase Price", "price", "Price", "Cost"
+            row,
+            "average_price",
+            "Average Price",
+            "avg_price",
+            "Avg Price",
+            "Buy Price",
+            "Purchase Price",
+            "price",
+            "Price",
+            "Cost",
         )
         average_price = self.parse_decimal(avg_price_str)
         if average_price <= 0:
@@ -818,7 +828,7 @@ class ImportService:
         self,
         content: str,
         broker_format: BrokerFormat = BrokerFormat.AUTO_DETECT,
-        existing_symbols: Optional[set[str]] = None,
+        existing_symbols: set[str] | None = None,
     ) -> ImportResult:
         """
         Parse CSV content into holdings.
@@ -907,8 +917,8 @@ class ImportService:
         self,
         content: bytes,
         broker_format: BrokerFormat = BrokerFormat.AUTO_DETECT,
-        existing_symbols: Optional[set[str]] = None,
-        sheet_name: Optional[str] = None,
+        existing_symbols: set[str] | None = None,
+        sheet_name: str | None = None,
     ) -> ImportResult:
         """
         Parse Excel content into holdings.

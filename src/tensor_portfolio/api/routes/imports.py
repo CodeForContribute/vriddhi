@@ -9,13 +9,13 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.schemas.import_schemas import (
     BrokerFormat,
     ImportConfirmRequest,
@@ -24,12 +24,8 @@ from tensor_portfolio.api.schemas.import_schemas import (
     ImportPreviewResponse,
     SupportedFormatsResponse,
 )
-from tensor_portfolio.services.import_service import (
-    ImportService,
-    ImportStatus,
-    import_service,
-)
-from tensor_portfolio.data.models import Portfolio, Holding, TaxLot, Security
+from tensor_portfolio.data.models import Holding, Portfolio, Security, TaxLot
+from tensor_portfolio.services.import_service import ImportStatus, import_service
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -76,8 +72,7 @@ async def preview_import(
     portfolio_id: str,
     file: UploadFile = File(..., description="CSV or Excel file to import"),
     broker_format: BrokerFormat = Query(
-        default=BrokerFormat.AUTO_DETECT,
-        description="Broker format (or auto_detect)"
+        default=BrokerFormat.AUTO_DETECT, description="Broker format (or auto_detect)"
     ),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -104,9 +99,7 @@ async def preview_import(
 
     # Verify portfolio exists and user owns it
     portfolio_uuid = UUID(portfolio_id)
-    result = await db.execute(
-        select(Portfolio).where(Portfolio.id == portfolio_uuid)
-    )
+    result = await db.execute(select(Portfolio).where(Portfolio.id == portfolio_uuid))
     portfolio = result.scalar_one_or_none()
 
     if not portfolio:
@@ -236,9 +229,7 @@ async def confirm_import(
 
     # Verify portfolio ownership
     portfolio_uuid = UUID(portfolio_id)
-    result = await db.execute(
-        select(Portfolio).where(Portfolio.id == portfolio_uuid)
-    )
+    result = await db.execute(select(Portfolio).where(Portfolio.id == portfolio_uuid))
     portfolio = result.scalar_one_or_none()
 
     if not portfolio:
@@ -265,9 +256,7 @@ async def confirm_import(
             # Find or create security by symbol/ISIN
             security = None
             if holding.isin:
-                sec_result = await db.execute(
-                    select(Security).where(Security.isin == holding.isin)
-                )
+                sec_result = await db.execute(select(Security).where(Security.isin == holding.isin))
                 security = sec_result.scalar_one_or_none()
 
             if not security:
@@ -278,14 +267,20 @@ async def confirm_import(
 
             if not security:
                 # Create new security entry
-                from tensor_portfolio.data.models import SecurityType, Exchange as ExchangeEnum
+                from tensor_portfolio.data.models import Exchange as ExchangeEnum
+                from tensor_portfolio.data.models import SecurityType
+
                 security = Security(
                     id=uuid4(),
                     symbol=holding.symbol,
                     isin=holding.isin,
                     name=holding.name or holding.symbol,
                     security_type=SecurityType.EQUITY,
-                    exchange=ExchangeEnum.NSE if holding.exchange == "NSE" else ExchangeEnum.BSE if holding.exchange == "BSE" else None,
+                    exchange=(
+                        ExchangeEnum.NSE
+                        if holding.exchange == "NSE"
+                        else ExchangeEnum.BSE if holding.exchange == "BSE" else None
+                    ),
                 )
                 db.add(security)
                 await db.flush()
@@ -316,11 +311,13 @@ async def confirm_import(
                     total_updated += 1
                 else:
                     # Skip duplicate
-                    results.append(ImportedHoldingResult(
-                        symbol=holding.symbol,
-                        status="skipped",
-                        message="Holding already exists. Use replace_existing=true to update.",
-                    ))
+                    results.append(
+                        ImportedHoldingResult(
+                            symbol=holding.symbol,
+                            status="skipped",
+                            message="Holding already exists. Use replace_existing=true to update.",
+                        )
+                    )
                     total_skipped += 1
                     continue
             else:
@@ -356,13 +353,15 @@ async def confirm_import(
                 await db.flush()
                 tax_lot_id = str(new_tax_lot.id)
 
-            results.append(ImportedHoldingResult(
-                symbol=holding.symbol,
-                status=status_text,
-                holding_id=holding_id,
-                tax_lot_id=tax_lot_id,
-                message=f"Successfully imported {holding.quantity} shares at {holding.average_price}",
-            ))
+            results.append(
+                ImportedHoldingResult(
+                    symbol=holding.symbol,
+                    status=status_text,
+                    holding_id=holding_id,
+                    tax_lot_id=tax_lot_id,
+                    message=f"Successfully imported {holding.quantity} shares at {holding.average_price}",
+                )
+            )
 
             logger.debug(
                 "holding_imported",
@@ -378,11 +377,13 @@ async def confirm_import(
                 symbol=holding.symbol,
                 error=str(e),
             )
-            results.append(ImportedHoldingResult(
-                symbol=holding.symbol,
-                status="error",
-                message=str(e),
-            ))
+            results.append(
+                ImportedHoldingResult(
+                    symbol=holding.symbol,
+                    status="error",
+                    message=str(e),
+                )
+            )
             total_errors += 1
             errors.append(f"{holding.symbol}: {str(e)}")
 
@@ -411,13 +412,9 @@ async def quick_import(
     portfolio_id: str,
     file: UploadFile = File(..., description="CSV or Excel file to import"),
     broker_format: BrokerFormat = Query(
-        default=BrokerFormat.AUTO_DETECT,
-        description="Broker format (or auto_detect)"
+        default=BrokerFormat.AUTO_DETECT, description="Broker format (or auto_detect)"
     ),
-    replace_existing: bool = Query(
-        default=False,
-        description="Replace existing holdings"
-    ),
+    replace_existing: bool = Query(default=False, description="Replace existing holdings"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -439,10 +436,7 @@ async def quick_import(
         )
 
     # Filter to only valid holdings
-    valid_holdings = [
-        h for h in preview.holdings
-        if h.status in ["valid", "warning"]
-    ]
+    valid_holdings = [h for h in preview.holdings if h.status in ["valid", "warning"]]
 
     if not valid_holdings:
         raise HTTPException(
@@ -476,8 +470,7 @@ async def quick_import(
 @router.get("/template")
 async def get_import_template(
     broker_format: BrokerFormat = Query(
-        default=BrokerFormat.GENERIC,
-        description="Broker format for template"
+        default=BrokerFormat.GENERIC, description="Broker format for template"
     ),
     current_user: dict = Depends(get_current_user),
 ):

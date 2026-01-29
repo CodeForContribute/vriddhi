@@ -7,13 +7,13 @@ Pydantic schemas for portfolio import API endpoints.
 from datetime import date
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
 
 from pydantic import BaseModel, Field
 
 
 class BrokerFormat(str, Enum):
     """Supported broker export formats."""
+
     ZERODHA = "zerodha"
     GROWW = "groww"
     UPSTOX = "upstox"
@@ -25,6 +25,7 @@ class BrokerFormat(str, Enum):
 
 class ImportStatus(str, Enum):
     """Status of individual import rows."""
+
     VALID = "valid"
     DUPLICATE = "duplicate"
     INVALID = "invalid"
@@ -37,11 +38,11 @@ class ImportedHoldingResponse(BaseModel):
     symbol: str
     quantity: str  # String for Decimal
     average_price: str  # String for Decimal
-    isin: Optional[str] = None
+    isin: str | None = None
     exchange: str = "NSE"
-    name: Optional[str] = None
-    purchase_date: Optional[date] = None
-    current_price: Optional[str] = None  # String for Decimal
+    name: str | None = None
+    purchase_date: date | None = None
+    current_price: str | None = None  # String for Decimal
     row_number: int
     status: ImportStatus
     errors: list[str] = Field(default_factory=list)
@@ -76,28 +77,23 @@ class ImportHoldingItem(BaseModel):
     symbol: str
     quantity: Decimal = Field(..., gt=0, description="Quantity to import")
     average_price: Decimal = Field(..., gt=0, description="Average purchase price")
-    isin: Optional[str] = None
+    isin: str | None = None
     exchange: str = Field(default="NSE", pattern="^(NSE|BSE)$")
-    name: Optional[str] = None
-    purchase_date: Optional[date] = None
-    hash_key: Optional[str] = None
+    name: str | None = None
+    purchase_date: date | None = None
+    hash_key: str | None = None
 
 
 class ImportConfirmRequest(BaseModel):
     """Request to confirm and execute import."""
 
     holdings: list[ImportHoldingItem] = Field(
-        ..., min_length=1,
-        description="List of holdings to import"
+        ..., min_length=1, description="List of holdings to import"
     )
     replace_existing: bool = Field(
-        default=False,
-        description="Replace existing holdings with same symbol"
+        default=False, description="Replace existing holdings with same symbol"
     )
-    create_tax_lots: bool = Field(
-        default=True,
-        description="Create tax lots for imported holdings"
-    )
+    create_tax_lots: bool = Field(default=True, description="Create tax lots for imported holdings")
 
 
 class ImportedHoldingResult(BaseModel):
@@ -105,9 +101,9 @@ class ImportedHoldingResult(BaseModel):
 
     symbol: str
     status: str  # "created", "updated", "skipped", "error"
-    holding_id: Optional[str] = None
-    tax_lot_id: Optional[str] = None
-    message: Optional[str] = None
+    holding_id: str | None = None
+    tax_lot_id: str | None = None
+    message: str | None = None
 
 
 class ImportConfirmResponse(BaseModel):

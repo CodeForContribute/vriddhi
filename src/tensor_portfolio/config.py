@@ -29,7 +29,9 @@ class DatabaseSettings(BaseSettings):
     echo: bool = False
 
     # SSL settings
-    ssl_mode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] = "prefer"
+    ssl_mode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] = (
+        "prefer"
+    )
     ssl_ca_cert: str | None = None  # Path to CA certificate
 
     # Query settings
@@ -82,7 +84,7 @@ class DatabaseSettings(BaseSettings):
             "echo": self.echo,
             "connect_args": {
                 "command_timeout": self.statement_timeout / 1000,  # Convert to seconds
-            }
+            },
         }
 
 
@@ -162,13 +164,17 @@ class GoogleOAuthSettings(BaseSettings):
 class SecuritySettings(BaseSettings):
     """Security-related settings."""
 
-    model_config = SettingsConfigDict(env_prefix="SECURITY_", env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="SECURITY_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     # Encryption key for sensitive data (PAN, bank details)
     encryption_key: SecretStr = SecretStr("your-32-byte-encryption-key-here!")
 
     # CORS settings - stored as comma-separated string, converted to list
-    allowed_origins_str: str = "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+    allowed_origins_str: str = (
+        "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+    )
     allowed_methods: list[str] = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allowed_headers: list[str] = ["*"]
 

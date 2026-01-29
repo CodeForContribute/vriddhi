@@ -5,10 +5,15 @@ Provides optimized routines for computing portfolio statistics
 via tensor network contractions.
 """
 
-from typing import Optional, Tuple
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 import structlog
+
+if TYPE_CHECKING:
+    from tensor_portfolio.core.discretization import ReturnDiscretizer
 
 logger = structlog.get_logger(__name__)
 
@@ -100,9 +105,9 @@ def compute_expectation_value(
 def compute_portfolio_distribution(
     mps_tensors: list[np.ndarray],
     weights: np.ndarray,
-    discretizer: "ReturnDiscretizer",
+    discretizer: ReturnDiscretizer,
     num_samples: int = 10000,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """
     Compute portfolio return distribution statistics.
 
@@ -154,7 +159,7 @@ def compute_portfolio_distribution(
 
 def compute_correlation_from_mps(
     mps_tensors: list[np.ndarray],
-    discretizer: "ReturnDiscretizer",
+    discretizer: ReturnDiscretizer,
     num_samples: int = 10000,
 ) -> np.ndarray:
     """
@@ -190,7 +195,7 @@ def compute_correlation_from_mps(
 
 def compute_marginal_moments(
     mps_tensors: list[np.ndarray],
-    discretizer: "ReturnDiscretizer",
+    discretizer: ReturnDiscretizer,
 ) -> list[dict]:
     """
     Compute moments of marginal distributions for each asset.
@@ -264,7 +269,7 @@ def truncated_svd(
     matrix: np.ndarray,
     max_rank: int,
     relative_tol: float = 1e-10,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """
     Compute truncated SVD with error tracking.
 
@@ -284,23 +289,20 @@ def truncated_svd(
     if len(S) == 0:
         return U, S, Vh, 0.0
 
-    total_weight = np.sum(S ** 2)
+    total_weight = np.sum(S**2)
 
     if total_weight < 1e-15:
         return U[:, :1], S[:1], Vh[:1, :], 0.0
 
     # Find cutoff based on relative tolerance
-    cumsum = np.cumsum(S ** 2) / total_weight
-    tol_rank = np.searchsorted(cumsum, 1 - relative_tol ** 2) + 1
+    cumsum = np.cumsum(S**2) / total_weight
+    tol_rank = np.searchsorted(cumsum, 1 - relative_tol**2) + 1
 
     # Use minimum of max_rank and tolerance-based rank
     rank = min(max_rank, tol_rank, len(S))
 
     # Compute truncation error
-    if rank < len(S):
-        truncation_error = np.sqrt(np.sum(S[rank:] ** 2) / total_weight)
-    else:
-        truncation_error = 0.0
+    truncation_error = np.sqrt(np.sum(S[rank:] ** 2) / total_weight) if rank < len(S) else 0.0
 
     return U[:, :rank], S[:rank], Vh[:rank, :], truncation_error
 
@@ -308,8 +310,8 @@ def truncated_svd(
 def contract_mpo_mps(
     mpo_tensors: list[np.ndarray],
     mps_tensors: list[np.ndarray],
-    max_bond_dim: Optional[int] = None,
-) -> Tuple[list[np.ndarray], float]:
+    max_bond_dim: int | None = None,
+) -> tuple[list[np.ndarray], float]:
     """
     Apply MPO to MPS and optionally truncate.
 
@@ -335,12 +337,18 @@ def contract_mpo_mps(
         # Reshape
         chi_mps_left, chi_mpo_left = contracted.shape[0], contracted.shape[1]
         d = contracted.shape[2]
-        chi_mps_right, chi_mpo_right = contracted.shape[3], contracted.shape[4] if len(contracted.shape) > 4 else 1
+        chi_mps_right, chi_mpo_right = contracted.shape[3], (
+            contracted.shape[4] if len(contracted.shape) > 4 else 1
+        )
 
         new_tensor = contracted.reshape(
             chi_mps_left * chi_mpo_left,
             d,
-            chi_mps_right * chi_mpo_right if len(contracted.shape) > 4 else chi_mps_right * chi_mpo_right,
+            (
+                chi_mps_right * chi_mpo_right
+                if len(contracted.shape) > 4
+                else chi_mps_right * chi_mpo_right
+            ),
         )
 
         result_tensors.append(new_tensor)
@@ -356,7 +364,7 @@ def contract_mpo_mps(
 def _truncate_mps(
     tensors: list[np.ndarray],
     max_bond_dim: int,
-) -> Tuple[list[np.ndarray], float]:
+) -> tuple[list[np.ndarray], float]:
     """
     Truncate MPS to target bond dimension.
 
@@ -385,7 +393,7 @@ def _truncate_mps(
 
         # Truncated SVD
         U, S, Vh, error = truncated_svd(matrix, max_bond_dim)
-        total_error += error ** 2
+        total_error += error**2
 
         # Update tensors
         tensors[i] = U.reshape(chi_left, d, len(S))

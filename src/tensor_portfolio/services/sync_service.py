@@ -11,11 +11,10 @@ Handles syncing portfolio holdings with external data sources:
 import asyncio
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.schemas.sync import (
@@ -32,14 +31,7 @@ from tensor_portfolio.api.schemas.sync import (
 )
 from tensor_portfolio.config import get_settings
 from tensor_portfolio.data.ingestion.yahoo_client import YahooFinanceClient
-from tensor_portfolio.data.models import (
-    CorporateAction,
-    CorporateActionType,
-    Holding,
-    Portfolio,
-    Price,
-    Security,
-)
+from tensor_portfolio.data.models import Holding, Price, Security
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
@@ -61,7 +53,7 @@ class SyncService:
     _sync_results: dict[str, SyncResultResponse] = {}
     _last_sync_status: dict[str, SyncStatusResponse] = {}
 
-    def __init__(self, db: Optional[AsyncSession] = None):
+    def __init__(self, db: AsyncSession | None = None):
         """Initialize the sync service."""
         self.db = db
         self.yahoo_client = YahooFinanceClient()
@@ -71,7 +63,7 @@ class SyncService:
         portfolio_id: str,
         sync_type: SyncType = SyncType.FULL,
         force_refresh: bool = False,
-        user_id: Optional[str] = None,
+        user_id: str | None = None,
     ) -> SyncProgressResponse:
         """
         Trigger a sync operation for a portfolio.
@@ -143,9 +135,7 @@ class SyncService:
         )
 
         # Run sync in background
-        asyncio.create_task(
-            self._run_sync(sync_id, portfolio_id, sync_type)
-        )
+        asyncio.create_task(self._run_sync(sync_id, portfolio_id, sync_type))
 
         return progress
 
@@ -274,7 +264,9 @@ class SyncService:
             last_sync_status=result.status,
             last_sync_type=result.sync_type,
             total_value=result.valuation_summary.total_value if result.valuation_summary else None,
-            total_unrealized_gain=result.valuation_summary.total_unrealized_gain if result.valuation_summary else None,
+            total_unrealized_gain=(
+                result.valuation_summary.total_unrealized_gain if result.valuation_summary else None
+            ),
             holdings_count=len(result.holding_valuations),
         )
 
@@ -313,16 +305,18 @@ class SyncService:
                     holdings = []
                     for holding, security in rows:
                         total_cost = holding.quantity * holding.average_cost
-                        holdings.append({
-                            "holding_id": str(holding.id),
-                            "security_id": str(security.id),
-                            "symbol": security.symbol,
-                            "name": security.name,
-                            "quantity": Decimal(str(holding.quantity)),
-                            "average_cost": Decimal(str(holding.average_cost)),
-                            "total_cost_basis": Decimal(str(total_cost)),
-                            "exchange": getattr(security, "exchange", "nse") or "nse",
-                        })
+                        holdings.append(
+                            {
+                                "holding_id": str(holding.id),
+                                "security_id": str(security.id),
+                                "symbol": security.symbol,
+                                "name": security.name,
+                                "quantity": Decimal(str(holding.quantity)),
+                                "average_cost": Decimal(str(holding.average_cost)),
+                                "total_cost_basis": Decimal(str(total_cost)),
+                                "exchange": getattr(security, "exchange", "nse") or "nse",
+                            }
+                        )
                     return holdings
 
             except Exception as e:
@@ -346,8 +340,6 @@ class SyncService:
 
         Uses Yahoo Finance client to get current prices.
         """
-        from uuid import UUID as PyUUID
-        from sqlalchemy.dialects.postgresql import insert
 
         results = []
         today = date.today()
@@ -412,6 +404,7 @@ class SyncService:
         Uses upsert to handle duplicate dates gracefully.
         """
         from uuid import uuid4
+
         from sqlalchemy.dialects.postgresql import insert
 
         if not self.db:
@@ -419,9 +412,7 @@ class SyncService:
 
         try:
             # Find security by symbol
-            result = await self.db.execute(
-                select(Security).where(Security.symbol == symbol)
-            )
+            result = await self.db.execute(select(Security).where(Security.symbol == symbol))
             security = result.scalar_one_or_none()
 
             if not security:
@@ -429,21 +420,25 @@ class SyncService:
                 return
 
             # Upsert price record
-            stmt = insert(Price).values(
-                id=uuid4(),
-                security_id=security.id,
-                date=price_date,
-                open=price,  # Use current price for all OHLC when only have single price
-                high=price,
-                low=price,
-                close=price,
-                volume=0,
-            ).on_conflict_do_update(
-                index_elements=["security_id", "date"],
-                set_={
-                    "close": price,
-                    "updated_at": datetime.utcnow(),
-                },
+            stmt = (
+                insert(Price)
+                .values(
+                    id=uuid4(),
+                    security_id=security.id,
+                    date=price_date,
+                    open=price,  # Use current price for all OHLC when only have single price
+                    high=price,
+                    low=price,
+                    close=price,
+                    volume=0,
+                )
+                .on_conflict_do_update(
+                    index_elements=["security_id", "date"],
+                    set_={
+                        "close": price,
+                        "updated_at": datetime.utcnow(),
+                    },
+                )
             )
 
             await self.db.execute(stmt)
@@ -581,14 +576,14 @@ class SyncService:
     async def get_sync_result(
         self,
         sync_id: str,
-    ) -> Optional[SyncResultResponse]:
+    ) -> SyncResultResponse | None:
         """Get the result of a specific sync operation."""
         return self._sync_results.get(sync_id)
 
     async def get_sync_progress(
         self,
         portfolio_id: str,
-    ) -> Optional[SyncProgressResponse]:
+    ) -> SyncProgressResponse | None:
         """Get the progress of an ongoing sync."""
         return self._active_syncs.get(portfolio_id)
 

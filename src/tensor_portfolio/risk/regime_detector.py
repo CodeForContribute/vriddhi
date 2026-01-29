@@ -13,10 +13,9 @@ Regimes:
 - Crisis: Extreme stress, correlations spike (capital preservation)
 """
 
-from dataclasses import dataclass, field
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date
 from enum import Enum
-from typing import Optional, Tuple
 
 import numpy as np
 import structlog
@@ -100,22 +99,24 @@ class RegimeFeatures:
 
     def to_array(self) -> np.ndarray:
         """Convert to numpy array for HMM input."""
-        return np.array([
-            self.nifty_volatility_20d,
-            self.india_vix,
-            self.vix_percentile,
-            self.fii_flow_5d,
-            self.dii_flow_5d,
-            self.net_flow_5d,
-            self.advance_decline_ratio,
-            self.percent_above_200dma,
-            self.sector_dispersion,
-            self.nifty_sp500_correlation,
-            self.inr_usd_change_5d,
-            self.crude_change_5d,
-            self.nifty_return_20d,
-            self.nifty_return_60d,
-        ])
+        return np.array(
+            [
+                self.nifty_volatility_20d,
+                self.india_vix,
+                self.vix_percentile,
+                self.fii_flow_5d,
+                self.dii_flow_5d,
+                self.net_flow_5d,
+                self.advance_decline_ratio,
+                self.percent_above_200dma,
+                self.sector_dispersion,
+                self.nifty_sp500_correlation,
+                self.inr_usd_change_5d,
+                self.crude_change_5d,
+                self.nifty_return_20d,
+                self.nifty_return_60d,
+            ]
+        )
 
     @classmethod
     def feature_names(cls) -> list[str]:
@@ -147,7 +148,7 @@ class RegimePrediction:
     all_probabilities: dict[MarketRegime, float]
     confidence: str  # "high", "medium", "low"
     prediction_date: date
-    features_used: Optional[RegimeFeatures] = None
+    features_used: RegimeFeatures | None = None
 
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
@@ -175,7 +176,7 @@ class RegimeStatistics:
     sharpe_ratio: float
     max_drawdown: float
     avg_duration_days: float
-    correlation_matrix: Optional[np.ndarray] = None
+    correlation_matrix: np.ndarray | None = None
     typical_fii_flow: float = 0.0
     typical_vix: float = 0.0
 
@@ -213,39 +214,43 @@ class RegimeDetector:
     ]
 
     # Feature standardization parameters (fitted on historical data)
-    DEFAULT_FEATURE_MEANS = np.array([
-        0.15,   # nifty_volatility_20d
-        18.0,   # india_vix
-        50.0,   # vix_percentile
-        0.0,    # fii_flow_5d
-        0.0,    # dii_flow_5d
-        0.0,    # net_flow_5d
-        1.0,    # advance_decline_ratio
-        50.0,   # percent_above_200dma
-        0.02,   # sector_dispersion
-        0.6,    # nifty_sp500_correlation
-        0.0,    # inr_usd_change_5d
-        0.0,    # crude_change_5d
-        0.01,   # nifty_return_20d
-        0.03,   # nifty_return_60d
-    ])
+    DEFAULT_FEATURE_MEANS = np.array(
+        [
+            0.15,  # nifty_volatility_20d
+            18.0,  # india_vix
+            50.0,  # vix_percentile
+            0.0,  # fii_flow_5d
+            0.0,  # dii_flow_5d
+            0.0,  # net_flow_5d
+            1.0,  # advance_decline_ratio
+            50.0,  # percent_above_200dma
+            0.02,  # sector_dispersion
+            0.6,  # nifty_sp500_correlation
+            0.0,  # inr_usd_change_5d
+            0.0,  # crude_change_5d
+            0.01,  # nifty_return_20d
+            0.03,  # nifty_return_60d
+        ]
+    )
 
-    DEFAULT_FEATURE_STDS = np.array([
-        0.08,   # nifty_volatility_20d
-        8.0,    # india_vix
-        25.0,   # vix_percentile
-        1.0,    # fii_flow_5d
-        1.0,    # dii_flow_5d
-        1.5,    # net_flow_5d
-        0.3,    # advance_decline_ratio
-        20.0,   # percent_above_200dma
-        0.015,  # sector_dispersion
-        0.2,    # nifty_sp500_correlation
-        0.02,   # inr_usd_change_5d
-        0.05,   # crude_change_5d
-        0.05,   # nifty_return_20d
-        0.10,   # nifty_return_60d
-    ])
+    DEFAULT_FEATURE_STDS = np.array(
+        [
+            0.08,  # nifty_volatility_20d
+            8.0,  # india_vix
+            25.0,  # vix_percentile
+            1.0,  # fii_flow_5d
+            1.0,  # dii_flow_5d
+            1.5,  # net_flow_5d
+            0.3,  # advance_decline_ratio
+            20.0,  # percent_above_200dma
+            0.015,  # sector_dispersion
+            0.2,  # nifty_sp500_correlation
+            0.02,  # inr_usd_change_5d
+            0.05,  # crude_change_5d
+            0.05,  # nifty_return_20d
+            0.10,  # nifty_return_60d
+        ]
+    )
 
     def __init__(
         self,
@@ -271,7 +276,7 @@ class RegimeDetector:
     def fit(
         self,
         features: np.ndarray,
-        returns: Optional[np.ndarray] = None,
+        returns: np.ndarray | None = None,
         n_iter: int = 100,
     ) -> "RegimeDetector":
         """
@@ -326,7 +331,7 @@ class RegimeDetector:
     def predict_regime(
         self,
         features: RegimeFeatures,
-        prediction_date: Optional[date] = None,
+        prediction_date: date | None = None,
     ) -> RegimePrediction:
         """
         Predict current market regime.
@@ -351,7 +356,7 @@ class RegimeDetector:
             # Map to regimes
             regime_probs = {
                 regime: float(probs[i])
-                for i, regime in enumerate(self.REGIME_ORDER[:self.n_regimes])
+                for i, regime in enumerate(self.REGIME_ORDER[: self.n_regimes])
             }
 
             # Get most likely regime
@@ -383,7 +388,7 @@ class RegimeDetector:
     def _rule_based_prediction(
         self,
         features: RegimeFeatures,
-    ) -> Tuple[MarketRegime, dict[MarketRegime, float]]:
+    ) -> tuple[MarketRegime, dict[MarketRegime, float]]:
         """
         Rule-based regime classification fallback.
 
@@ -463,7 +468,7 @@ class RegimeDetector:
         # Get regime sequence
         states = self.hmm.predict(features_scaled)
 
-        for i, regime in enumerate(self.REGIME_ORDER[:self.n_regimes]):
+        for i, regime in enumerate(self.REGIME_ORDER[: self.n_regimes]):
             mask = states == i
             if not np.any(mask):
                 continue
@@ -514,14 +519,14 @@ class RegimeDetector:
                 avg_duration_days=avg_duration,
             )
 
-    def get_regime_statistics(self, regime: MarketRegime) -> Optional[RegimeStatistics]:
+    def get_regime_statistics(self, regime: MarketRegime) -> RegimeStatistics | None:
         """Get statistics for a specific regime."""
         return self.regime_statistics.get(regime)
 
     def get_regime_history(
         self,
         features: np.ndarray,
-        dates: Optional[list[date]] = None,
+        dates: list[date] | None = None,
     ) -> list[dict]:
         """
         Get historical regime sequence.
@@ -555,23 +560,23 @@ class RegimeDetector:
 
         return history
 
-    def get_transition_matrix(self) -> Optional[np.ndarray]:
+    def get_transition_matrix(self) -> np.ndarray | None:
         """Get regime transition probability matrix."""
         if self.hmm is None:
             return None
         return self.hmm.transmat_
 
-    def get_transition_probabilities(self) -> Optional[dict]:
+    def get_transition_probabilities(self) -> dict | None:
         """Get transition probabilities in readable format."""
         trans_matrix = self.get_transition_matrix()
         if trans_matrix is None:
             return None
 
         result = {}
-        for i, from_regime in enumerate(self.REGIME_ORDER[:self.n_regimes]):
+        for i, from_regime in enumerate(self.REGIME_ORDER[: self.n_regimes]):
             result[from_regime.value] = {
                 to_regime.value: float(trans_matrix[i, j])
-                for j, to_regime in enumerate(self.REGIME_ORDER[:self.n_regimes])
+                for j, to_regime in enumerate(self.REGIME_ORDER[: self.n_regimes])
             }
         return result
 
@@ -583,10 +588,10 @@ class RegimeDetector:
         dii_flows: np.ndarray,
         advances: np.ndarray,
         declines: np.ndarray,
-        sp500_returns: Optional[np.ndarray] = None,
-        inr_usd: Optional[np.ndarray] = None,
-        crude_prices: Optional[np.ndarray] = None,
-        sector_prices: Optional[dict[str, np.ndarray]] = None,
+        sp500_returns: np.ndarray | None = None,
+        inr_usd: np.ndarray | None = None,
+        crude_prices: np.ndarray | None = None,
+        sector_prices: dict[str, np.ndarray] | None = None,
     ) -> list[RegimeFeatures]:
         """
         Compute regime features from raw market data.
@@ -616,15 +621,15 @@ class RegimeDetector:
 
         for i in range(60, n):  # Need 60 days of history
             # 20-day realized volatility
-            vol_20d = float(np.std(nifty_returns[i-20:i]) * np.sqrt(252))
+            vol_20d = float(np.std(nifty_returns[i - 20 : i]) * np.sqrt(252))
 
             # VIX percentile
             vix_history = india_vix[:i]
             vix_pctl = float(np.sum(vix_history < india_vix[i]) / len(vix_history) * 100)
 
             # 5-day flows (normalized by mean absolute flow)
-            fii_5d = float(np.sum(fii_flows[i-5:i]))
-            dii_5d = float(np.sum(dii_flows[i-5:i]))
+            fii_5d = float(np.sum(fii_flows[i - 5 : i]))
+            dii_5d = float(np.sum(dii_flows[i - 5 : i]))
             flow_scale = np.mean(np.abs(fii_flows[:i])) + 1e-6
             fii_5d_norm = fii_5d / flow_scale
             dii_5d_norm = dii_5d / flow_scale
@@ -633,7 +638,7 @@ class RegimeDetector:
             ad_ratio = float(advances[i] / (declines[i] + 1))
 
             # Estimate % above 200 DMA (approximation)
-            ma_200 = np.mean(nifty_prices[max(0, i-200):i])
+            ma_200 = np.mean(nifty_prices[max(0, i - 200) : i])
             pct_above_200 = 50 + (nifty_prices[i] / ma_200 - 1) * 100
 
             # Sector dispersion: cross-sectoral return dispersion
@@ -641,12 +646,12 @@ class RegimeDetector:
             if sector_prices is not None and len(sector_prices) >= 3:
                 # Calculate 20-day returns for each sector
                 sector_returns_20d = []
-                for sector_name, prices in sector_prices.items():
+                for _sector_name, prices in sector_prices.items():
                     if len(prices) > i:
                         sector_ret = np.diff(np.log(prices))
                         if len(sector_ret) >= i:
                             # Sum of log returns over 20 days
-                            sector_returns_20d.append(float(np.sum(sector_ret[i-20:i])))
+                            sector_returns_20d.append(float(np.sum(sector_ret[i - 20 : i])))
 
                 if len(sector_returns_20d) >= 3:
                     # Sector dispersion = std dev of sector returns
@@ -654,36 +659,35 @@ class RegimeDetector:
                     sector_disp = float(np.std(sector_returns_20d))
                 else:
                     # Fall back to Nifty volatility as proxy
-                    sector_disp = float(np.std(nifty_returns[i-20:i]))
+                    sector_disp = float(np.std(nifty_returns[i - 20 : i]))
             else:
                 # Fallback: use Nifty volatility as a proxy for market dispersion
                 # This underestimates true sector dispersion but provides continuity
-                sector_disp = float(np.std(nifty_returns[i-20:i]))
+                sector_disp = float(np.std(nifty_returns[i - 20 : i]))
 
             # Correlation with S&P 500
             if sp500_returns is not None and len(sp500_returns) > i:
-                corr = float(np.corrcoef(
-                    nifty_returns[i-20:i],
-                    sp500_returns[i-20:i]
-                )[0, 1])
+                corr = float(
+                    np.corrcoef(nifty_returns[i - 20 : i], sp500_returns[i - 20 : i])[0, 1]
+                )
             else:
                 corr = 0.6
 
             # INR/USD change
             if inr_usd is not None and len(inr_usd) > i:
-                inr_change = float((inr_usd[i] / inr_usd[i-5] - 1))
+                inr_change = float(inr_usd[i] / inr_usd[i - 5] - 1)
             else:
                 inr_change = 0.0
 
             # Crude change
             if crude_prices is not None and len(crude_prices) > i:
-                crude_change = float((crude_prices[i] / crude_prices[i-5] - 1))
+                crude_change = float(crude_prices[i] / crude_prices[i - 5] - 1)
             else:
                 crude_change = 0.0
 
             # Returns
-            ret_20d = float(np.sum(nifty_returns[i-20:i]))
-            ret_60d = float(np.sum(nifty_returns[i-60:i]))
+            ret_20d = float(np.sum(nifty_returns[i - 20 : i]))
+            ret_60d = float(np.sum(nifty_returns[i - 60 : i]))
 
             features = RegimeFeatures(
                 nifty_volatility_20d=vol_20d,
@@ -708,7 +712,7 @@ class RegimeDetector:
     def get_regime_summary(self) -> dict:
         """Get summary of all regimes and their characteristics."""
         summary = {}
-        for regime in self.REGIME_ORDER[:self.n_regimes]:
+        for regime in self.REGIME_ORDER[: self.n_regimes]:
             stats = self.regime_statistics.get(regime)
             summary[regime.value] = {
                 "display_name": regime.display_name,

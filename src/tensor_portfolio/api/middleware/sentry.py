@@ -6,15 +6,16 @@ and release tracking for production environments.
 """
 
 import logging
-from typing import Optional, Callable, Any
+from collections.abc import Callable
 from functools import wraps
+from typing import Any
 
 import sentry_sdk
-from sentry_sdk.integrations.fastapi import FastApiIntegration
-from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
-from sentry_sdk.integrations.redis import RedisIntegration
 from sentry_sdk.integrations.celery import CeleryIntegration
+from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
+from sentry_sdk.integrations.redis import RedisIntegration
+from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -33,19 +34,17 @@ def init_sentry() -> None:
 
     # Configure logging integration
     logging_integration = LoggingIntegration(
-        level=logging.INFO,        # Capture INFO and above as breadcrumbs
-        event_level=logging.ERROR  # Send ERROR and above as events
+        level=logging.INFO,  # Capture INFO and above as breadcrumbs
+        event_level=logging.ERROR,  # Send ERROR and above as events
     )
 
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.ENVIRONMENT,
         release=f"tensor-portfolio@{settings.VERSION}",
-
         # Performance monitoring
         traces_sample_rate=0.1 if settings.ENVIRONMENT == "production" else 1.0,
         profiles_sample_rate=0.1 if settings.ENVIRONMENT == "production" else 1.0,
-
         # Integrations
         integrations=[
             FastApiIntegration(transaction_style="endpoint"),
@@ -54,20 +53,15 @@ def init_sentry() -> None:
             CeleryIntegration(),
             logging_integration,
         ],
-
         # Data scrubbing
         send_default_pii=False,
-
         # Before send hook for filtering
         before_send=before_send_filter,
         before_send_transaction=before_send_transaction_filter,
-
         # Attach stack traces to pure logging events
         attach_stacktrace=True,
-
         # Enable request data
         request_bodies="medium",
-
         # Maximum breadcrumbs
         max_breadcrumbs=50,
     )
@@ -75,7 +69,7 @@ def init_sentry() -> None:
     logger.info(f"Sentry initialized for environment: {settings.ENVIRONMENT}")
 
 
-def before_send_filter(event: dict, hint: dict) -> Optional[dict]:
+def before_send_filter(event: dict, hint: dict) -> dict | None:
     """Filter events before sending to Sentry."""
 
     # Don't send events for expected errors
@@ -118,7 +112,7 @@ def before_send_filter(event: dict, hint: dict) -> Optional[dict]:
     return event
 
 
-def before_send_transaction_filter(event: dict, hint: dict) -> Optional[dict]:
+def before_send_transaction_filter(event: dict, hint: dict) -> dict | None:
     """Filter transactions before sending to Sentry."""
 
     # Skip health check endpoints from performance monitoring
@@ -136,11 +130,13 @@ class SentryMiddleware(BaseHTTPMiddleware):
         # Set user context if authenticated
         user = getattr(request.state, "user", None)
         if user:
-            sentry_sdk.set_user({
-                "id": str(user.id),
-                "email": user.email,
-                "username": user.email,
-            })
+            sentry_sdk.set_user(
+                {
+                    "id": str(user.id),
+                    "email": user.email,
+                    "username": user.email,
+                }
+            )
 
         # Set request context
         with sentry_sdk.configure_scope() as scope:
@@ -188,6 +184,7 @@ def capture_exception(exception: Exception, **extra) -> None:
 
 def track_optimization(func: Callable) -> Callable:
     """Decorator to track optimization operations in Sentry."""
+
     @wraps(func)
     async def wrapper(*args, **kwargs) -> Any:
         with sentry_sdk.start_span(op="optimization", description=func.__name__) as span:
@@ -209,6 +206,7 @@ def track_optimization(func: Callable) -> Callable:
 
 def track_trade_execution(func: Callable) -> Callable:
     """Decorator to track trade execution in Sentry."""
+
     @wraps(func)
     async def wrapper(*args, **kwargs) -> Any:
         with sentry_sdk.start_span(op="trade", description=func.__name__) as span:

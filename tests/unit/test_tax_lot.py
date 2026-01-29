@@ -5,20 +5,14 @@ Tests the tax lot tracking, FIFO matching, and capital gains
 calculation functionality for Indian equity taxation.
 """
 
-import pytest
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
-from unittest.mock import Mock, patch
 
-from tensor_portfolio.tax.lot_tracker import (
-    TaxLot,
-    TaxEvent,
-    TaxLotTracker,
-    LotSource,
-    LotStatus,
-)
-from tensor_portfolio.tax.fifo import FIFOEngine, FIFOMatch, FIFOSaleResult
+import pytest
+
+from tensor_portfolio.tax.fifo import FIFOEngine
+from tensor_portfolio.tax.lot_tracker import LotSource, LotStatus, TaxEvent, TaxLot, TaxLotTracker
 
 
 class TestTaxLot:
@@ -220,7 +214,9 @@ class TestTaxLotTracker:
         assert lot.brokerage == Decimal("40.00")
         assert lot.stt == Decimal("16.00")
         # Cost basis should include all charges
-        expected_cost = Decimal("100") * Decimal("1600") + Decimal("40") + Decimal("16") + Decimal("2.40")
+        expected_cost = (
+            Decimal("100") * Decimal("1600") + Decimal("40") + Decimal("16") + Decimal("2.40")
+        )
         assert lot.cost_basis == expected_cost
 
     def test_get_lots_for_security(self, tracker_with_lots):
@@ -261,46 +257,52 @@ class TestFIFOEngine:
         lots = []
 
         # Oldest lot - LTCG eligible
-        lots.append(TaxLot(
-            id=uuid4(),
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            symbol="RELIANCE",
-            original_quantity=Decimal("100"),
-            remaining_quantity=Decimal("100"),
-            purchase_price=Decimal("2000.00"),
-            purchase_date=date(2022, 1, 15),
-            cost_basis=Decimal("200000"),
-            cost_per_unit=Decimal("2000"),
-        ))
+        lots.append(
+            TaxLot(
+                id=uuid4(),
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                symbol="RELIANCE",
+                original_quantity=Decimal("100"),
+                remaining_quantity=Decimal("100"),
+                purchase_price=Decimal("2000.00"),
+                purchase_date=date(2022, 1, 15),
+                cost_basis=Decimal("200000"),
+                cost_per_unit=Decimal("2000"),
+            )
+        )
 
         # Middle lot
-        lots.append(TaxLot(
-            id=uuid4(),
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            symbol="RELIANCE",
-            original_quantity=Decimal("50"),
-            remaining_quantity=Decimal("50"),
-            purchase_price=Decimal("2400.00"),
-            purchase_date=date(2023, 3, 20),
-            cost_basis=Decimal("120000"),
-            cost_per_unit=Decimal("2400"),
-        ))
+        lots.append(
+            TaxLot(
+                id=uuid4(),
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                symbol="RELIANCE",
+                original_quantity=Decimal("50"),
+                remaining_quantity=Decimal("50"),
+                purchase_price=Decimal("2400.00"),
+                purchase_date=date(2023, 3, 20),
+                cost_basis=Decimal("120000"),
+                cost_per_unit=Decimal("2400"),
+            )
+        )
 
         # Newest lot
-        lots.append(TaxLot(
-            id=uuid4(),
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            symbol="RELIANCE",
-            original_quantity=Decimal("75"),
-            remaining_quantity=Decimal("75"),
-            purchase_price=Decimal("2800.00"),
-            purchase_date=date(2023, 9, 10),
-            cost_basis=Decimal("210000"),
-            cost_per_unit=Decimal("2800"),
-        ))
+        lots.append(
+            TaxLot(
+                id=uuid4(),
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                symbol="RELIANCE",
+                original_quantity=Decimal("75"),
+                remaining_quantity=Decimal("75"),
+                purchase_price=Decimal("2800.00"),
+                purchase_date=date(2023, 9, 10),
+                cost_basis=Decimal("210000"),
+                cost_per_unit=Decimal("2800"),
+            )
+        )
 
         return lots
 

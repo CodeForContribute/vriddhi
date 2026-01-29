@@ -9,20 +9,19 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from io import BytesIO
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import Portfolio, Holding, Security, Price
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.data.models import Holding, Portfolio, Price, Security
 from tensor_portfolio.services.report_service import (
-    ReportService,
-    ReportType,
     OutputFormat,
     ReportPeriod,
+    ReportService,
+    ReportType,
     get_report_service,
 )
 
@@ -33,24 +32,31 @@ router = APIRouter()
 # Request/Response schemas
 class GenerateReportRequest(BaseModel):
     """Request to generate a report."""
+
     report_type: str = Field(..., description="Type of report: performance, tax, factor_exposure")
     output_format: str = Field(default="html", description="Output format: html, pdf, json")
     period_start: date | None = Field(None, description="Report period start")
     period_end: date | None = Field(None, description="Report period end")
-    financial_year: str | None = Field(None, description="Financial year for tax reports (e.g., 2024-25)")
+    financial_year: str | None = Field(
+        None, description="Financial year for tax reports (e.g., 2024-25)"
+    )
 
 
 class ScheduleReportRequest(BaseModel):
     """Request to schedule recurring reports."""
+
     report_type: str
     schedule: str = Field(..., description="Schedule: daily, weekly, monthly, quarterly")
     output_format: str = Field(default="pdf")
-    delivery_method: str = Field(default="email", description="Delivery method: email or notification")
+    delivery_method: str = Field(
+        default="email", description="Delivery method: email or notification"
+    )
     delivery_address: str = Field(..., description="Email address or endpoint")
 
 
 class ReportMetadataResponse(BaseModel):
     """Report metadata response."""
+
     report_id: str
     report_type: str
     generated_at: str
@@ -63,6 +69,7 @@ class ReportMetadataResponse(BaseModel):
 
 class ScheduleResponse(BaseModel):
     """Schedule creation response."""
+
     schedule_id: str
     message: str
 
@@ -129,18 +136,20 @@ async def build_holdings_data(holdings: list, db: AsyncSession) -> list[dict]:
         pnl = current_value - cost_basis
         pnl_pct = (pnl / cost_basis * 100) if cost_basis > 0 else 0
 
-        holdings_data.append({
-            "symbol": security.symbol,
-            "name": security.name or security.symbol,
-            "quantity": quantity,
-            "average_cost": avg_cost,
-            "current_price": current_price,
-            "current_value": current_value,
-            "cost_basis": cost_basis,
-            "pnl": pnl,
-            "pnl_pct": pnl_pct,
-            "weight": 0,  # Will be calculated after we have total
-        })
+        holdings_data.append(
+            {
+                "symbol": security.symbol,
+                "name": security.name or security.symbol,
+                "quantity": quantity,
+                "average_cost": avg_cost,
+                "current_price": current_price,
+                "current_value": current_value,
+                "cost_basis": cost_basis,
+                "pnl": pnl,
+                "pnl_pct": pnl_pct,
+                "weight": 0,  # Will be calculated after we have total
+            }
+        )
 
     # Calculate weights
     total_value = sum(h["current_value"] for h in holdings_data)
@@ -278,14 +287,16 @@ async def generate_portfolio_report(
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid report type. Supported: performance, tax, factor_exposure",
+            detail="Invalid report type. Supported: performance, tax, factor_exposure",
         )
 
     return ReportMetadataResponse(
         report_id=result.metadata.report_id,
         report_type=result.metadata.report_type.value,
         generated_at=result.metadata.generated_at.isoformat(),
-        period_start=result.metadata.period_start.isoformat() if result.metadata.period_start else None,
+        period_start=(
+            result.metadata.period_start.isoformat() if result.metadata.period_start else None
+        ),
         period_end=result.metadata.period_end.isoformat() if result.metadata.period_end else None,
         format=result.format.value,
         filename=result.filename,
@@ -313,7 +324,7 @@ async def download_report(
     user_id = current_user.get("user_id") or current_user.get("sub")
 
     # Generate the report
-    request = GenerateReportRequest(
+    GenerateReportRequest(
         report_type=report_type,
         output_format=output_format,
         period_start=period_start,

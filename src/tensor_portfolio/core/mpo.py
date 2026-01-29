@@ -8,11 +8,16 @@ MPOs act on MPS states to encode constraints like:
 - Sector concentration limits
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Optional
+from typing import TYPE_CHECKING
 
 import numpy as np
 import structlog
+
+if TYPE_CHECKING:
+    from tensor_portfolio.core.mps import MatrixProductState
 
 logger = structlog.get_logger(__name__)
 
@@ -24,7 +29,7 @@ class ConstraintConfig:
     max_single_stock: float = 0.10  # SEBI 10% rule for mutual funds
     max_sector: float = 0.30
     min_stocks: int = 10
-    max_stocks: Optional[int] = None
+    max_stocks: int | None = None
     budget_tolerance: float = 0.01
     long_only: bool = True
 
@@ -95,7 +100,7 @@ class MatrixProductOperator:
         weight_values: np.ndarray,
         target: float = 1.0,
         tolerance: float = 0.01,
-    ) -> "MatrixProductOperator":
+    ) -> MatrixProductOperator:
         """
         Create MPO for budget constraint (weights sum to target).
 
@@ -150,21 +155,20 @@ class MatrixProductOperator:
 
         for i in range(num_assets):
             tensor = np.zeros(
-                (mpo.bond_dim if i > 0 else 1,
-                 physical_dim,
-                 physical_dim,
-                 mpo.bond_dim if i < num_assets - 1 else 1),
-                dtype=mpo.dtype
+                (
+                    mpo.bond_dim if i > 0 else 1,
+                    physical_dim,
+                    physical_dim,
+                    mpo.bond_dim if i < num_assets - 1 else 1,
+                ),
+                dtype=mpo.dtype,
             )
 
             for d_in in range(physical_dim):
                 w = weight_values[d_in] if d_in < len(weight_values) else 0
 
                 for b_left in range(tensor.shape[0]):
-                    if i == 0:
-                        new_sum = w
-                    else:
-                        new_sum = sum_bins[b_left] + w
+                    new_sum = w if i == 0 else sum_bins[b_left] + w
 
                     if i == num_assets - 1:
                         # Last site: check if sum is within tolerance
@@ -193,7 +197,7 @@ class MatrixProductOperator:
         num_assets: int,
         physical_dim: int,
         weight_values: np.ndarray,
-    ) -> "MatrixProductOperator":
+    ) -> MatrixProductOperator:
         """
         Create MPO for long-only constraint (non-negative weights).
 
@@ -226,7 +230,7 @@ class MatrixProductOperator:
         physical_dim: int,
         weight_values: np.ndarray,
         max_weight: float = 0.10,
-    ) -> "MatrixProductOperator":
+    ) -> MatrixProductOperator:
         """
         Create MPO for position limit constraint.
 
@@ -260,7 +264,7 @@ class MatrixProductOperator:
         weight_values: np.ndarray,
         sector_assignments: list[int],
         max_sector_weight: float = 0.30,
-    ) -> "MatrixProductOperator":
+    ) -> MatrixProductOperator:
         """
         Create MPO for sector concentration limit.
 
@@ -297,7 +301,7 @@ class MatrixProductOperator:
         weight_values: np.ndarray,
         min_positions: int = 10,
         min_weight_threshold: float = 0.01,
-    ) -> "MatrixProductOperator":
+    ) -> MatrixProductOperator:
         """
         Create MPO for minimum diversification constraint.
 
@@ -318,11 +322,13 @@ class MatrixProductOperator:
         # Track count of non-zero positions
         for i in range(num_assets):
             tensor = np.zeros(
-                (mpo.bond_dim if i > 0 else 1,
-                 physical_dim,
-                 physical_dim,
-                 mpo.bond_dim if i < num_assets - 1 else 1),
-                dtype=mpo.dtype
+                (
+                    mpo.bond_dim if i > 0 else 1,
+                    physical_dim,
+                    physical_dim,
+                    mpo.bond_dim if i < num_assets - 1 else 1,
+                ),
+                dtype=mpo.dtype,
             )
 
             for d in range(physical_dim):
@@ -330,10 +336,7 @@ class MatrixProductOperator:
                 is_position = 1 if abs(w) > min_weight_threshold else 0
 
                 for b_left in range(tensor.shape[0]):
-                    if i == 0:
-                        count = is_position
-                    else:
-                        count = b_left + is_position
+                    count = is_position if i == 0 else b_left + is_position
 
                     if i == num_assets - 1:
                         # Check minimum
@@ -348,7 +351,7 @@ class MatrixProductOperator:
         logger.debug("min_diversification_mpo_created", min_positions=min_positions)
         return mpo
 
-    def apply_to_mps(self, mps: "MatrixProductState") -> "MatrixProductState":
+    def apply_to_mps(self, mps: MatrixProductState) -> MatrixProductState:
         """
         Apply this MPO to an MPS.
 
@@ -383,11 +386,7 @@ class MatrixProductOperator:
             d = contracted.shape[2]
             chi_m_right, chi_o_right = contracted.shape[3], contracted.shape[4]
 
-            new_tensor = contracted.reshape(
-                chi_m_left * chi_o_left,
-                d,
-                chi_m_right * chi_o_right
-            )
+            new_tensor = contracted.reshape(chi_m_left * chi_o_left, d, chi_m_right * chi_o_right)
 
             result.tensors[i] = new_tensor
 
@@ -396,7 +395,7 @@ class MatrixProductOperator:
 
         return result
 
-    def combine(self, other: "MatrixProductOperator") -> "MatrixProductOperator":
+    def combine(self, other: MatrixProductOperator) -> MatrixProductOperator:
         """
         Combine two MPOs by taking their product.
 
@@ -440,7 +439,7 @@ def create_constraint_mpo(
     physical_dim: int,
     config: ConstraintConfig,
     weight_values: np.ndarray,
-    sector_assignments: Optional[list[int]] = None,
+    sector_assignments: list[int] | None = None,
 ) -> MatrixProductOperator:
     """
     Create a combined MPO from constraint configuration.

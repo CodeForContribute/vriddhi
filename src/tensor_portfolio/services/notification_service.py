@@ -9,17 +9,16 @@ Provides:
 - Delivery tracking and retry logic
 """
 
-import asyncio
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from enum import Enum
-from typing import Any, Optional
 from uuid import uuid4
+
 import aiosmtplib
 import structlog
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field
 
 from tensor_portfolio.config import get_settings
 
@@ -33,6 +32,7 @@ logger = structlog.get_logger(__name__)
 
 class NotificationChannel(str, Enum):
     """Notification delivery channels."""
+
     EMAIL = "email"
     SMS = "sms"
     PUSH = "push"
@@ -41,6 +41,7 @@ class NotificationChannel(str, Enum):
 
 class NotificationStatus(str, Enum):
     """Notification delivery status."""
+
     PENDING = "pending"
     SENT = "sent"
     DELIVERED = "delivered"
@@ -50,6 +51,7 @@ class NotificationStatus(str, Enum):
 
 class NotificationCategory(str, Enum):
     """Notification categories for preferences."""
+
     PORTFOLIO_ALERTS = "portfolio_alerts"
     TAX_NOTIFICATIONS = "tax_notifications"
     MARKET_UPDATES = "market_updates"
@@ -61,38 +63,31 @@ class NotificationCategory(str, Enum):
 
 class NotificationPreferences(BaseModel):
     """User notification preferences."""
+
     user_id: str
     email_enabled: bool = True
     sms_enabled: bool = False
     push_enabled: bool = True
 
     # Category preferences
-    portfolio_alerts: dict = Field(default_factory=lambda: {
-        "email": True, "sms": False, "push": True
-    })
-    tax_notifications: dict = Field(default_factory=lambda: {
-        "email": True, "sms": False, "push": True
-    })
-    market_updates: dict = Field(default_factory=lambda: {
-        "email": False, "sms": False, "push": True
-    })
-    price_alerts: dict = Field(default_factory=lambda: {
-        "email": False, "sms": True, "push": True
-    })
-    risk_alerts: dict = Field(default_factory=lambda: {
-        "email": True, "sms": True, "push": True
-    })
-    security: dict = Field(default_factory=lambda: {
-        "email": True, "sms": True, "push": True
-    })
-    system: dict = Field(default_factory=lambda: {
-        "email": True, "sms": False, "push": False
-    })
+    portfolio_alerts: dict = Field(
+        default_factory=lambda: {"email": True, "sms": False, "push": True}
+    )
+    tax_notifications: dict = Field(
+        default_factory=lambda: {"email": True, "sms": False, "push": True}
+    )
+    market_updates: dict = Field(
+        default_factory=lambda: {"email": False, "sms": False, "push": True}
+    )
+    price_alerts: dict = Field(default_factory=lambda: {"email": False, "sms": True, "push": True})
+    risk_alerts: dict = Field(default_factory=lambda: {"email": True, "sms": True, "push": True})
+    security: dict = Field(default_factory=lambda: {"email": True, "sms": True, "push": True})
+    system: dict = Field(default_factory=lambda: {"email": True, "sms": False, "push": False})
 
     # Quiet hours (no notifications during these times)
     quiet_hours_enabled: bool = False
     quiet_hours_start: str = "22:00"  # 10 PM
-    quiet_hours_end: str = "07:00"    # 7 AM
+    quiet_hours_end: str = "07:00"  # 7 AM
     timezone: str = "Asia/Kolkata"
 
     # Digest preferences
@@ -102,17 +97,18 @@ class NotificationPreferences(BaseModel):
 
 class NotificationRecord(BaseModel):
     """Record of a sent notification."""
+
     id: str = Field(default_factory=lambda: str(uuid4()))
     user_id: str
     channel: NotificationChannel
     category: NotificationCategory
-    subject: Optional[str] = None
+    subject: str | None = None
     message: str
     status: NotificationStatus = NotificationStatus.PENDING
     created_at: datetime = Field(default_factory=datetime.utcnow)
-    sent_at: Optional[datetime] = None
-    delivered_at: Optional[datetime] = None
-    error_message: Optional[str] = None
+    sent_at: datetime | None = None
+    delivered_at: datetime | None = None
+    error_message: str | None = None
     retry_count: int = 0
     metadata: dict = Field(default_factory=dict)
 
@@ -187,9 +183,8 @@ Visit {action_url} to view rebalancing options.
 
 ---
 Tensor Portfolio | Advanced Portfolio Optimization
-        """
+        """,
     },
-
     "tax_loss_harvesting": {
         "subject": "Tax Loss Harvesting Opportunity - Tensor Portfolio",
         "html": """
@@ -252,9 +247,8 @@ Visit {action_url} to review your tax strategy.
 
 ---
 Tensor Portfolio
-        """
+        """,
     },
-
     "price_alert": {
         "subject": "Price Alert: {symbol} - Tensor Portfolio",
         "html": """
@@ -318,9 +312,8 @@ View details: {action_url}
 
 ---
 Tensor Portfolio
-        """
+        """,
     },
-
     "risk_alert": {
         "subject": "Risk Alert: {alert_title} - Tensor Portfolio",
         "html": """
@@ -383,9 +376,8 @@ Review at: {action_url}
 
 ---
 Tensor Portfolio
-        """
+        """,
     },
-
     "security_login": {
         "subject": "New Login to Your Account - Tensor Portfolio",
         "html": """
@@ -458,7 +450,7 @@ If this wasn't you, secure your account: {action_url}
 
 ---
 Tensor Portfolio
-        """
+        """,
     },
 }
 
@@ -485,11 +477,11 @@ class NotificationProvider(ABC):
     async def send(
         self,
         recipient: str,
-        subject: Optional[str],
+        subject: str | None,
         message: str,
-        html_message: Optional[str] = None,
-        metadata: Optional[dict] = None,
-    ) -> tuple[bool, Optional[str]]:
+        html_message: str | None = None,
+        metadata: dict | None = None,
+    ) -> tuple[bool, str | None]:
         """
         Send a notification.
 
@@ -516,8 +508,8 @@ class SMTPEmailProvider(NotificationProvider):
         self,
         host: str = "smtp.gmail.com",
         port: int = 587,
-        username: Optional[str] = None,
-        password: Optional[str] = None,
+        username: str | None = None,
+        password: str | None = None,
         from_email: str = "notifications@tensorportfolio.com",
         from_name: str = "Tensor Portfolio",
         use_tls: bool = True,
@@ -533,11 +525,11 @@ class SMTPEmailProvider(NotificationProvider):
     async def send(
         self,
         recipient: str,
-        subject: Optional[str],
+        subject: str | None,
         message: str,
-        html_message: Optional[str] = None,
-        metadata: Optional[dict] = None,
-    ) -> tuple[bool, Optional[str]]:
+        html_message: str | None = None,
+        metadata: dict | None = None,
+    ) -> tuple[bool, str | None]:
         """Send email via SMTP."""
         try:
             msg = MIMEMultipart("alternative")
@@ -613,11 +605,11 @@ class TwilioSMSProvider(NotificationProvider):
     async def send(
         self,
         recipient: str,
-        subject: Optional[str],
+        subject: str | None,
         message: str,
-        html_message: Optional[str] = None,
-        metadata: Optional[dict] = None,
-    ) -> tuple[bool, Optional[str]]:
+        html_message: str | None = None,
+        metadata: dict | None = None,
+    ) -> tuple[bool, str | None]:
         """Send SMS via Twilio."""
         try:
             # In production, use async Twilio client
@@ -675,20 +667,22 @@ class MockNotificationProvider(NotificationProvider):
     async def send(
         self,
         recipient: str,
-        subject: Optional[str],
+        subject: str | None,
         message: str,
-        html_message: Optional[str] = None,
-        metadata: Optional[dict] = None,
-    ) -> tuple[bool, Optional[str]]:
+        html_message: str | None = None,
+        metadata: dict | None = None,
+    ) -> tuple[bool, str | None]:
         """Store notification for testing."""
-        self.sent_notifications.append({
-            "recipient": recipient,
-            "subject": subject,
-            "message": message,
-            "html_message": html_message,
-            "metadata": metadata,
-            "sent_at": datetime.utcnow(),
-        })
+        self.sent_notifications.append(
+            {
+                "recipient": recipient,
+                "subject": subject,
+                "message": message,
+                "html_message": html_message,
+                "metadata": metadata,
+                "sent_at": datetime.utcnow(),
+            }
+        )
         return True, None
 
     async def check_health(self) -> bool:
@@ -714,9 +708,9 @@ class NotificationService:
 
     def __init__(
         self,
-        email_provider: Optional[NotificationProvider] = None,
-        sms_provider: Optional[NotificationProvider] = None,
-        push_provider: Optional[NotificationProvider] = None,
+        email_provider: NotificationProvider | None = None,
+        sms_provider: NotificationProvider | None = None,
+        push_provider: NotificationProvider | None = None,
     ):
         self.email_provider = email_provider or MockNotificationProvider()
         self.sms_provider = sms_provider or MockNotificationProvider()
@@ -753,6 +747,7 @@ class NotificationService:
 
         # Simple implementation - in production, use proper timezone handling
         from datetime import time
+
         now = datetime.utcnow()
         current_time = now.time()
 
@@ -791,7 +786,7 @@ class NotificationService:
         template_name: str,
         channel: NotificationChannel,
         context: dict,
-    ) -> tuple[Optional[str], str, Optional[str]]:
+    ) -> tuple[str | None, str, str | None]:
         """
         Render a notification template.
 
@@ -817,9 +812,9 @@ class NotificationService:
         category: NotificationCategory,
         template_name: str,
         context: dict,
-        channels: Optional[list[NotificationChannel]] = None,
-        recipient_email: Optional[str] = None,
-        recipient_phone: Optional[str] = None,
+        channels: list[NotificationChannel] | None = None,
+        recipient_email: str | None = None,
+        recipient_phone: str | None = None,
         force: bool = False,
     ) -> list[NotificationRecord]:
         """
@@ -847,12 +842,14 @@ class NotificationService:
             if preferences.email_digest:
                 if user_id not in self._pending_digests:
                     self._pending_digests[user_id] = []
-                self._pending_digests[user_id].append({
-                    "category": category,
-                    "template_name": template_name,
-                    "context": context,
-                    "queued_at": datetime.utcnow(),
-                })
+                self._pending_digests[user_id].append(
+                    {
+                        "category": category,
+                        "template_name": template_name,
+                        "context": context,
+                        "queued_at": datetime.utcnow(),
+                    }
+                )
             return records
 
         # Determine channels
@@ -926,8 +923,8 @@ class NotificationService:
         user_name: str,
         drift_percent: float,
         affected_assets: list[str],
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        email: str | None = None,
+        phone: str | None = None,
     ) -> list[NotificationRecord]:
         """Send portfolio rebalance notification."""
         context = {
@@ -952,8 +949,8 @@ class NotificationService:
         user_name: str,
         potential_savings: float,
         symbols: list[str],
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        email: str | None = None,
+        phone: str | None = None,
     ) -> list[NotificationRecord]:
         """Send tax loss harvesting notification."""
         context = {
@@ -981,8 +978,8 @@ class NotificationService:
         target_price: float,
         current_price: float,
         message: str,
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        email: str | None = None,
+        phone: str | None = None,
     ) -> list[NotificationRecord]:
         """Send price alert notification."""
         context = {
@@ -1012,8 +1009,8 @@ class NotificationService:
         message: str,
         risk_metric: str,
         risk_change: str,
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        email: str | None = None,
+        phone: str | None = None,
     ) -> list[NotificationRecord]:
         """Send risk alert notification."""
         context = {
@@ -1042,8 +1039,8 @@ class NotificationService:
         device: str,
         location: str,
         ip_address: str,
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        email: str | None = None,
+        phone: str | None = None,
     ) -> list[NotificationRecord]:
         """Send security login notification."""
         context = {
@@ -1089,8 +1086,8 @@ class NotificationService:
         self,
         user_id: str,
         limit: int = 50,
-        channel: Optional[NotificationChannel] = None,
-        status: Optional[NotificationStatus] = None,
+        channel: NotificationChannel | None = None,
+        status: NotificationStatus | None = None,
     ) -> list[NotificationRecord]:
         """Get notification history for a user."""
         records = [r for r in self._notification_log if r.user_id == user_id]
@@ -1118,7 +1115,7 @@ class NotificationService:
 # =============================================================================
 
 
-_notification_service: Optional[NotificationService] = None
+_notification_service: NotificationService | None = None
 
 
 def get_notification_service() -> NotificationService:
@@ -1126,7 +1123,7 @@ def get_notification_service() -> NotificationService:
     global _notification_service
 
     if _notification_service is None:
-        settings = get_settings()
+        get_settings()
 
         # Initialize providers based on settings
         email_provider = MockNotificationProvider()

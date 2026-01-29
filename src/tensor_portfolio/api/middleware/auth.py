@@ -5,14 +5,14 @@ Provides request-level JWT validation and user context injection.
 """
 
 import time
-from typing import Optional, Callable
+from collections.abc import Callable
 from datetime import datetime
 
+import structlog
+from jose import JWTError, jwt
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response, JSONResponse
-from jose import jwt, JWTError
-import structlog
+from starlette.responses import JSONResponse, Response
 
 from tensor_portfolio.config import get_settings
 
@@ -124,11 +124,7 @@ class JWTMiddleware(BaseHTTPMiddleware):
             return True
 
         # Prefix match
-        for prefix in self.PUBLIC_PREFIXES:
-            if path.startswith(prefix):
-                return True
-
-        return False
+        return any(path.startswith(prefix) for prefix in self.PUBLIC_PREFIXES)
 
     def _decode_token(self, token: str) -> dict:
         """
@@ -252,12 +248,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             # Add rate limit headers
             response = await call_next(request)
             response.headers["X-RateLimit-Limit"] = str(self.rate_limit)
-            response.headers["X-RateLimit-Remaining"] = str(
-                self.rate_limit - request_count - 1
-            )
-            response.headers["X-RateLimit-Reset"] = str(
-                int(now + self.window_seconds)
-            )
+            response.headers["X-RateLimit-Remaining"] = str(self.rate_limit - request_count - 1)
+            response.headers["X-RateLimit-Reset"] = str(int(now + self.window_seconds))
             return response
 
         except Exception as e:
@@ -295,9 +287,7 @@ class CORSMiddleware(BaseHTTPMiddleware):
         """
         super().__init__(app)
         self.allow_origins = allow_origins or ["*"]
-        self.allow_methods = allow_methods or [
-            "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
-        ]
+        self.allow_methods = allow_methods or ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
         self.allow_headers = allow_headers or [
             "Authorization",
             "Content-Type",

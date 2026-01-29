@@ -15,10 +15,8 @@ covariance matrices for portfolio optimization.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple
 
 import numpy as np
-from scipy import linalg
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -63,9 +61,9 @@ class CovarianceResult:
             "is_positive_definite": self.is_positive_definite,
             "n_observations": self.n_observations,
             "n_assets": self.n_assets,
-            "avg_correlation": float(np.mean(np.abs(
-                self.correlation[np.triu_indices(self.n_assets, k=1)]
-            ))),
+            "avg_correlation": float(
+                np.mean(np.abs(self.correlation[np.triu_indices(self.n_assets, k=1)]))
+            ),
         }
 
 
@@ -99,7 +97,7 @@ class CovarianceEstimator:
     def estimate(
         self,
         returns: np.ndarray,
-        method: Optional[ShrinkageMethod] = None,
+        method: ShrinkageMethod | None = None,
         **kwargs,
     ) -> CovarianceResult:
         """
@@ -150,7 +148,8 @@ class CovarianceEstimator:
         volatilities = np.sqrt(np.diag(cov))
         vol_matrix = np.outer(volatilities, volatilities)
         correlation = np.divide(
-            cov, vol_matrix,
+            cov,
+            vol_matrix,
             out=np.eye(n_assets),
             where=vol_matrix != 0,
         )
@@ -179,7 +178,7 @@ class CovarianceEstimator:
     def _sample_covariance(
         self,
         returns: np.ndarray,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """Compute sample covariance (no shrinkage)."""
         n = len(returns)
         cov = returns.T @ returns / (n - 1)
@@ -188,7 +187,7 @@ class CovarianceEstimator:
     def _ledoit_wolf_identity(
         self,
         returns: np.ndarray,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Ledoit-Wolf shrinkage toward scaled identity matrix.
 
@@ -207,21 +206,18 @@ class CovarianceEstimator:
         delta = sample_cov - target
 
         # Sum of squared off-diagonal elements
-        delta_sq = delta ** 2
+        delta_sq = delta**2
         sum_delta_sq = np.sum(delta_sq) - np.trace(delta_sq)
 
         # Asymptotic approximation
-        x = returns ** 2
-        sum_x_sq = np.sum((x.T @ x / n - sample_cov ** 2))
+        x = returns**2
+        sum_x_sq = np.sum(x.T @ x / n - sample_cov**2)
 
         # Shrinkage intensity
         gamma = sum_delta_sq
         kappa = sum_x_sq / n
 
-        if gamma == 0:
-            shrinkage = 1.0
-        else:
-            shrinkage = max(0, min(1, kappa / gamma))
+        shrinkage = 1.0 if gamma == 0 else max(0, min(1, kappa / gamma))
 
         # Shrunk covariance
         cov = shrinkage * target + (1 - shrinkage) * sample_cov
@@ -231,7 +227,7 @@ class CovarianceEstimator:
     def _ledoit_wolf_constant_correlation(
         self,
         returns: np.ndarray,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Ledoit-Wolf shrinkage toward constant correlation matrix.
 
@@ -245,9 +241,10 @@ class CovarianceEstimator:
         std_outer = np.outer(std, std)
 
         # Sample correlation
-        with np.errstate(divide='ignore', invalid='ignore'):
+        with np.errstate(divide="ignore", invalid="ignore"):
             sample_corr = np.divide(
-                sample_cov, std_outer,
+                sample_cov,
+                std_outer,
                 out=np.eye(p),
                 where=std_outer != 0,
             )
@@ -260,7 +257,7 @@ class CovarianceEstimator:
 
         # Compute shrinkage intensity (simplified)
         delta = sample_cov - target
-        gamma = np.sum(delta ** 2)
+        gamma = np.sum(delta**2)
 
         # Shrinkage intensity
         shrinkage = min(1.0, max(0.0, 1.0 / n)) if gamma > 0 else 0.0
@@ -273,7 +270,7 @@ class CovarianceEstimator:
     def _oracle_approximating_shrinkage(
         self,
         returns: np.ndarray,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Oracle Approximating Shrinkage (OAS).
 
@@ -290,13 +287,10 @@ class CovarianceEstimator:
         trace_S2 = np.trace(sample_cov @ sample_cov)
 
         # OAS shrinkage intensity
-        rho_num = (1 - 2/p) * trace_S2 + trace_S ** 2
-        rho_den = (n + 1 - 2/p) * (trace_S2 - trace_S ** 2 / p)
+        rho_num = (1 - 2 / p) * trace_S2 + trace_S**2
+        rho_den = (n + 1 - 2 / p) * (trace_S2 - trace_S**2 / p)
 
-        if rho_den == 0:
-            shrinkage = 1.0
-        else:
-            shrinkage = max(0, min(1, rho_num / rho_den))
+        shrinkage = 1.0 if rho_den == 0 else max(0, min(1, rho_num / rho_den))
 
         # Shrinkage target
         mu = trace_S / p
@@ -311,7 +305,7 @@ class CovarianceEstimator:
         self,
         returns: np.ndarray,
         threshold: float = 0.5,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Gerber statistic for noise-filtered covariance.
 
@@ -347,9 +341,10 @@ class CovarianceEstimator:
                             H[j, i] -= 1
 
         # Gerber correlation
-        with np.errstate(divide='ignore', invalid='ignore'):
+        with np.errstate(divide="ignore", invalid="ignore"):
             gerber_corr = np.divide(
-                H, U,
+                H,
+                U,
                 out=np.eye(p),
                 where=U != 0,
             )
@@ -366,7 +361,7 @@ class CovarianceEstimator:
     def _rmt_denoising(
         self,
         returns: np.ndarray,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Random Matrix Theory denoising.
 
@@ -384,8 +379,8 @@ class CovarianceEstimator:
         eigenvalues, eigenvectors = np.linalg.eigh(sample_cov)
 
         # Marcenko-Pastur bounds
-        lambda_plus = (1 + 1/np.sqrt(q)) ** 2
-        lambda_minus = (1 - 1/np.sqrt(q)) ** 2
+        lambda_plus = (1 + 1 / np.sqrt(q)) ** 2
+        lambda_minus = (1 - 1 / np.sqrt(q)) ** 2
 
         # Scale eigenvalues by trace
         trace = np.sum(eigenvalues)
@@ -414,7 +409,7 @@ class CovarianceEstimator:
         self,
         returns: np.ndarray,
         halflife: int = 60,
-    ) -> Tuple[np.ndarray, float]:
+    ) -> tuple[np.ndarray, float]:
         """
         Exponentially weighted covariance.
 
@@ -438,7 +433,7 @@ class CovarianceEstimator:
             cov += weights[t] * np.outer(centered[t], centered[t])
 
         # Effective shrinkage (based on effective sample size)
-        ess = 1 / np.sum(weights ** 2)
+        ess = 1 / np.sum(weights**2)
         shrinkage = 1 - ess / n
 
         return cov, shrinkage
@@ -530,8 +525,7 @@ class CovarianceEstimator:
 
         # Blend covariances
         blended_cov = (
-            blend_weight * regime_result.covariance
-            + (1 - blend_weight) * full_result.covariance
+            blend_weight * regime_result.covariance + (1 - blend_weight) * full_result.covariance
         )
 
         # Update result with blended covariance

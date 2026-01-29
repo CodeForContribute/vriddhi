@@ -12,14 +12,12 @@ All measures focus on downside risk, which is critical for
 Indian market portfolios with fat-tailed return distributions.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple
 
 import numpy as np
-from scipy import stats
-from scipy.optimize import minimize_scalar
 import structlog
+from scipy import stats
 
 logger = structlog.get_logger(__name__)
 
@@ -51,14 +49,14 @@ class RiskMetrics:
     # Other risk measures
     volatility: float
     downside_volatility: float
-    sortino_ratio: Optional[float]
+    sortino_ratio: float | None
     max_drawdown: float
     avg_drawdown: float
 
     # Distribution characteristics
     skewness: float
     kurtosis: float
-    tail_index: Optional[float]
+    tail_index: float | None
 
     # Method used
     method: VaRMethod
@@ -150,9 +148,9 @@ class TailRiskCalculator:
     def calculate_risk_metrics(
         self,
         returns: np.ndarray,
-        weights: Optional[np.ndarray] = None,
+        weights: np.ndarray | None = None,
         risk_free_rate: float = 0.065,
-        method: Optional[VaRMethod] = None,
+        method: VaRMethod | None = None,
     ) -> RiskMetrics:
         """
         Calculate comprehensive risk metrics.
@@ -231,7 +229,7 @@ class TailRiskCalculator:
         self,
         returns: np.ndarray,
         confidence: float = 0.95,
-        method: Optional[VaRMethod] = None,
+        method: VaRMethod | None = None,
         time_horizon: int = 1,
     ) -> float:
         """
@@ -285,7 +283,7 @@ class TailRiskCalculator:
         self,
         returns: np.ndarray,
         confidence: float = 0.95,
-        method: Optional[VaRMethod] = None,
+        method: VaRMethod | None = None,
     ) -> float:
         """
         Calculate Conditional VaR (Expected Shortfall).
@@ -350,12 +348,7 @@ class TailRiskCalculator:
         z = stats.norm.ppf(alpha)
 
         # Cornish-Fisher expansion
-        z_cf = (
-            z
-            + (z**2 - 1) * s / 6
-            + (z**3 - 3*z) * k / 24
-            - (2*z**3 - 5*z) * s**2 / 36
-        )
+        z_cf = z + (z**2 - 1) * s / 6 + (z**3 - 3 * z) * k / 24 - (2 * z**3 - 5 * z) * s**2 / 36
 
         var = -(mu + z_cf * sigma)
         return var
@@ -395,10 +388,7 @@ class TailRiskCalculator:
 
             # GPD quantile
             p = alpha * n / n_u
-            if xi != 0:
-                var = u + sigma / xi * (p ** (-xi) - 1)
-            else:
-                var = u - sigma * np.log(p)
+            var = u + sigma / xi * (p ** (-xi) - 1) if xi != 0 else u - sigma * np.log(p)
 
             return var
         except Exception:
@@ -434,7 +424,7 @@ class TailRiskCalculator:
     def _calculate_drawdowns(
         self,
         returns: np.ndarray,
-    ) -> Tuple[float, float]:
+    ) -> tuple[float, float]:
         """
         Calculate maximum and average drawdown.
         """
@@ -491,7 +481,9 @@ class TailRiskCalculator:
             if xi != 0:
                 if np.any(1 + xi * exceedances / sigma <= 0):
                     return np.inf
-                ll = -n_exceed * np.log(sigma) - (1 + 1/xi) * np.sum(np.log(1 + xi * exceedances / sigma))
+                ll = -n_exceed * np.log(sigma) - (1 + 1 / xi) * np.sum(
+                    np.log(1 + xi * exceedances / sigma)
+                )
             else:
                 ll = -n_exceed * np.log(sigma) - np.sum(exceedances) / sigma
             return -ll
@@ -504,11 +496,12 @@ class TailRiskCalculator:
 
         # Optimize
         from scipy.optimize import minimize
+
         result = minimize(
             neg_log_likelihood,
             [xi_init, sigma_init],
-            method='Nelder-Mead',
-            options={'maxiter': 1000},
+            method="Nelder-Mead",
+            options={"maxiter": 1000},
         )
 
         xi, sigma = result.x
@@ -540,15 +533,17 @@ class TailRiskCalculator:
             # Simplified test
             sorted_exc = np.sort(exceedances)
             if xi != 0:
-                theoretical_cdf = 1 - (1 + xi * sorted_exc / sigma) ** (-1/xi)
+                theoretical_cdf = 1 - (1 + xi * sorted_exc / sigma) ** (-1 / xi)
             else:
                 theoretical_cdf = 1 - np.exp(-sorted_exc / sigma)
 
             n_exc = len(sorted_exc)
             i = np.arange(1, n_exc + 1)
-            ad_stat = -n_exc - np.sum((2*i - 1) / n_exc * (
-                np.log(theoretical_cdf + 1e-10) + np.log(1 - theoretical_cdf[::-1] + 1e-10)
-            ))
+            ad_stat = -n_exc - np.sum(
+                (2 * i - 1)
+                / n_exc
+                * (np.log(theoretical_cdf + 1e-10) + np.log(1 - theoretical_cdf[::-1] + 1e-10))
+            )
             p_value = 1 - stats.expon.cdf(ad_stat)  # Approximate
         except Exception:
             ad_stat = 0.0
@@ -602,7 +597,7 @@ class TailRiskCalculator:
         returns: np.ndarray,
         window: int = 252,
         confidence: float = 0.95,
-        method: Optional[VaRMethod] = None,
+        method: VaRMethod | None = None,
     ) -> np.ndarray:
         """
         Compute rolling VaR.
@@ -622,7 +617,7 @@ class TailRiskCalculator:
         var_series = np.full(n, np.nan)
 
         for i in range(window, n):
-            window_returns = returns[i-window:i]
+            window_returns = returns[i - window : i]
             var_series[i] = self.calculate_var(window_returns, confidence, method)
 
         return var_series
@@ -659,9 +654,10 @@ class TailRiskCalculator:
         p = 1 - confidence
         if n_exceptions > 0 and n_exceptions < n_obs:
             lr_pof = -2 * (
-                n_obs * np.log(p) + n_obs * np.log(1-p)
-                - n_exceptions * np.log(n_exceptions/n_obs)
-                - (n_obs - n_exceptions) * np.log(1 - n_exceptions/n_obs)
+                n_obs * np.log(p)
+                + n_obs * np.log(1 - p)
+                - n_exceptions * np.log(n_exceptions / n_obs)
+                - (n_obs - n_exceptions) * np.log(1 - n_exceptions / n_obs)
             )
             pof_p_value = 1 - stats.chi2.cdf(lr_pof, 1)
         else:

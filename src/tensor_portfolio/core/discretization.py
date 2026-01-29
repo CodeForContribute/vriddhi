@@ -5,7 +5,6 @@ Maps continuous returns to discrete bins for MPS representation.
 """
 
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 import structlog
@@ -214,16 +213,10 @@ class ReturnDiscretizer:
         std = np.sqrt(variance)
 
         # Skewness
-        if std > 0:
-            skewness = np.sum(probs * ((self.bin_centers - mean) / std) ** 3)
-        else:
-            skewness = 0.0
+        skewness = np.sum(probs * ((self.bin_centers - mean) / std) ** 3) if std > 0 else 0.0
 
         # Kurtosis (excess)
-        if std > 0:
-            kurtosis = np.sum(probs * ((self.bin_centers - mean) / std) ** 4) - 3
-        else:
-            kurtosis = 0.0
+        kurtosis = np.sum(probs * ((self.bin_centers - mean) / std) ** 4) - 3 if std > 0 else 0.0
 
         return {
             "mean": float(mean),
@@ -301,7 +294,7 @@ class ReturnDiscretizer:
         return -cvar
 
 
-def create_discretizer(config: Optional[DiscretizationConfig] = None) -> ReturnDiscretizer:
+def create_discretizer(config: DiscretizationConfig | None = None) -> ReturnDiscretizer:
     """
     Create a return discretizer with the given or default configuration.
 

@@ -7,7 +7,6 @@ joint probability distributions of multi-asset returns.
 
 import numpy as np
 import pytest
-from unittest.mock import Mock, patch
 
 # Import the module being tested
 from tensor_portfolio.core.mps import MatrixProductState, MPSConfig

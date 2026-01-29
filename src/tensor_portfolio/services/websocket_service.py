@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Optional, Set
+from typing import Any
 from uuid import uuid4
 
 import structlog
@@ -25,6 +25,7 @@ logger = structlog.get_logger(__name__)
 
 class MessageType(str, Enum):
     """Types of WebSocket messages."""
+
     # System messages
     CONNECTED = "connected"
     DISCONNECTED = "disconnected"
@@ -63,29 +64,33 @@ class MessageType(str, Enum):
 
 class SubscriptionType(str, Enum):
     """Types of subscriptions available."""
-    PRICES = "prices"           # Real-time price updates
-    PORTFOLIO = "portfolio"     # Portfolio value updates
-    ORDERS = "orders"           # Order status updates
+
+    PRICES = "prices"  # Real-time price updates
+    PORTFOLIO = "portfolio"  # Portfolio value updates
+    ORDERS = "orders"  # Order status updates
     NOTIFICATIONS = "notifications"  # Alerts and notifications
-    OPTIMIZATION = "optimization"    # Optimization job updates
+    OPTIMIZATION = "optimization"  # Optimization job updates
 
 
 @dataclass
 class WebSocketMessage:
     """Standard WebSocket message format."""
+
     type: MessageType
     data: Any
     timestamp: str = field(default_factory=lambda: datetime.utcnow().isoformat())
-    correlation_id: Optional[str] = None
+    correlation_id: str | None = None
 
     def to_json(self) -> str:
         """Convert message to JSON string."""
-        return json.dumps({
-            "type": self.type.value,
-            "data": self.data,
-            "timestamp": self.timestamp,
-            "correlation_id": self.correlation_id,
-        })
+        return json.dumps(
+            {
+                "type": self.type.value,
+                "data": self.data,
+                "timestamp": self.timestamp,
+                "correlation_id": self.correlation_id,
+            }
+        )
 
     @classmethod
     def from_json(cls, json_str: str) -> "WebSocketMessage":
@@ -102,10 +107,11 @@ class WebSocketMessage:
 @dataclass
 class Connection:
     """Represents a WebSocket connection."""
+
     connection_id: str
     user_id: str
     websocket: Any  # FastAPI WebSocket object
-    subscriptions: Set[str] = field(default_factory=set)
+    subscriptions: set[str] = field(default_factory=set)
     connected_at: datetime = field(default_factory=datetime.utcnow)
     last_heartbeat: datetime = field(default_factory=datetime.utcnow)
 
@@ -129,9 +135,9 @@ class ConnectionManager:
         # Active connections: connection_id -> Connection
         self._connections: dict[str, Connection] = {}
         # User connections: user_id -> set of connection_ids
-        self._user_connections: dict[str, Set[str]] = {}
+        self._user_connections: dict[str, set[str]] = {}
         # Channel subscriptions: channel -> set of connection_ids
-        self._channel_subscriptions: dict[str, Set[str]] = {}
+        self._channel_subscriptions: dict[str, set[str]] = {}
         # Heartbeat interval in seconds
         self._heartbeat_interval = 30
         # Background tasks
@@ -342,18 +348,14 @@ class ConnectionManager:
         for connection_id in list(self._connections.keys()):
             await self.send_to_connection(connection_id, message)
 
-    def get_connection(self, connection_id: str) -> Optional[Connection]:
+    def get_connection(self, connection_id: str) -> Connection | None:
         """Get a connection by ID."""
         return self._connections.get(connection_id)
 
     def get_user_connections(self, user_id: str) -> list[Connection]:
         """Get all connections for a user."""
         connection_ids = self._user_connections.get(user_id, set())
-        return [
-            self._connections[cid]
-            for cid in connection_ids
-            if cid in self._connections
-        ]
+        return [self._connections[cid] for cid in connection_ids if cid in self._connections]
 
     def get_channel_subscribers(self, channel: str) -> int:
         """Get number of subscribers for a channel."""
@@ -366,8 +368,7 @@ class ConnectionManager:
             "total_users": len(self._user_connections),
             "total_channels": len(self._channel_subscriptions),
             "channels": {
-                channel: len(subs)
-                for channel, subs in self._channel_subscriptions.items()
+                channel: len(subs) for channel, subs in self._channel_subscriptions.items()
             },
         }
 
@@ -386,6 +387,7 @@ class ConnectionManager:
 
     async def start_heartbeat_monitor(self):
         """Start background task to monitor connection heartbeats."""
+
         async def monitor():
             while True:
                 await asyncio.sleep(self._heartbeat_interval)
@@ -417,7 +419,7 @@ class ConnectionManager:
 
 
 # Global connection manager instance
-_connection_manager: Optional[ConnectionManager] = None
+_connection_manager: ConnectionManager | None = None
 
 
 def get_connection_manager() -> ConnectionManager:
@@ -480,7 +482,7 @@ class PriceStreamService:
         # Broadcast to all prices channel
         await self.manager.broadcast_to_channel(all_prices_channel, message)
 
-    def get_cached_price(self, symbol: str) -> Optional[dict]:
+    def get_cached_price(self, symbol: str) -> dict | None:
         """Get cached price for a symbol."""
         return self._price_cache.get(symbol)
 
@@ -567,9 +569,9 @@ class OrderStreamService:
         status: str,
         symbol: str,
         quantity: int,
-        price: Optional[float],
+        price: float | None,
         filled_quantity: int,
-        message_text: Optional[str],
+        message_text: str | None,
     ):
         """
         Publish an order status update.
@@ -629,7 +631,7 @@ class NotificationStreamService:
         title: str,
         message: str,
         priority: str = "medium",
-        action_url: Optional[str] = None,
+        action_url: str | None = None,
     ):
         """
         Publish a notification to a user.
@@ -662,7 +664,7 @@ class NotificationStreamService:
         self,
         user_id: str,
         alert_type: str,
-        symbol: Optional[str],
+        symbol: str | None,
         title: str,
         message: str,
         severity: str = "info",

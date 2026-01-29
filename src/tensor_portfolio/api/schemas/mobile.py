@@ -8,7 +8,7 @@ device registration, trade execution, and portfolio summaries.
 import re
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -19,9 +19,11 @@ class DeviceRegistration(BaseModel):
 
     device_token: str = Field(..., min_length=10, max_length=500)
     platform: Literal["ios", "android"]
-    device_id: str = Field(..., min_length=10, max_length=100, description="Unique device identifier")
+    device_id: str = Field(
+        ..., min_length=10, max_length=100, description="Unique device identifier"
+    )
     app_version: str = Field(..., max_length=20, description="App version string e.g. 1.0.0")
-    os_version: Optional[str] = Field(None, max_length=20, description="OS version e.g. iOS 17.2")
+    os_version: str | None = Field(None, max_length=20, description="OS version e.g. iOS 17.2")
 
 
 class DeviceRegistrationResponse(BaseModel):
@@ -37,10 +39,10 @@ class DeviceInfo(BaseModel):
 
     device_id: str
     platform: str
-    app_version: Optional[str] = None
-    os_version: Optional[str] = None
+    app_version: str | None = None
+    os_version: str | None = None
     registered_at: datetime
-    last_active: Optional[datetime] = None
+    last_active: datetime | None = None
 
 
 class DeviceListResponse(BaseModel):
@@ -156,7 +158,9 @@ class PANVerifyResponse(BaseModel):
     is_valid: bool
     pan_masked: str = Field(..., description="Masked PAN e.g. ABCDE****F")
     holder_type: str = Field(..., description="PAN holder type: Individual, Company, HUF, etc.")
-    name_on_pan: Optional[str] = Field(None, description="Name from third-party verification if available")
+    name_on_pan: str | None = Field(
+        None, description="Name from third-party verification if available"
+    )
 
 
 # KYC Status Schemas
@@ -168,7 +172,9 @@ class KYCStatus(BaseModel):
     pan_verified: bool
     kyc_level: Literal["none", "basic", "full"]
     can_trade: bool = Field(..., description="Whether user can execute trades")
-    missing_steps: list[str] = Field(default_factory=list, description="Steps needed to complete KYC")
+    missing_steps: list[str] = Field(
+        default_factory=list, description="Steps needed to complete KYC"
+    )
 
 
 # Portfolio Summary Schemas
@@ -203,8 +209,8 @@ class PortfolioSummary(BaseModel):
     day_pnl: Decimal = Field(default=Decimal("0"), description="Today's P&L")
     day_pnl_percent: Decimal = Field(default=Decimal("0"), description="Today's P&L percentage")
     holdings_count: int
-    top_gainer: Optional[HoldingSummary] = None
-    top_loser: Optional[HoldingSummary] = None
+    top_gainer: HoldingSummary | None = None
+    top_loser: HoldingSummary | None = None
     sector_allocation: list[SectorWeight] = Field(default_factory=list)
     last_updated: datetime
 
@@ -213,10 +219,14 @@ class PortfolioSummary(BaseModel):
 class MarketRegimeResponse(BaseModel):
     """Current market regime for display."""
 
-    regime: str = Field(..., description="bull_low_vol, bull_high_vol, bear_low_vol, bear_high_vol, crisis")
-    regime_display: str = Field(..., description="Human readable e.g. 'Bull Market - Low Volatility'")
+    regime: str = Field(
+        ..., description="bull_low_vol, bull_high_vol, bear_low_vol, bear_high_vol, crisis"
+    )
+    regime_display: str = Field(
+        ..., description="Human readable e.g. 'Bull Market - Low Volatility'"
+    )
     confidence: Decimal = Field(..., description="Confidence in regime detection 0-1")
-    since_date: Optional[datetime] = Field(None, description="When this regime started")
+    since_date: datetime | None = Field(None, description="When this regime started")
     nifty_value: Decimal = Field(..., description="Current Nifty 50 value")
     nifty_change_percent: Decimal = Field(..., description="Nifty change today")
     india_vix: Decimal = Field(..., description="India VIX value")
@@ -253,7 +263,7 @@ class TradePreviewRequest(BaseModel):
     side: Literal["buy", "sell"]
     quantity: int = Field(..., gt=0)
     order_type: Literal["market", "limit"] = "market"
-    price: Optional[Decimal] = Field(None, description="Required for limit orders")
+    price: Decimal | None = Field(None, description="Required for limit orders")
 
     @field_validator("price")
     @classmethod
@@ -274,8 +284,10 @@ class TradePreviewResponse(BaseModel):
     price: Decimal = Field(..., description="Market price or limit price")
     trade_value: Decimal = Field(..., description="quantity * price")
     charges: TradeCharges
-    total_amount: Decimal = Field(..., description="For buy: trade_value + charges, for sell: trade_value - charges")
-    tax_impact: Optional[TaxImpact] = Field(None, description="Tax impact for sell orders")
+    total_amount: Decimal = Field(
+        ..., description="For buy: trade_value + charges, for sell: trade_value - charges"
+    )
+    tax_impact: TaxImpact | None = Field(None, description="Tax impact for sell orders")
 
 
 class OrderRequest(BaseModel):
@@ -286,7 +298,7 @@ class OrderRequest(BaseModel):
     side: Literal["buy", "sell"]
     quantity: int = Field(..., gt=0)
     order_type: Literal["market", "limit"] = "market"
-    price: Optional[Decimal] = None
+    price: Decimal | None = None
     product: Literal["CNC", "MIS", "NRML"] = Field(default="CNC", description="CNC for delivery")
 
 
@@ -296,7 +308,9 @@ class TradeExecuteRequest(BaseModel):
     portfolio_id: str
     broker: Literal["zerodha", "upstox"]
     orders: list[OrderRequest] = Field(..., min_length=1, max_length=20)
-    totp_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$", description="2FA TOTP code")
+    totp_code: str = Field(
+        ..., min_length=6, max_length=6, pattern=r"^\d{6}$", description="2FA TOTP code"
+    )
 
 
 class OrderExecutionResult(BaseModel):
@@ -305,11 +319,11 @@ class OrderExecutionResult(BaseModel):
     symbol: str
     side: Literal["buy", "sell"]
     quantity: int
-    requested_price: Optional[Decimal]
-    executed_price: Optional[Decimal]
+    requested_price: Decimal | None
+    executed_price: Decimal | None
     status: Literal["placed", "filled", "partial", "rejected", "cancelled"]
-    broker_order_id: Optional[str] = None
-    rejection_reason: Optional[str] = None
+    broker_order_id: str | None = None
+    rejection_reason: str | None = None
     filled_quantity: int = 0
 
 
@@ -339,9 +353,9 @@ class TradeHistoryItem(BaseModel):
     total_charges: Decimal
     trade_date: datetime
     status: str
-    broker: Optional[str]
-    realized_gain: Optional[Decimal] = None
-    tax_type: Optional[str] = None
+    broker: str | None
+    realized_gain: Decimal | None = None
+    tax_type: str | None = None
 
 
 class TradeHistoryResponse(BaseModel):
@@ -368,11 +382,11 @@ class QuoteResponse(BaseModel):
     volume: int
     day_change: Decimal = Field(..., description="Price change from previous close")
     day_change_percent: Decimal = Field(..., description="Percentage change")
-    bid_price: Optional[Decimal] = None
-    ask_price: Optional[Decimal] = None
-    bid_quantity: Optional[int] = None
-    ask_quantity: Optional[int] = None
-    last_trade_time: Optional[datetime] = None
+    bid_price: Decimal | None = None
+    ask_price: Decimal | None = None
+    bid_quantity: int | None = None
+    ask_quantity: int | None = None
+    last_trade_time: datetime | None = None
     is_market_open: bool = Field(default=True, description="Whether market is currently open")
 
 
@@ -408,7 +422,7 @@ class MobileRiskMetricsResponse(BaseModel):
     volatility: Decimal = Field(..., description="Annualized volatility")
     beta: Decimal = Field(..., description="Beta relative to Nifty 50")
     sharpe_ratio: Decimal = Field(..., description="Sharpe ratio")
-    max_drawdown: Optional[Decimal] = Field(None, description="Maximum drawdown over 1 year")
+    max_drawdown: Decimal | None = Field(None, description="Maximum drawdown over 1 year")
 
 
 class MobileFactorExposuresResponse(BaseModel):
@@ -420,6 +434,4 @@ class MobileFactorExposuresResponse(BaseModel):
     """
 
     portfolio_id: str
-    exposures: dict[str, Decimal] = Field(
-        ..., description="Factor name to beta exposure mapping"
-    )
+    exposures: dict[str, Decimal] = Field(..., description="Factor name to beta exposure mapping")

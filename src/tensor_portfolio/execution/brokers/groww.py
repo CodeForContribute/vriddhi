@@ -16,28 +16,27 @@ import csv
 from datetime import datetime, timedelta
 from decimal import Decimal
 from io import StringIO
-from typing import Optional
 from pathlib import Path
 
 import httpx
 import structlog
 
+from tensor_portfolio.config import settings
 from tensor_portfolio.execution.brokers.base import (
+    AuthToken,
     BrokerAdapter,
     BrokerType,
-    AuthToken,
+    Exchange,
     Holding,
-    Position,
+    MarketQuote,
     Order,
-    OrderType,
+    OrderResponse,
     OrderSide,
     OrderStatus,
-    OrderResponse,
-    MarketQuote,
-    Exchange,
+    OrderType,
+    Position,
     ProductType,
 )
-from tensor_portfolio.config import settings
 
 logger = structlog.get_logger(__name__)
 
@@ -175,8 +174,8 @@ class GrowwAdapter(BrokerAdapter):
         self,
         method: str,
         endpoint: str,
-        params: Optional[dict] = None,
-        data: Optional[dict] = None,
+        params: dict | None = None,
+        data: dict | None = None,
         use_alternate_urls: bool = True,
     ) -> dict:
         """
@@ -377,7 +376,7 @@ class GrowwAdapter(BrokerAdapter):
             self.logger.error("holdings_error", error=str(e))
             return self._holdings
 
-    def _parse_holding(self, data: dict) -> Optional[Holding]:
+    def _parse_holding(self, data: dict) -> Holding | None:
         """
         Parse holding data from API response.
 
@@ -389,12 +388,12 @@ class GrowwAdapter(BrokerAdapter):
         """
         # Try different field names that Groww API might use
         symbol = (
-            data.get("symbol") or
-            data.get("tradingsymbol") or
-            data.get("stockSymbol") or
-            data.get("nseSymbol") or
-            data.get("bseSymbol") or
-            ""
+            data.get("symbol")
+            or data.get("tradingsymbol")
+            or data.get("stockSymbol")
+            or data.get("nseSymbol")
+            or data.get("bseSymbol")
+            or ""
         )
 
         if not symbol:
@@ -402,31 +401,30 @@ class GrowwAdapter(BrokerAdapter):
 
         isin = data.get("isin", "")
 
-        quantity = int(
-            data.get("quantity") or
-            data.get("qty") or
-            data.get("holdingQuantity") or
-            0
-        )
+        quantity = int(data.get("quantity") or data.get("qty") or data.get("holdingQuantity") or 0)
 
         if quantity <= 0:
             return None
 
-        avg_price = Decimal(str(
-            data.get("averagePrice") or
-            data.get("avgPrice") or
-            data.get("buyAvgPrice") or
-            data.get("average_price") or
-            0
-        ))
+        avg_price = Decimal(
+            str(
+                data.get("averagePrice")
+                or data.get("avgPrice")
+                or data.get("buyAvgPrice")
+                or data.get("average_price")
+                or 0
+            )
+        )
 
-        last_price = Decimal(str(
-            data.get("lastPrice") or
-            data.get("ltp") or
-            data.get("currentPrice") or
-            data.get("last_price") or
-            0
-        ))
+        last_price = Decimal(
+            str(
+                data.get("lastPrice")
+                or data.get("ltp")
+                or data.get("currentPrice")
+                or data.get("last_price")
+                or 0
+            )
+        )
 
         # Calculate P&L
         invested_value = avg_price * quantity
@@ -436,7 +434,9 @@ class GrowwAdapter(BrokerAdapter):
 
         # Day change
         day_change = Decimal(str(data.get("dayChange", 0)))
-        day_change_pct = Decimal(str(data.get("dayChangePercentage", data.get("dayChangePercent", 0))))
+        day_change_pct = Decimal(
+            str(data.get("dayChangePercentage", data.get("dayChangePercent", 0)))
+        )
 
         # Determine exchange
         exchange_str = data.get("exchange", "NSE").upper()
@@ -484,8 +484,16 @@ class GrowwAdapter(BrokerAdapter):
                 symbol = row.get("Symbol") or row.get("symbol") or row.get("Stock Symbol", "")
                 isin = row.get("ISIN") or row.get("isin", "")
                 quantity = int(row.get("Quantity") or row.get("quantity") or row.get("Qty", 0))
-                avg_price = Decimal(str(row.get("Avg Cost") or row.get("Average Price") or row.get("avg_cost", 0)).replace(",", ""))
-                last_price = Decimal(str(row.get("LTP") or row.get("Current Price") or row.get("ltp", 0)).replace(",", ""))
+                avg_price = Decimal(
+                    str(
+                        row.get("Avg Cost") or row.get("Average Price") or row.get("avg_cost", 0)
+                    ).replace(",", "")
+                )
+                last_price = Decimal(
+                    str(row.get("LTP") or row.get("Current Price") or row.get("ltp", 0)).replace(
+                        ",", ""
+                    )
+                )
 
                 if not symbol or quantity <= 0:
                     continue
@@ -562,7 +570,7 @@ class GrowwAdapter(BrokerAdapter):
             self.logger.warning("api_positions_failed", error=str(e))
             return self._positions
 
-    def _parse_position(self, data: dict) -> Optional[Position]:
+    def _parse_position(self, data: dict) -> Position | None:
         """Parse position data from API response."""
         symbol = data.get("symbol") or data.get("tradingsymbol", "")
         if not symbol:
@@ -654,14 +662,18 @@ class GrowwAdapter(BrokerAdapter):
                 "available_margin": float(self._cash_balance),
                 "used_margin": 0,
                 "holdings_value": float(sum(h.current_value for h in self._holdings)),
-                "total_value": float(self._cash_balance + sum(h.current_value for h in self._holdings)),
+                "total_value": float(
+                    self._cash_balance + sum(h.current_value for h in self._holdings)
+                ),
             }
 
         try:
             data = await self._request("GET", self.FUNDS_ENDPOINT)
             return {
                 "available_cash": float(data.get("availableCash", data.get("available_cash", 0))),
-                "available_margin": float(data.get("availableMargin", data.get("available_margin", 0))),
+                "available_margin": float(
+                    data.get("availableMargin", data.get("available_margin", 0))
+                ),
                 "used_margin": float(data.get("usedMargin", data.get("used_margin", 0))),
                 "holdings_value": float(data.get("holdingsValue", 0)),
                 "total_value": float(data.get("totalValue", 0)),
@@ -673,7 +685,9 @@ class GrowwAdapter(BrokerAdapter):
                 "available_margin": float(self._cash_balance),
                 "used_margin": 0,
                 "holdings_value": float(sum(h.current_value for h in self._holdings)),
-                "total_value": float(self._cash_balance + sum(h.current_value for h in self._holdings)),
+                "total_value": float(
+                    self._cash_balance + sum(h.current_value for h in self._holdings)
+                ),
             }
 
     async def get_margins(self) -> dict:
@@ -711,9 +725,8 @@ class GrowwAdapter(BrokerAdapter):
 
         # Check funds for buy orders
         order_value = execution_price * order.quantity
-        if order.side == OrderSide.BUY:
-            if order_value > self._cash_balance:
-                raise ValueError(f"Insufficient funds. Need {order_value}, have {self._cash_balance}")
+        if order.side == OrderSide.BUY and order_value > self._cash_balance:
+            raise ValueError(f"Insufficient funds. Need {order_value}, have {self._cash_balance}")
 
         # Generate order ID
         self._order_counter += 1
@@ -775,20 +788,22 @@ class GrowwAdapter(BrokerAdapter):
                 return
 
         # New holding
-        self._holdings.append(Holding(
-            symbol=symbol,
-            isin="",
-            exchange=exchange,
-            quantity=quantity,
-            average_price=price,
-            last_price=price,
-            pnl=Decimal("0"),
-            pnl_percent=Decimal("0"),
-            day_change=Decimal("0"),
-            day_change_percent=Decimal("0"),
-            invested_value=price * quantity,
-            current_value=price * quantity,
-        ))
+        self._holdings.append(
+            Holding(
+                symbol=symbol,
+                isin="",
+                exchange=exchange,
+                quantity=quantity,
+                average_price=price,
+                last_price=price,
+                pnl=Decimal("0"),
+                pnl_percent=Decimal("0"),
+                day_change=Decimal("0"),
+                day_change_percent=Decimal("0"),
+                invested_value=price * quantity,
+                current_value=price * quantity,
+            )
+        )
 
     def _update_holding_sell(self, symbol: str, quantity: int) -> None:
         """Update holdings after sell."""
@@ -804,10 +819,10 @@ class GrowwAdapter(BrokerAdapter):
     async def modify_order(
         self,
         order_id: str,
-        quantity: Optional[int] = None,
-        price: Optional[Decimal] = None,
-        trigger_price: Optional[Decimal] = None,
-        order_type: Optional[OrderType] = None,
+        quantity: int | None = None,
+        price: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+        order_type: OrderType | None = None,
     ) -> OrderResponse:
         """Modify order (paper trading - orders are filled immediately)."""
         if not self.paper_trading:
@@ -840,21 +855,23 @@ class GrowwAdapter(BrokerAdapter):
         order = self._orders[order_id]
         return [order.to_dict()]
 
-    async def get_trades(self, order_id: Optional[str] = None) -> list[dict]:
+    async def get_trades(self, order_id: str | None = None) -> list[dict]:
         """Get executed trades."""
         trades = []
         for oid, order in self._orders.items():
             if order_id and oid != order_id:
                 continue
             if order.status == OrderStatus.COMPLETE:
-                trades.append({
-                    "order_id": oid,
-                    "symbol": order.symbol,
-                    "side": order.side.value,
-                    "quantity": order.quantity,
-                    "price": str(order.average_price),
-                    "timestamp": order.placed_at.isoformat(),
-                })
+                trades.append(
+                    {
+                        "order_id": oid,
+                        "symbol": order.symbol,
+                        "side": order.side.value,
+                        "quantity": order.quantity,
+                        "price": str(order.average_price),
+                        "timestamp": order.placed_at.isoformat(),
+                    }
+                )
         return trades
 
     def reset_paper_trading(self, initial_cash: Decimal = Decimal("1000000")) -> None:

@@ -14,10 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.schemas.sync import (
-    SyncHistoryItem,
     SyncHistoryResponse,
     SyncProgressResponse,
     SyncResultResponse,
@@ -26,8 +25,8 @@ from tensor_portfolio.api.schemas.sync import (
     SyncTriggerRequest,
     SyncType,
 )
-from tensor_portfolio.services.sync_service import SyncService
 from tensor_portfolio.data.models import Portfolio
+from tensor_portfolio.services.sync_service import SyncService
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -68,9 +67,7 @@ async def verify_portfolio_ownership(
             detail="Invalid portfolio ID format",
         )
 
-    result = await db.execute(
-        select(Portfolio).where(Portfolio.id == portfolio_uuid)
-    )
+    result = await db.execute(select(Portfolio).where(Portfolio.id == portfolio_uuid))
     portfolio = result.scalar_one_or_none()
 
     if not portfolio:
@@ -335,6 +332,7 @@ async def quick_sync(
 
     # Wait for sync to complete (with timeout)
     import asyncio
+
     max_wait = 30  # seconds
     waited = 0
     while waited < max_wait:

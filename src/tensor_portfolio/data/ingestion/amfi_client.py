@@ -4,14 +4,14 @@ AMFI (Association of Mutual Funds in India) data client.
 Fetches mutual fund NAV data from AMFI website.
 """
 
+import asyncio
+import contextlib
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
-import asyncio
 
 import aiohttp
-import structlog
 import pandas as pd
+import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -31,7 +31,7 @@ class AMFIClient:
 
     def __init__(self):
         """Initialize the AMFI client."""
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create an aiohttp session."""
@@ -113,23 +113,25 @@ class AMFIClient:
                     except:
                         nav = None
 
-                    records.append({
-                        "scheme_code": scheme_code,
-                        "isin_dividend": isin_div if isin_div else None,
-                        "isin_growth": isin_growth if isin_growth else None,
-                        "scheme_name": scheme_name,
-                        "nav": nav,
-                        "nav_date": nav_date,
-                        "fund_house": current_fund_house,
-                        "category": current_category,
-                    })
+                    records.append(
+                        {
+                            "scheme_code": scheme_code,
+                            "isin_dividend": isin_div if isin_div else None,
+                            "isin_growth": isin_growth if isin_growth else None,
+                            "scheme_name": scheme_name,
+                            "nav": nav,
+                            "nav_date": nav_date,
+                            "fund_house": current_fund_house,
+                            "category": current_category,
+                        }
+                    )
 
                 except Exception as e:
                     logger.debug("amfi_parse_error", line=line, error=str(e))
 
         return records
 
-    async def get_nav_by_scheme_code(self, scheme_code: str) -> Optional[dict]:
+    async def get_nav_by_scheme_code(self, scheme_code: str) -> dict | None:
         """
         Get NAV for a specific scheme by code.
 
@@ -145,7 +147,7 @@ class AMFIClient:
                 return nav
         return None
 
-    async def get_nav_by_isin(self, isin: str) -> Optional[dict]:
+    async def get_nav_by_isin(self, isin: str) -> dict | None:
         """
         Get NAV for a specific scheme by ISIN.
 
@@ -217,7 +219,5 @@ class AMFIClient:
     def __del__(self):
         """Cleanup on deletion."""
         if self._session and not self._session.closed:
-            try:
+            with contextlib.suppress(BaseException):
                 asyncio.get_event_loop().run_until_complete(self.close())
-            except:
-                pass

@@ -15,17 +15,15 @@ Schedule CG Structure (ITR-2/ITR-3):
   - B4: From sale of equity shares (STT paid) - Section 112A
 """
 
+import json
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
-from typing import Optional
-import json
 
 import structlog
 
 from tensor_portfolio.tax.lot_tracker import TaxEvent
-from tensor_portfolio.tax.classification import TaxType, SecurityTaxCategory
 
 logger = structlog.get_logger(__name__)
 
@@ -52,19 +50,19 @@ class CapitalGainsEntry:
     description: str
     security_type: str
     symbol: str
-    isin: Optional[str]
+    isin: str | None
     quantity: Decimal
     acquisition_date: date
     sale_date: date
     cost_of_acquisition: Decimal
-    indexed_cost: Optional[Decimal]
+    indexed_cost: Decimal | None
     sale_consideration: Decimal
     expenses: Decimal
     capital_gain: Decimal
     exemption_claimed: Decimal
     taxable_gain: Decimal
     grandfathering_applied: bool
-    jan_31_2018_fmv: Optional[Decimal]
+    jan_31_2018_fmv: Decimal | None
 
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
@@ -95,8 +93,8 @@ class CapitalGainsReport:
 
     financial_year: str
     assessment_year: str
-    pan: Optional[str]
-    name: Optional[str]
+    pan: str | None
+    name: str | None
     entries: list[CapitalGainsEntry] = field(default_factory=list)
 
     # Section totals
@@ -121,26 +119,26 @@ class CapitalGainsReport:
     def _update_totals(self) -> None:
         """Recalculate totals from entries."""
         self.stcg_111a_total = sum(
-            e.taxable_gain for e in self.entries
-            if e.section == ScheduleCGSection.STCG_111A
+            e.taxable_gain for e in self.entries if e.section == ScheduleCGSection.STCG_111A
         )
         self.stcg_other_total = sum(
-            e.taxable_gain for e in self.entries
-            if e.section == ScheduleCGSection.STCG_OTHER
+            e.taxable_gain for e in self.entries if e.section == ScheduleCGSection.STCG_OTHER
         )
         self.ltcg_112a_total = sum(
-            e.capital_gain for e in self.entries
-            if e.section == ScheduleCGSection.LTCG_112A
+            e.capital_gain for e in self.entries if e.section == ScheduleCGSection.LTCG_112A
         )
         self.ltcg_112a_exemption = sum(
-            e.exemption_claimed for e in self.entries
-            if e.section == ScheduleCGSection.LTCG_112A
+            e.exemption_claimed for e in self.entries if e.section == ScheduleCGSection.LTCG_112A
         )
         self.ltcg_other_total = sum(
-            e.taxable_gain for e in self.entries
-            if e.section in {ScheduleCGSection.LTCG_LAND_BUILDING,
-                            ScheduleCGSection.LTCG_BONDS,
-                            ScheduleCGSection.LTCG_LISTED_OTHER}
+            e.taxable_gain
+            for e in self.entries
+            if e.section
+            in {
+                ScheduleCGSection.LTCG_LAND_BUILDING,
+                ScheduleCGSection.LTCG_BONDS,
+                ScheduleCGSection.LTCG_LISTED_OTHER,
+            }
         )
 
         self.total_stcg = self.stcg_111a_total + self.stcg_other_total
@@ -148,12 +146,8 @@ class CapitalGainsReport:
         self.total_ltcg = ltcg_112a_taxable + self.ltcg_other_total
 
         # Calculate gains and losses separately
-        self.total_gains = sum(
-            e.taxable_gain for e in self.entries if e.taxable_gain > 0
-        )
-        self.total_losses = abs(sum(
-            e.taxable_gain for e in self.entries if e.taxable_gain < 0
-        ))
+        self.total_gains = sum(e.taxable_gain for e in self.entries if e.taxable_gain > 0)
+        self.total_losses = abs(sum(e.taxable_gain for e in self.entries if e.taxable_gain < 0))
 
         self.net_capital_gains = self.total_stcg + self.total_ltcg
 
@@ -229,7 +223,7 @@ class ScheduleCGGenerator:
     def __init__(
         self,
         financial_year: str = "2024-25",
-        ltcg_exemption: Optional[Decimal] = None,
+        ltcg_exemption: Decimal | None = None,
     ):
         """
         Initialize generator.
@@ -257,8 +251,8 @@ class ScheduleCGGenerator:
     def generate_report(
         self,
         tax_events: list[TaxEvent],
-        pan: Optional[str] = None,
-        name: Optional[str] = None,
+        pan: str | None = None,
+        name: str | None = None,
     ) -> CapitalGainsReport:
         """
         Generate Schedule CG report from tax events.
@@ -390,40 +384,46 @@ class ScheduleCGGenerator:
         lines.append("")
 
         # STCG Section
-        lines.extend([
-            "PART A: SHORT-TERM CAPITAL GAINS",
-            "-" * 40,
-            f"A1. STCG on Equity (Section 111A) @ 15%:",
-            f"    Taxable Gain: Rs {report.stcg_111a_total:,.2f}",
-            f"A2. STCG on Other Assets (Slab Rate):",
-            f"    Taxable Gain: Rs {report.stcg_other_total:,.2f}",
-            f"    TOTAL STCG: Rs {report.total_stcg:,.2f}",
-            "",
-        ])
+        lines.extend(
+            [
+                "PART A: SHORT-TERM CAPITAL GAINS",
+                "-" * 40,
+                "A1. STCG on Equity (Section 111A) @ 15%:",
+                f"    Taxable Gain: Rs {report.stcg_111a_total:,.2f}",
+                "A2. STCG on Other Assets (Slab Rate):",
+                f"    Taxable Gain: Rs {report.stcg_other_total:,.2f}",
+                f"    TOTAL STCG: Rs {report.total_stcg:,.2f}",
+                "",
+            ]
+        )
 
         # LTCG Section
-        lines.extend([
-            "PART B: LONG-TERM CAPITAL GAINS",
-            "-" * 40,
-            f"B4. LTCG on Equity (Section 112A) @ 10%:",
-            f"    Gross Gain: Rs {report.ltcg_112a_total:,.2f}",
-            f"    Exemption (u/s 112A): Rs {report.ltcg_112a_exemption:,.2f}",
-            f"    Taxable Gain: Rs {max(report.ltcg_112a_total - report.ltcg_112a_exemption, Decimal('0')):,.2f}",
-            f"B1-B3. Other LTCG:",
-            f"    Taxable Gain: Rs {report.ltcg_other_total:,.2f}",
-            f"    TOTAL LTCG: Rs {report.total_ltcg:,.2f}",
-            "",
-        ])
+        lines.extend(
+            [
+                "PART B: LONG-TERM CAPITAL GAINS",
+                "-" * 40,
+                "B4. LTCG on Equity (Section 112A) @ 10%:",
+                f"    Gross Gain: Rs {report.ltcg_112a_total:,.2f}",
+                f"    Exemption (u/s 112A): Rs {report.ltcg_112a_exemption:,.2f}",
+                f"    Taxable Gain: Rs {max(report.ltcg_112a_total - report.ltcg_112a_exemption, Decimal('0')):,.2f}",
+                "B1-B3. Other LTCG:",
+                f"    Taxable Gain: Rs {report.ltcg_other_total:,.2f}",
+                f"    TOTAL LTCG: Rs {report.total_ltcg:,.2f}",
+                "",
+            ]
+        )
 
         # Summary
-        lines.extend([
-            "SUMMARY",
-            "-" * 40,
-            f"Total Gains (before losses): Rs {report.total_gains:,.2f}",
-            f"Total Losses: Rs {report.total_losses:,.2f}",
-            f"Net Capital Gains: Rs {report.net_capital_gains:,.2f}",
-            "",
-        ])
+        lines.extend(
+            [
+                "SUMMARY",
+                "-" * 40,
+                f"Total Gains (before losses): Rs {report.total_gains:,.2f}",
+                f"Total Losses: Rs {report.total_losses:,.2f}",
+                f"Net Capital Gains: Rs {report.net_capital_gains:,.2f}",
+                "",
+            ]
+        )
 
         # Tax calculation
         stcg_tax = report.stcg_111a_total * Decimal("0.15")
@@ -433,20 +433,22 @@ class ScheduleCGGenerator:
         cess = total_tax * Decimal("0.04")
         total_with_cess = total_tax + cess
 
-        lines.extend([
-            "ESTIMATED TAX LIABILITY",
-            "-" * 40,
-            f"STCG Tax (15%): Rs {stcg_tax:,.2f}",
-            f"LTCG Tax (10%): Rs {ltcg_tax:,.2f}",
-            f"Subtotal: Rs {total_tax:,.2f}",
-            f"Health & Education Cess (4%): Rs {cess:,.2f}",
-            f"TOTAL TAX: Rs {total_with_cess:,.2f}",
-            "",
-            "=" * 60,
-            "Note: This is an estimate. Actual tax may vary based on",
-            "other income, deductions, and applicable surcharge.",
-            "=" * 60,
-        ])
+        lines.extend(
+            [
+                "ESTIMATED TAX LIABILITY",
+                "-" * 40,
+                f"STCG Tax (15%): Rs {stcg_tax:,.2f}",
+                f"LTCG Tax (10%): Rs {ltcg_tax:,.2f}",
+                f"Subtotal: Rs {total_tax:,.2f}",
+                f"Health & Education Cess (4%): Rs {cess:,.2f}",
+                f"TOTAL TAX: Rs {total_with_cess:,.2f}",
+                "",
+                "=" * 60,
+                "Note: This is an estimate. Actual tax may vary based on",
+                "other income, deductions, and applicable surcharge.",
+                "=" * 60,
+            ]
+        )
 
         return "\n".join(lines)
 
@@ -490,30 +492,39 @@ class ScheduleCGGenerator:
             else:
                 data["ltcg"] += entry.capital_gain
 
-            data["transactions"].append({
-                "date": entry.sale_date.isoformat(),
-                "quantity": str(entry.quantity),
-                "cost": str(entry.cost_of_acquisition),
-                "proceeds": str(entry.sale_consideration),
-                "gain_loss": str(entry.capital_gain),
-                "type": "STCG" if entry.section in {ScheduleCGSection.STCG_111A, ScheduleCGSection.STCG_OTHER} else "LTCG",
-            })
+            data["transactions"].append(
+                {
+                    "date": entry.sale_date.isoformat(),
+                    "quantity": str(entry.quantity),
+                    "cost": str(entry.cost_of_acquisition),
+                    "proceeds": str(entry.sale_consideration),
+                    "gain_loss": str(entry.capital_gain),
+                    "type": (
+                        "STCG"
+                        if entry.section
+                        in {ScheduleCGSection.STCG_111A, ScheduleCGSection.STCG_OTHER}
+                        else "LTCG"
+                    ),
+                }
+            )
 
         # Convert to list and stringify decimals
         result = []
         for symbol, data in sorted(scrip_data.items()):
-            result.append({
-                "symbol": symbol,
-                "security_type": data["security_type"],
-                "total_quantity_sold": str(data["total_quantity_sold"]),
-                "total_cost": str(data["total_cost"]),
-                "total_proceeds": str(data["total_proceeds"]),
-                "total_gain_loss": str(data["total_gain_loss"]),
-                "stcg": str(data["stcg"]),
-                "ltcg": str(data["ltcg"]),
-                "num_transactions": len(data["transactions"]),
-                "transactions": data["transactions"],
-            })
+            result.append(
+                {
+                    "symbol": symbol,
+                    "security_type": data["security_type"],
+                    "total_quantity_sold": str(data["total_quantity_sold"]),
+                    "total_cost": str(data["total_cost"]),
+                    "total_proceeds": str(data["total_proceeds"]),
+                    "total_gain_loss": str(data["total_gain_loss"]),
+                    "stcg": str(data["stcg"]),
+                    "ltcg": str(data["ltcg"]),
+                    "num_transactions": len(data["transactions"]),
+                    "transactions": data["transactions"],
+                }
+            )
 
         return result
 
@@ -536,14 +547,20 @@ class ScheduleCGGenerator:
                 "shortTermCapGain": {
                     # A1: STCG on sale of equity shares (STT paid)
                     "equitySharesSTT": {
-                        "saleConsideration": str(sum(
-                            e.sale_consideration for e in report.entries
-                            if e.section == ScheduleCGSection.STCG_111A
-                        )),
-                        "costOfAcquisition": str(sum(
-                            e.cost_of_acquisition for e in report.entries
-                            if e.section == ScheduleCGSection.STCG_111A
-                        )),
+                        "saleConsideration": str(
+                            sum(
+                                e.sale_consideration
+                                for e in report.entries
+                                if e.section == ScheduleCGSection.STCG_111A
+                            )
+                        ),
+                        "costOfAcquisition": str(
+                            sum(
+                                e.cost_of_acquisition
+                                for e in report.entries
+                                if e.section == ScheduleCGSection.STCG_111A
+                            )
+                        ),
                         "capitalGain": str(report.stcg_111a_total),
                     },
                     # A2: Other STCG
@@ -556,20 +573,25 @@ class ScheduleCGGenerator:
                 "longTermCapGain": {
                     # B4: LTCG on equity (Section 112A)
                     "equitySharesSTT_112A": {
-                        "saleConsideration": str(sum(
-                            e.sale_consideration for e in report.entries
-                            if e.section == ScheduleCGSection.LTCG_112A
-                        )),
-                        "costOfAcquisition": str(sum(
-                            e.cost_of_acquisition for e in report.entries
-                            if e.section == ScheduleCGSection.LTCG_112A
-                        )),
+                        "saleConsideration": str(
+                            sum(
+                                e.sale_consideration
+                                for e in report.entries
+                                if e.section == ScheduleCGSection.LTCG_112A
+                            )
+                        ),
+                        "costOfAcquisition": str(
+                            sum(
+                                e.cost_of_acquisition
+                                for e in report.entries
+                                if e.section == ScheduleCGSection.LTCG_112A
+                            )
+                        ),
                         "capitalGain": str(report.ltcg_112a_total),
                         "deductionUS112A": str(report.ltcg_112a_exemption),
-                        "taxableCapGain": str(max(
-                            report.ltcg_112a_total - report.ltcg_112a_exemption,
-                            Decimal("0")
-                        )),
+                        "taxableCapGain": str(
+                            max(report.ltcg_112a_total - report.ltcg_112a_exemption, Decimal("0"))
+                        ),
                     },
                     "totalLTCG": str(report.total_ltcg),
                 },

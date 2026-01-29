@@ -6,7 +6,7 @@ Supports multiple rate limit tiers based on endpoint type.
 """
 
 import time
-from typing import Callable
+from collections.abc import Callable
 
 import structlog
 from fastapi import Request, Response, status
@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse
 
 try:
     import redis.asyncio as redis
+
     REDIS_AVAILABLE = True
 except ImportError:
     REDIS_AVAILABLE = False
@@ -165,10 +166,7 @@ class RedisRateLimitMiddleware(BaseHTTPMiddleware):
             if current_count >= limit:
                 # Get oldest request to calculate retry_after
                 oldest = await client.zrange(key, 0, 0, withscores=True)
-                if oldest:
-                    retry_after = int(window - (current_time - oldest[0][1])) + 1
-                else:
-                    retry_after = window
+                retry_after = int(window - (current_time - oldest[0][1])) + 1 if oldest else window
 
                 return False, 0, retry_after
 
@@ -197,7 +195,9 @@ class RedisRateLimitMiddleware(BaseHTTPMiddleware):
         current_count = len(self._fallback_storage[key])
 
         if current_count >= limit:
-            oldest = min(self._fallback_storage[key]) if self._fallback_storage[key] else current_time
+            oldest = (
+                min(self._fallback_storage[key]) if self._fallback_storage[key] else current_time
+            )
             retry_after = int(window - (current_time - oldest)) + 1
             return False, 0, retry_after
 

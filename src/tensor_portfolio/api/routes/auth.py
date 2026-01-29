@@ -4,10 +4,11 @@ Authentication routes.
 Handles user registration, login, token refresh, and broker OAuth.
 """
 
+import json
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
-import json
 
+import redis.asyncio as redis
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -16,12 +17,11 @@ from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-import redis.asyncio as redis
 
-from tensor_portfolio.config import settings
 from tensor_portfolio.api.dependencies import get_db, get_redis
-from tensor_portfolio.data.models import User, BrokerConnection
-from tensor_portfolio.utils.encryption import encrypt_value, decrypt_value
+from tensor_portfolio.config import settings
+from tensor_portfolio.data.models import BrokerConnection, User
+from tensor_portfolio.utils.encryption import decrypt_value, encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -113,9 +113,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     if expires_delta:
         expire = datetime.utcnow() + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(
-            minutes=settings.jwt.access_token_expire_minutes
-        )
+        expire = datetime.utcnow() + timedelta(minutes=settings.jwt.access_token_expire_minutes)
 
     to_encode.update({"exp": expire, "type": "access"})
 
@@ -156,7 +154,6 @@ async def get_current_user(
     )
 
     user_id = None
-    email = None
 
     try:
         payload = jwt.decode(
@@ -167,7 +164,7 @@ async def get_current_user(
 
         user_id = payload.get("sub")
         token_type: str = payload.get("type")
-        email = payload.get("email")
+        payload.get("email")
 
         if user_id is None or token_type != "access":
             raise credentials_exception
@@ -178,9 +175,7 @@ async def get_current_user(
 
     # Fetch user from database to verify user exists and is active
     try:
-        result = await db.execute(
-            select(User).where(User.id == UUID(user_id))
-        )
+        result = await db.execute(select(User).where(User.id == UUID(user_id)))
         user = result.scalar_one_or_none()
 
         if user is None:
@@ -217,15 +212,12 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     Returns user info along with access and refresh tokens for immediate use.
     """
     # Check if email already exists
-    existing_result = await db.execute(
-        select(User).where(User.email == user.email)
-    )
+    existing_result = await db.execute(select(User).where(User.email == user.email))
     existing = existing_result.scalar_one_or_none()
 
     if existing:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already registered"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered"
         )
 
     # Hash password
@@ -277,9 +269,7 @@ async def login(
     Returns JWT access and refresh tokens.
     """
     # Authenticate user from database
-    result = await db.execute(
-        select(User).where(User.email == form_data.username)
-    )
+    result = await db.execute(select(User).where(User.email == form_data.username))
     user = result.scalar_one_or_none()
 
     if not user or not verify_password(form_data.password, user.hashed_password):
@@ -367,11 +357,13 @@ async def connect_broker(
     state = secrets.token_urlsafe(32)
 
     # Store state in Redis with user ID and broker for callback validation (10 min expiry)
-    state_data = json.dumps({
-        "user_id": current_user["user_id"],
-        "broker": request.broker,
-        "redirect_url": request.redirect_url,
-    })
+    state_data = json.dumps(
+        {
+            "user_id": current_user["user_id"],
+            "broker": request.broker,
+            "redirect_url": request.redirect_url,
+        }
+    )
     await redis_client.setex(f"oauth_state:{state}", 600, state_data)
 
     # Generate authorization URL based on broker
@@ -381,10 +373,7 @@ async def connect_broker(
     if broker == "zerodha":
         # Kite Connect OAuth URL
         api_key = settings.brokers.zerodha_api_key
-        auth_url = (
-            f"https://kite.zerodha.com/connect/login"
-            f"?v=3&api_key={api_key}"
-        )
+        auth_url = f"https://kite.zerodha.com/connect/login" f"?v=3&api_key={api_key}"
     elif broker == "upstox":
         # Upstox OAuth URL
         client_id = settings.brokers.upstox_client_id
@@ -501,6 +490,7 @@ async def broker_callback(
     # If redirect_url was provided, redirect user back to app
     if redirect_url:
         from fastapi.responses import RedirectResponse
+
         return RedirectResponse(url=f"{redirect_url}?broker={broker_name}&status=connected")
 
     return {"status": "connected", "broker": broker_name, "broker_user_id": auth_token.user_id}
@@ -577,9 +567,7 @@ async def get_current_user_info(
     Get current user information.
     """
     # Fetch full user from database
-    result = await db.execute(
-        select(User).where(User.id == UUID(current_user["user_id"]))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -607,9 +595,7 @@ async def get_user_profile(
     Get current user's full profile including phone and PAN.
     """
     # Fetch full user from database
-    result = await db.execute(
-        select(User).where(User.id == UUID(current_user["user_id"]))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -658,9 +644,7 @@ async def update_user_profile(
     Update current user's profile.
     """
     # Fetch user from database
-    result = await db.execute(
-        select(User).where(User.id == UUID(current_user["user_id"]))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -734,6 +718,7 @@ async def update_user_profile(
 
 class TwoFactorSetupResponse(BaseModel):
     """Response for 2FA setup initiation."""
+
     secret: str
     qr_code_url: str
     backup_codes: list[str]
@@ -741,11 +726,13 @@ class TwoFactorSetupResponse(BaseModel):
 
 class TwoFactorVerifyRequest(BaseModel):
     """Request to verify 2FA code."""
+
     code: str
 
 
 class TwoFactorVerifyResponse(BaseModel):
     """Response for 2FA verification."""
+
     verified: bool
     message: str
 
@@ -756,18 +743,20 @@ async def setup_two_factor(current_user: dict = Depends(get_current_user)):
     Initialize 2FA setup for the current user.
     Returns a secret key and QR code URL for authenticator apps.
     """
-    import secrets
     import base64
+    import secrets
 
     # Generate a mock secret (in production, use pyotp)
-    secret = base64.b32encode(secrets.token_bytes(20)).decode('utf-8')
+    secret = base64.b32encode(secrets.token_bytes(20)).decode("utf-8")
 
     # Generate mock backup codes
     backup_codes = [f"{secrets.randbelow(1000000):06d}" for _ in range(8)]
 
     # Generate QR code URL (otpauth format)
     user_email = current_user.get("email", "user@example.com")
-    qr_code_url = f"otpauth://totp/TensorPortfolio:{user_email}?secret={secret}&issuer=TensorPortfolio"
+    qr_code_url = (
+        f"otpauth://totp/TensorPortfolio:{user_email}?secret={secret}&issuer=TensorPortfolio"
+    )
 
     logger.info("2fa_setup_initiated", user_id=current_user.get("sub"))
 
@@ -802,6 +791,7 @@ async def verify_two_factor(
 
 class TwoFactorStatusResponse(BaseModel):
     """Response for 2FA status check."""
+
     enabled: bool
 
 
@@ -814,15 +804,13 @@ async def get_two_factor_status(
     Get current 2FA status for the user.
     """
     # Fetch user from database to check 2FA status
-    result = await db.execute(
-        select(User).where(User.id == UUID(current_user["user_id"]))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
     user = result.scalar_one_or_none()
 
     # Check if user has 2FA enabled (assuming there's a field for this)
     # For now, return false as 2FA is not fully implemented in the data model
     enabled = False
-    if user and hasattr(user, 'two_factor_enabled'):
+    if user and hasattr(user, "two_factor_enabled"):
         enabled = user.two_factor_enabled or False
 
     logger.info("2fa_status_checked", user_id=current_user.get("user_id"), enabled=enabled)
@@ -845,12 +833,14 @@ async def disable_two_factor(current_user: dict = Depends(get_current_user)):
 
 class GoogleAuthResponse(BaseModel):
     """Response for Google OAuth initiation."""
+
     auth_url: str
     state: str
 
 
 class GoogleCallbackRequest(BaseModel):
     """Request for Google OAuth callback (for frontend-initiated flow)."""
+
     code: str
     state: str | None = None
 
@@ -878,9 +868,11 @@ async def google_login(
     state = secrets.token_urlsafe(32)
 
     # Store state in Redis (10 min expiry)
-    state_data = json.dumps({
-        "redirect_uri": redirect_uri or settings.google.redirect_uri,
-    })
+    state_data = json.dumps(
+        {
+            "redirect_uri": redirect_uri or settings.google.redirect_uri,
+        }
+    )
     await redis_client.setex(f"google_oauth_state:{state}", 600, state_data)
 
     # Build Google authorization URL
@@ -981,9 +973,7 @@ async def google_callback(
         )
 
     # Find or create user
-    result = await db.execute(
-        select(User).where(User.email == email)
-    )
+    result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
 
     if user:
@@ -1099,9 +1089,7 @@ async def google_token_exchange(
         )
 
     # Find or create user
-    result = await db.execute(
-        select(User).where(User.email == email)
-    )
+    result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
 
     if user:

@@ -14,10 +14,10 @@ Supported Operations:
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime, date
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
-from typing import Optional
+
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -93,11 +93,11 @@ class AuthToken:
     """Authentication token from broker."""
 
     access_token: str
-    refresh_token: Optional[str]
+    refresh_token: str | None
     broker: BrokerType
     user_id: str
-    user_name: Optional[str]
-    email: Optional[str]
+    user_name: str | None
+    email: str | None
     expires_at: datetime
     scopes: list[str] = field(default_factory=list)
 
@@ -201,11 +201,11 @@ class Order:
     side: OrderSide
     quantity: int
     product: ProductType = ProductType.CNC
-    price: Optional[Decimal] = None  # For LIMIT orders
-    trigger_price: Optional[Decimal] = None  # For SL orders
+    price: Decimal | None = None  # For LIMIT orders
+    trigger_price: Decimal | None = None  # For SL orders
     validity: OrderValidity = OrderValidity.DAY
     disclosed_quantity: int = 0
-    tag: Optional[str] = None  # Custom tag for tracking
+    tag: str | None = None  # Custom tag for tracking
 
     def validate(self) -> list[str]:
         """Validate order parameters."""
@@ -254,11 +254,11 @@ class OrderResponse:
     quantity: int
     filled_quantity: int
     pending_quantity: int
-    average_price: Optional[Decimal]
+    average_price: Decimal | None
     placed_at: datetime
     updated_at: datetime
-    rejection_reason: Optional[str] = None
-    tag: Optional[str] = None
+    rejection_reason: str | None = None
+    tag: str | None = None
 
     @property
     def is_complete(self) -> bool:
@@ -308,9 +308,9 @@ class MarketQuote:
     timestamp: datetime
     change: Decimal
     change_percent: Decimal
-    upper_circuit: Optional[Decimal] = None
-    lower_circuit: Optional[Decimal] = None
-    oi: Optional[int] = None  # Open interest for F&O
+    upper_circuit: Decimal | None = None
+    lower_circuit: Decimal | None = None
+    oi: int | None = None  # Open interest for F&O
 
     @property
     def spread(self) -> Decimal:
@@ -435,7 +435,7 @@ class BrokerAdapter(ABC):
     def __init__(self, broker_type: BrokerType):
         """Initialize adapter."""
         self.broker_type = broker_type
-        self.auth_token: Optional[AuthToken] = None
+        self.auth_token: AuthToken | None = None
         self.logger = logger.bind(broker=broker_type.value)
 
     @property
@@ -544,10 +544,10 @@ class BrokerAdapter(ABC):
     async def modify_order(
         self,
         order_id: str,
-        quantity: Optional[int] = None,
-        price: Optional[Decimal] = None,
-        trigger_price: Optional[Decimal] = None,
-        order_type: Optional[OrderType] = None,
+        quantity: int | None = None,
+        price: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+        order_type: OrderType | None = None,
     ) -> OrderResponse:
         """
         Modify an open order.
@@ -604,7 +604,7 @@ class BrokerAdapter(ABC):
         pass
 
     @abstractmethod
-    async def get_trades(self, order_id: Optional[str] = None) -> list[dict]:
+    async def get_trades(self, order_id: str | None = None) -> list[dict]:
         """
         Get executed trades.
 
@@ -659,20 +659,22 @@ class BrokerAdapter(ABC):
             except Exception as e:
                 self.logger.error("order_failed", symbol=order.symbol, error=str(e))
                 # Create failed response
-                responses.append(OrderResponse(
-                    order_id="",
-                    status=OrderStatus.REJECTED,
-                    symbol=order.symbol,
-                    exchange=order.exchange,
-                    side=order.side,
-                    quantity=order.quantity,
-                    filled_quantity=0,
-                    pending_quantity=order.quantity,
-                    average_price=None,
-                    placed_at=datetime.now(),
-                    updated_at=datetime.now(),
-                    rejection_reason=str(e),
-                ))
+                responses.append(
+                    OrderResponse(
+                        order_id="",
+                        status=OrderStatus.REJECTED,
+                        symbol=order.symbol,
+                        exchange=order.exchange,
+                        side=order.side,
+                        quantity=order.quantity,
+                        filled_quantity=0,
+                        pending_quantity=order.quantity,
+                        average_price=None,
+                        placed_at=datetime.now(),
+                        updated_at=datetime.now(),
+                        rejection_reason=str(e),
+                    )
+                )
         return responses
 
     def calculate_transaction_cost(

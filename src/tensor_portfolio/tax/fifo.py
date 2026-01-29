@@ -7,13 +7,12 @@ computing capital gains on security sales.
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 import structlog
 
-from tensor_portfolio.tax.lot_tracker import TaxLot, TaxEvent, LotSource
+from tensor_portfolio.tax.lot_tracker import LotSource, TaxEvent, TaxLot
 
 logger = structlog.get_logger(__name__)
 
@@ -32,8 +31,8 @@ class FIFOMatch:
     gain_loss: Decimal
     holding_period_days: int
     is_ltcg: bool
-    grandfathered_cost: Optional[Decimal] = None
-    jan_31_2018_fmv: Optional[Decimal] = None
+    grandfathered_cost: Decimal | None = None
+    jan_31_2018_fmv: Decimal | None = None
 
     @property
     def gain_loss_per_unit(self) -> Decimal:
@@ -321,6 +320,7 @@ class FIFOEngine:
         """
         # Create copies to avoid modifying originals
         import copy
+
         lot_copies = [copy.deepcopy(lot) for lot in lots]
 
         return self.process_sale(
@@ -356,6 +356,7 @@ class FIFOEngine:
         Returns:
             List of (lot, quantity) tuples showing optimal selection
         """
+
         # Sort by tax efficiency
         def tax_efficiency_key(lot: TaxLot) -> tuple:
             is_ltcg = lot.is_ltcg_eligible(sale_date)
@@ -492,17 +493,19 @@ class FIFOEngine:
 
             days_to_ltcg = lot.days_to_ltcg(sale_date)
 
-            result.append({
-                "fifo_position": i + 1,
-                "lot_id": str(lot.id),
-                "purchase_date": lot.purchase_date.isoformat(),
-                "remaining_quantity": str(lot.remaining_quantity),
-                "cost_per_unit": str(lot.cost_per_unit),
-                "holding_days": lot.holding_period_days(sale_date),
-                "is_ltcg_eligible": lot.is_ltcg_eligible(sale_date),
-                "days_to_ltcg": days_to_ltcg,
-                "is_bonus": lot.source == LotSource.BONUS,
-                "has_grandfathering": lot.fmv_grandfathering is not None,
-            })
+            result.append(
+                {
+                    "fifo_position": i + 1,
+                    "lot_id": str(lot.id),
+                    "purchase_date": lot.purchase_date.isoformat(),
+                    "remaining_quantity": str(lot.remaining_quantity),
+                    "cost_per_unit": str(lot.cost_per_unit),
+                    "holding_days": lot.holding_period_days(sale_date),
+                    "is_ltcg_eligible": lot.is_ltcg_eligible(sale_date),
+                    "days_to_ltcg": days_to_ltcg,
+                    "is_bonus": lot.source == LotSource.BONUS,
+                    "has_grandfathering": lot.fmv_grandfathering is not None,
+                }
+            )
 
         return result

@@ -5,26 +5,22 @@ Handles tax lot tracking, STCG/LTCG calculations, tax-loss harvesting,
 and Schedule CG report generation.
 """
 
+import contextlib
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import select, and_
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import (
-    Portfolio,
-    TaxLot as TaxLotModel,
-    Trade as TradeModel,
-    Security,
-    Price,
-)
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.data.models import Portfolio, Price, Security
+from tensor_portfolio.data.models import TaxLot as TaxLotModel
+from tensor_portfolio.data.models import Trade as TradeModel
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -243,7 +239,9 @@ async def get_tax_lots(
                 holding_days=holding_days,
                 is_ltcg_eligible=is_ltcg_eligible,
                 days_to_ltcg=days_to_ltcg,
-                fmv_grandfathering=Decimal(str(tax_lot.fmv_jan_2018)) if tax_lot.fmv_jan_2018 else None,
+                fmv_grandfathering=(
+                    Decimal(str(tax_lot.fmv_jan_2018)) if tax_lot.fmv_jan_2018 else None
+                ),
                 effective_cost=effective_cost,
             )
         )
@@ -395,7 +393,6 @@ async def get_harvest_opportunities(
         # Determine tax type and savings rate
         holding_days = (today - tax_lot.purchase_date).days
         is_stcg = holding_days < LTCG_HOLDING_DAYS
-        tax_rate = STCG_RATE if is_stcg else LTCG_RATE
 
         # Calculate potential tax savings
         # STCL can offset STCG (15%) and LTCG (10%), use higher rate
@@ -473,7 +470,7 @@ async def get_tax_liability(
     realized_stcg = Decimal("0")
     realized_ltcg = Decimal("0")
 
-    for trade, security in trades_with_securities:
+    for trade, _security in trades_with_securities:
         # Get the realized gain from the trade record
         gain = trade.realized_gain if trade.realized_gain else Decimal("0")
         tax_type = trade.tax_type if trade.tax_type else "stcg"
@@ -623,12 +620,12 @@ async def download_schedule_cg(
         "assessment_year": f"{fy_start_year + 1}-{str(fy_start_year + 2)[2:]}",
         "part_a_stcg": {
             "section_111a": [],  # Equity with STT @ 15%
-            "other_stcg": [],    # Other STCG @ slab rate
+            "other_stcg": [],  # Other STCG @ slab rate
             "total_stcg": Decimal("0"),
         },
         "part_b_ltcg": {
             "section_112a": [],  # Equity with STT @ 10%
-            "other_ltcg": [],    # Other LTCG @ 20%
+            "other_ltcg": [],  # Other LTCG @ 20%
             "total_ltcg": Decimal("0"),
             "exemption_claimed": Decimal("0"),
             "taxable_ltcg": Decimal("0"),
@@ -692,11 +689,13 @@ async def download_schedule_cg(
 
 class HarvestRequest(BaseModel):
     """Request to harvest a specific lot."""
+
     replacement_symbol: str | None = None
 
 
 class HarvestResult(BaseModel):
     """Result of a harvest operation."""
+
     lot_id: str
     symbol: str
     quantity: Decimal
@@ -710,12 +709,14 @@ class HarvestResult(BaseModel):
 
 class HarvestAllRequest(BaseModel):
     """Request to harvest all opportunities."""
+
     lot_ids: list[str] | None = None  # If None, harvest all
     include_replacements: bool = True
 
 
 class HarvestAllResult(BaseModel):
     """Result of harvesting all opportunities."""
+
     harvested_count: int
     total_realized_loss: Decimal
     total_tax_savings: Decimal
@@ -803,7 +804,8 @@ async def execute_harvest(
     tax_savings = abs(realized_loss) * tax_rate
 
     # Create sell trade record
-    from tensor_portfolio.data.models import TradeType, OrderType
+    from tensor_portfolio.data.models import OrderType, TradeType
+
     sell_trade = TradeModel(
         portfolio_id=portfolio.id,
         security_id=security.id,
@@ -884,13 +886,10 @@ async def execute_harvest_all(
     if request and request.lot_ids:
         lot_uuids = []
         for lid in request.lot_ids:
-            try:
+            with contextlib.suppress(ValueError):
                 lot_uuids.append(UUID(lid))
-            except ValueError:
-                pass
         lots_with_securities = [
-            (lot, sec) for lot, sec in lots_with_securities
-            if lot.id in lot_uuids
+            (lot, sec) for lot, sec in lots_with_securities if lot.id in lot_uuids
         ]
 
     include_replacements = request.include_replacements if request else True
@@ -900,7 +899,7 @@ async def execute_harvest_all(
     total_loss = Decimal("0")
     total_savings = Decimal("0")
 
-    from tensor_portfolio.data.models import TradeType, OrderType
+    from tensor_portfolio.data.models import OrderType, TradeType
 
     for tax_lot, security in lots_with_securities:
         # Get current price
@@ -1038,18 +1037,20 @@ async def get_ltcg_transitions(
         else:
             potential_savings = Decimal("0")
 
-        transitions.append({
-            "lot_id": str(tax_lot.id),
-            "symbol": security.symbol,
-            "security_name": security.name,
-            "purchase_date": tax_lot.purchase_date.isoformat(),
-            "ltcg_eligible_date": ltcg_date.isoformat(),
-            "days_to_ltcg": days_to_ltcg,
-            "quantity": float(remaining_qty),
-            "current_value": float(current_value),
-            "unrealized_gain": float(unrealized_gain),
-            "potential_tax_savings": float(potential_savings) if potential_savings > 0 else 0,
-        })
+        transitions.append(
+            {
+                "lot_id": str(tax_lot.id),
+                "symbol": security.symbol,
+                "security_name": security.name,
+                "purchase_date": tax_lot.purchase_date.isoformat(),
+                "ltcg_eligible_date": ltcg_date.isoformat(),
+                "days_to_ltcg": days_to_ltcg,
+                "quantity": float(remaining_qty),
+                "current_value": float(current_value),
+                "unrealized_gain": float(unrealized_gain),
+                "potential_tax_savings": float(potential_savings) if potential_savings > 0 else 0,
+            }
+        )
 
     # Sort by days to LTCG (soonest first)
     transitions.sort(key=lambda x: x["days_to_ltcg"])

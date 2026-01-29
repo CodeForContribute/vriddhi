@@ -10,7 +10,7 @@ Implements OWASP security best practices including:
 - Permissions-Policy
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -51,18 +51,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # Allow API origins for connect-src
         allowed_origins = " ".join(settings.security.allowed_origins)
 
-        return "; ".join([
-            "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval'",  # Required for some charting libraries
-            "style-src 'self' 'unsafe-inline'",
-            "img-src 'self' data: https:",
-            "font-src 'self' data:",
-            f"connect-src 'self' {allowed_origins} wss:",
-            "frame-ancestors 'self'",
-            "form-action 'self'",
-            "base-uri 'self'",
-            "object-src 'none'",
-        ])
+        return "; ".join(
+            [
+                "default-src 'self'",
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval'",  # Required for some charting libraries
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' data: https:",
+                "font-src 'self' data:",
+                f"connect-src 'self' {allowed_origins} wss:",
+                "frame-ancestors 'self'",
+                "form-action 'self'",
+                "base-uri 'self'",
+                "object-src 'none'",
+            ]
+        )
 
     def _build_hsts_header(self) -> str:
         """Build the HSTS header value."""

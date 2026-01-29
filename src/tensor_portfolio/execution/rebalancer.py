@@ -14,19 +14,17 @@ Supports tax-aware rebalancing to minimize tax drag.
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP, ROUND_DOWN
+from decimal import Decimal
 from enum import Enum
-from typing import Optional
 
-import numpy as np
 import structlog
 
 from tensor_portfolio.execution.brokers.base import (
+    Exchange,
     Holding,
     Order,
-    OrderType,
     OrderSide,
-    Exchange,
+    OrderType,
     ProductType,
     TransactionCost,
 )
@@ -59,8 +57,8 @@ class Trade:
     target_weight: Decimal
     weight_change: Decimal
     transaction_cost: TransactionCost
-    tax_impact: Optional[Decimal] = None
-    is_ltcg: Optional[bool] = None
+    tax_impact: Decimal | None = None
+    is_ltcg: bool | None = None
     priority: int = 0  # Higher = execute first
     notes: list[str] = field(default_factory=list)
 
@@ -194,10 +192,7 @@ class ExecutionPlan:
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
         return {
-            "phases": [
-                [t.to_dict() for t in phase]
-                for phase in self.phases
-            ],
+            "phases": [[t.to_dict() for t in phase] for phase in self.phases],
             "total_phases": self.total_phases,
             "estimated_duration_minutes": self.estimated_duration_minutes,
             "sell_first": self.sell_first,
@@ -232,8 +227,8 @@ class Rebalancer:
 
     def __init__(
         self,
-        constraints: Optional[RebalanceConstraints] = None,
-        lot_sizes: Optional[dict[str, int]] = None,
+        constraints: RebalanceConstraints | None = None,
+        lot_sizes: dict[str, int] | None = None,
     ):
         """
         Initialize rebalancer.
@@ -252,8 +247,8 @@ class Rebalancer:
         target_weights: dict[str, Decimal],
         current_prices: dict[str, Decimal],
         available_cash: Decimal = Decimal("0"),
-        portfolio_value: Optional[Decimal] = None,
-        holding_dates: Optional[dict[str, date]] = None,
+        portfolio_value: Decimal | None = None,
+        holding_dates: dict[str, date] | None = None,
     ) -> RebalancePlan:
         """
         Generate rebalancing trades.
@@ -273,8 +268,7 @@ class Rebalancer:
 
         # Calculate portfolio value
         holdings_value = sum(
-            h.quantity * current_prices.get(h.symbol, h.last_price)
-            for h in holdings
+            h.quantity * current_prices.get(h.symbol, h.last_price) for h in holdings
         )
 
         if portfolio_value is None:
@@ -294,7 +288,7 @@ class Rebalancer:
             holdings_map[h.symbol] = h
 
         # Add cash weight
-        cash_weight = available_cash / portfolio_value
+        available_cash / portfolio_value
 
         # Generate trades
         trades = []
@@ -383,13 +377,23 @@ class Rebalancer:
 
             trade = Trade(
                 symbol=symbol,
-                exchange=holdings_map.get(symbol, Holding(
-                    symbol=symbol, isin="", exchange=Exchange.NSE,
-                    quantity=0, average_price=Decimal("0"), last_price=price,
-                    pnl=Decimal("0"), pnl_percent=Decimal("0"),
-                    day_change=Decimal("0"), day_change_percent=Decimal("0"),
-                    invested_value=Decimal("0"), current_value=Decimal("0"),
-                )).exchange,
+                exchange=holdings_map.get(
+                    symbol,
+                    Holding(
+                        symbol=symbol,
+                        isin="",
+                        exchange=Exchange.NSE,
+                        quantity=0,
+                        average_price=Decimal("0"),
+                        last_price=price,
+                        pnl=Decimal("0"),
+                        pnl_percent=Decimal("0"),
+                        day_change=Decimal("0"),
+                        day_change_percent=Decimal("0"),
+                        invested_value=Decimal("0"),
+                        current_value=Decimal("0"),
+                    ),
+                ).exchange,
                 side=side,
                 quantity=trade_quantity,
                 price=price,
@@ -409,10 +413,8 @@ class Rebalancer:
         if len(trades) > self.constraints.max_trades:
             # Sort by absolute weight change and take top N
             trades.sort(key=lambda t: abs(t.weight_change), reverse=True)
-            trades = trades[:self.constraints.max_trades]
-            warnings.append(
-                f"Trade count limited to {self.constraints.max_trades}"
-            )
+            trades = trades[: self.constraints.max_trades]
+            warnings.append(f"Trade count limited to {self.constraints.max_trades}")
 
         # Calculate totals
         total_buy = sum(t.value for t in trades if t.side == OrderSide.BUY)
@@ -427,9 +429,13 @@ class Rebalancer:
         post_weights = current_weights.copy()
         for trade in trades:
             if trade.side == OrderSide.BUY:
-                post_weights[trade.symbol] = post_weights.get(trade.symbol, Decimal("0")) + trade.value / portfolio_value
+                post_weights[trade.symbol] = (
+                    post_weights.get(trade.symbol, Decimal("0")) + trade.value / portfolio_value
+                )
             else:
-                post_weights[trade.symbol] = post_weights.get(trade.symbol, Decimal("0")) - trade.value / portfolio_value
+                post_weights[trade.symbol] = (
+                    post_weights.get(trade.symbol, Decimal("0")) - trade.value / portfolio_value
+                )
 
         return RebalancePlan(
             trades=trades,
@@ -582,7 +588,7 @@ class Rebalancer:
         holdings: list[Holding],
         current_prices: dict[str, Decimal],
         prefer_ltcg: bool = True,
-        holding_dates: Optional[dict[str, date]] = None,
+        holding_dates: dict[str, date] | None = None,
     ) -> list[Trade]:
         """
         Generate trades for withdrawal.

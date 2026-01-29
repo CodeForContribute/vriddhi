@@ -5,26 +5,19 @@ Tests the FastAPI routes with a test database and mocked dependencies.
 Uses pytest-asyncio for async test support.
 """
 
-import pytest
-import pytest_asyncio
-from datetime import date, datetime, timedelta
-from decimal import Decimal
-from unittest.mock import Mock, patch, AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
-import io
 
-from fastapi import FastAPI
+import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.main import app, create_app
-from tensor_portfolio.data.models import User, Portfolio, Security, Holding, Price
-
+from tensor_portfolio.api.main import app
 
 # =============================================================================
 # Health Check Tests
 # =============================================================================
+
 
 class TestHealthEndpoints:
     """Test health check endpoints."""
@@ -62,8 +55,10 @@ class TestHealthEndpoints:
         mock_conn.__aexit__ = AsyncMock(return_value=None)
         mock_engine.connect = MagicMock(return_value=mock_conn)
 
-        with patch.object(dependencies, 'get_engine', return_value=mock_engine), \
-             patch.object(dependencies, 'get_redis', AsyncMock(return_value=mock_redis)):
+        with (
+            patch.object(dependencies, "get_engine", return_value=mock_engine),
+            patch.object(dependencies, "get_redis", AsyncMock(return_value=mock_redis)),
+        ):
 
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -80,6 +75,7 @@ class TestHealthEndpoints:
 # Authentication Tests
 # =============================================================================
 
+
 class TestAuthEndpoints:
     """Test authentication endpoints."""
 
@@ -91,10 +87,9 @@ class TestAuthEndpoints:
 
     def test_register_user_missing_password(self, client: TestClient):
         """Test registration without password fails."""
-        response = client.post("/api/v1/auth/register", json={
-            "email": "test@example.com",
-            "name": "Test User"
-        })
+        response = client.post(
+            "/api/v1/auth/register", json={"email": "test@example.com", "name": "Test User"}
+        )
         assert response.status_code == 422
 
     def test_login_validation_error(self, client: TestClient):
@@ -104,10 +99,9 @@ class TestAuthEndpoints:
 
     def test_login_invalid_credentials_format(self, client: TestClient):
         """Test login with missing credentials."""
-        response = client.post("/api/v1/auth/login", json={
-            "email": "notanemail",
-            "password": "short"
-        })
+        response = client.post(
+            "/api/v1/auth/login", json={"email": "notanemail", "password": "short"}
+        )
         # Either validation error or auth error
         assert response.status_code in [401, 422]
 
@@ -120,8 +114,7 @@ class TestAuthEndpoints:
     def test_protected_endpoint_with_invalid_token(self, client: TestClient):
         """Test accessing protected endpoint with invalid token."""
         response = client.get(
-            "/api/v1/portfolio/",
-            headers={"Authorization": "Bearer invalid-token"}
+            "/api/v1/portfolio/", headers={"Authorization": "Bearer invalid-token"}
         )
         assert response.status_code in [401, 403]
 
@@ -130,25 +123,21 @@ class TestAuthEndpoints:
 # Portfolio Endpoint Tests
 # =============================================================================
 
+
 class TestPortfolioEndpoints:
     """Test portfolio management endpoints."""
 
     def test_create_portfolio_without_auth(self, client: TestClient):
         """Test portfolio creation requires authentication."""
         response = client.post(
-            "/api/v1/portfolio/",
-            json={"name": "Test Portfolio", "description": "Test"}
+            "/api/v1/portfolio/", json={"name": "Test Portfolio", "description": "Test"}
         )
         assert response.status_code in [401, 403]
 
     def test_create_portfolio_validation(self, client: TestClient, auth_headers: dict):
         """Test portfolio creation validation."""
         # Empty request should fail
-        response = client.post(
-            "/api/v1/portfolio/",
-            json={},
-            headers=auth_headers
-        )
+        response = client.post("/api/v1/portfolio/", json={}, headers=auth_headers)
         # Either validation error or auth error (if token not valid)
         assert response.status_code in [401, 422]
 
@@ -160,10 +149,7 @@ class TestPortfolioEndpoints:
     def test_get_nonexistent_portfolio(self, client: TestClient, auth_headers: dict):
         """Test getting a portfolio that doesn't exist."""
         fake_id = str(uuid4())
-        response = client.get(
-            f"/api/v1/portfolio/{fake_id}",
-            headers=auth_headers
-        )
+        response = client.get(f"/api/v1/portfolio/{fake_id}", headers=auth_headers)
         # Either not found or auth error
         assert response.status_code in [401, 404]
 
@@ -173,7 +159,7 @@ class TestPortfolioEndpoints:
         response = client.post(
             f"/api/v1/portfolio/{fake_portfolio_id}/holdings",
             json={"invalid": "data"},
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Either validation error, not found, or auth error
         assert response.status_code in [401, 404, 422]
@@ -183,27 +169,20 @@ class TestPortfolioEndpoints:
 # Optimization Endpoint Tests
 # =============================================================================
 
+
 class TestOptimizationEndpoints:
     """Test optimization endpoints."""
 
     def test_start_optimization_without_auth(self, client: TestClient):
         """Test starting optimization requires authentication."""
         response = client.post(
-            "/api/v1/optimize/",
-            json={
-                "portfolio_id": str(uuid4()),
-                "method": "tensor_network"
-            }
+            "/api/v1/optimize/", json={"portfolio_id": str(uuid4()), "method": "tensor_network"}
         )
         assert response.status_code in [401, 403]
 
     def test_start_optimization_validation(self, client: TestClient, auth_headers: dict):
         """Test optimization request validation."""
-        response = client.post(
-            "/api/v1/optimize/",
-            json={},
-            headers=auth_headers
-        )
+        response = client.post("/api/v1/optimize/", json={}, headers=auth_headers)
         # Should fail validation or auth
         assert response.status_code in [401, 422]
 
@@ -213,11 +192,9 @@ class TestOptimizationEndpoints:
             "/api/v1/optimize/",
             json={
                 "portfolio_id": str(uuid4()),
-                "constraints": {
-                    "max_weight": -0.10  # Invalid negative
-                }
+                "constraints": {"max_weight": -0.10},  # Invalid negative
             },
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Either validation error or auth error
         assert response.status_code in [401, 422]
@@ -232,6 +209,7 @@ class TestOptimizationEndpoints:
 # Risk Analytics Tests
 # =============================================================================
 
+
 class TestRiskEndpoints:
     """Test risk analysis endpoints."""
 
@@ -242,19 +220,14 @@ class TestRiskEndpoints:
 
     def test_get_market_regime(self, client: TestClient, auth_headers: dict):
         """Test market regime endpoint."""
-        response = client.get(
-            "/api/v1/risk/regime",
-            headers=auth_headers
-        )
+        response = client.get("/api/v1/risk/regime", headers=auth_headers)
         # Either success, auth error, or service unavailable
         assert response.status_code in [200, 401, 503]
 
     def test_stress_test_validation(self, client: TestClient, auth_headers: dict):
         """Test stress test endpoint validation."""
         response = client.post(
-            f"/api/v1/risk/portfolio/{str(uuid4())}/stress-test",
-            json={},
-            headers=auth_headers
+            f"/api/v1/risk/portfolio/{str(uuid4())}/stress-test", json={}, headers=auth_headers
         )
         # Either validation, not found, or auth error
         assert response.status_code in [401, 404, 422]
@@ -263,6 +236,7 @@ class TestRiskEndpoints:
 # =============================================================================
 # Tax Endpoint Tests
 # =============================================================================
+
 
 class TestTaxEndpoints:
     """Test tax calculation endpoints."""
@@ -287,15 +261,13 @@ class TestTaxEndpoints:
 # Sync Service Tests
 # =============================================================================
 
+
 class TestSyncEndpoints:
     """Test sync service endpoints."""
 
     def test_trigger_sync_without_auth(self, client: TestClient):
         """Test triggering sync requires auth."""
-        response = client.post(
-            f"/api/v1/sync/portfolio/{str(uuid4())}",
-            json={"sync_type": "full"}
-        )
+        response = client.post(f"/api/v1/sync/portfolio/{str(uuid4())}", json={"sync_type": "full"})
         assert response.status_code in [401, 403]
 
     def test_get_sync_status_without_auth(self, client: TestClient):
@@ -313,14 +285,14 @@ class TestSyncEndpoints:
 # Import Service Tests
 # =============================================================================
 
+
 class TestImportEndpoints:
     """Test import service endpoints."""
 
     def test_upload_without_auth(self, client: TestClient):
         """Test file upload requires auth."""
         response = client.post(
-            "/api/v1/import/upload",
-            files={"file": ("test.csv", b"dummy content", "text/csv")}
+            "/api/v1/import/upload", files={"file": ("test.csv", b"dummy content", "text/csv")}
         )
         assert response.status_code in [401, 403]
 
@@ -329,7 +301,7 @@ class TestImportEndpoints:
         response = client.post(
             "/api/v1/import/upload",
             files={"file": ("test.exe", b"dummy content", "application/octet-stream")},
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Either validation error or auth error
         assert response.status_code in [400, 401, 415, 422]
@@ -339,7 +311,7 @@ class TestImportEndpoints:
         response = client.post(
             "/api/v1/import/upload",
             files={"file": ("test.csv", b"", "text/csv")},
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Either validation error, bad request, or auth error
         assert response.status_code in [400, 401, 422]
@@ -349,6 +321,7 @@ class TestImportEndpoints:
 # Mobile Endpoint Tests
 # =============================================================================
 
+
 class TestMobileEndpoints:
     """Test mobile-specific endpoints."""
 
@@ -356,11 +329,7 @@ class TestMobileEndpoints:
         """Test device registration requires auth."""
         response = client.post(
             "/api/v1/mobile/device/register",
-            json={
-                "device_token": "test-token",
-                "platform": "ios",
-                "device_id": "test-device-123"
-            }
+            json={"device_token": "test-token", "platform": "ios", "device_id": "test-device-123"},
         )
         assert response.status_code in [401, 403]
 
@@ -374,9 +343,9 @@ class TestMobileEndpoints:
                 "platform": "android",
                 "device_id": "test-device-uuid",
                 "app_version": "1.0.0",
-                "os_version": "14"
+                "os_version": "14",
             },
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Should succeed, fail auth, or fail due to missing DB table in test env
         assert response.status_code in [200, 201, 401, 500]
@@ -391,9 +360,9 @@ class TestMobileEndpoints:
             json={
                 "device_token": "test-token",
                 "platform": "invalid_platform",
-                "device_id": "test-device-123"
+                "device_id": "test-device-123",
             },
-            headers=auth_headers
+            headers=auth_headers,
         )
         # Should fail validation or auth
         assert response.status_code in [400, 401, 422]
@@ -405,10 +374,7 @@ class TestMobileEndpoints:
 
     def test_kyc_status_response_format(self, client: TestClient, auth_headers: dict):
         """Test KYC status returns proper format."""
-        response = client.get(
-            "/api/v1/mobile/kyc/status",
-            headers=auth_headers
-        )
+        response = client.get("/api/v1/mobile/kyc/status", headers=auth_headers)
         # Should succeed or fail auth
         assert response.status_code in [200, 401, 500]
         if response.status_code == 200:
@@ -418,11 +384,7 @@ class TestMobileEndpoints:
 
     def test_trade_preview_validation(self, client: TestClient, auth_headers: dict):
         """Test trade preview validation."""
-        response = client.post(
-            "/api/v1/mobile/trade/preview",
-            json={},
-            headers=auth_headers
-        )
+        response = client.post("/api/v1/mobile/trade/preview", json={}, headers=auth_headers)
         # Either validation error or auth error
         assert response.status_code in [401, 422]
 
@@ -434,7 +396,7 @@ class TestMobileEndpoints:
                 "symbol": "RELIANCE",
                 # Missing quantity, side, etc.
             },
-            headers=auth_headers
+            headers=auth_headers,
         )
         assert response.status_code in [401, 422]
 
@@ -442,42 +404,37 @@ class TestMobileEndpoints:
         """Test trade preview with all required fields."""
         response = client.post(
             "/api/v1/mobile/trade/preview",
-            json={
-                "symbol": "RELIANCE",
-                "quantity": 10,
-                "side": "buy",
-                "order_type": "market"
-            },
-            headers=auth_headers
+            json={"symbol": "RELIANCE", "quantity": 10, "side": "buy", "order_type": "market"},
+            headers=auth_headers,
         )
         # May fail with 400 if broker/portfolio not set up, or auth error
         assert response.status_code in [200, 400, 401, 404, 422]
         if response.status_code == 200:
             data = response.json()
             # Verify charges breakdown is present
-            assert any(key in data for key in [
-                "total_charges", "charges", "estimated_total",
-                "brokerage", "stt", "exchange_charges"
-            ])
+            assert any(
+                key in data
+                for key in [
+                    "total_charges",
+                    "charges",
+                    "estimated_total",
+                    "brokerage",
+                    "stt",
+                    "exchange_charges",
+                ]
+            )
 
     def test_trade_execute_without_auth(self, client: TestClient):
         """Test trade execution requires auth."""
         response = client.post(
             "/api/v1/mobile/trade/execute",
-            json={
-                "symbol": "RELIANCE",
-                "quantity": 10,
-                "side": "buy"
-            }
+            json={"symbol": "RELIANCE", "quantity": 10, "side": "buy"},
         )
         assert response.status_code in [401, 403]
 
     def test_market_quote_endpoint(self, client: TestClient, auth_headers: dict):
         """Test market quote endpoint."""
-        response = client.get(
-            "/api/v1/mobile/market/quote/RELIANCE",
-            headers=auth_headers
-        )
+        response = client.get("/api/v1/mobile/market/quote/RELIANCE", headers=auth_headers)
         # Should return quote or auth error
         assert response.status_code in [200, 401, 404, 503]
         if response.status_code == 200:
@@ -486,10 +443,7 @@ class TestMobileEndpoints:
 
     def test_market_regime_endpoint(self, client: TestClient, auth_headers: dict):
         """Test market regime endpoint."""
-        response = client.get(
-            "/api/v1/mobile/market/regime",
-            headers=auth_headers
-        )
+        response = client.get("/api/v1/mobile/market/regime", headers=auth_headers)
         assert response.status_code in [200, 401, 503]
         if response.status_code == 200:
             data = response.json()
@@ -500,7 +454,7 @@ class TestMobileEndpoints:
         response = client.get(
             "/api/v1/mobile/trade/history",
             params={"page": 1, "page_size": 10},
-            headers=auth_headers
+            headers=auth_headers,
         )
         assert response.status_code in [200, 401]
         if response.status_code == 200:
@@ -512,22 +466,20 @@ class TestMobileEndpoints:
         """Test mobile portfolio summary endpoint."""
         fake_portfolio_id = str(uuid4())
         response = client.get(
-            f"/api/v1/mobile/portfolio/{fake_portfolio_id}/summary",
-            headers=auth_headers
+            f"/api/v1/mobile/portfolio/{fake_portfolio_id}/summary", headers=auth_headers
         )
         # Should return summary or not found
         assert response.status_code in [200, 401, 404]
         if response.status_code == 200:
             data = response.json()
             # Verify summary fields
-            assert any(key in data for key in [
-                "total_value", "total_pnl", "holdings_count"
-            ])
+            assert any(key in data for key in ["total_value", "total_pnl", "holdings_count"])
 
 
 # =============================================================================
 # Broker Integration Tests
 # =============================================================================
+
 
 class TestBrokerEndpoints:
     """Test broker integration endpoints."""
@@ -540,9 +492,7 @@ class TestBrokerEndpoints:
     def test_initiate_broker_connect_validation(self, client: TestClient, auth_headers: dict):
         """Test broker connect initiation validation."""
         response = client.post(
-            "/api/v1/broker/connect",
-            json={"broker": "invalid_broker"},
-            headers=auth_headers
+            "/api/v1/broker/connect", json={"broker": "invalid_broker"}, headers=auth_headers
         )
         # Either validation error, bad request, or auth error
         assert response.status_code in [400, 401, 404, 422]
@@ -551,6 +501,7 @@ class TestBrokerEndpoints:
 # =============================================================================
 # Rate Limiting Tests
 # =============================================================================
+
 
 class TestRateLimiting:
     """Test rate limiting behavior."""
@@ -579,6 +530,7 @@ class TestRateLimiting:
 # Error Handling Tests
 # =============================================================================
 
+
 class TestErrorHandling:
     """Test API error handling."""
 
@@ -595,9 +547,7 @@ class TestErrorHandling:
     def test_validation_error_format(self, client: TestClient, auth_headers: dict):
         """Test validation error response format."""
         response = client.post(
-            "/api/v1/portfolio/",
-            json={"invalid_field_only": "value"},
-            headers=auth_headers
+            "/api/v1/portfolio/", json={"invalid_field_only": "value"}, headers=auth_headers
         )
         # Should be validation error or auth error
         if response.status_code == 422:
@@ -610,7 +560,7 @@ class TestErrorHandling:
         response = client.post(
             "/api/v1/portfolio/",
             content="not valid json",
-            headers={**auth_headers, "Content-Type": "application/json"}
+            headers={**auth_headers, "Content-Type": "application/json"},
         )
         assert response.status_code in [400, 422]
 
@@ -618,6 +568,7 @@ class TestErrorHandling:
 # =============================================================================
 # CORS Tests
 # =============================================================================
+
 
 class TestCORS:
     """Test CORS configuration."""
@@ -629,17 +580,14 @@ class TestCORS:
             headers={
                 "Origin": "http://localhost:3000",
                 "Access-Control-Request-Method": "GET",
-            }
+            },
         )
         # Should allow CORS or return appropriate error
         assert response.status_code in [200, 204, 400]
 
     def test_cors_headers_in_response(self, client: TestClient):
         """Test CORS headers present in response."""
-        response = client.get(
-            "/health",
-            headers={"Origin": "http://localhost:3000"}
-        )
+        response = client.get("/health", headers={"Origin": "http://localhost:3000"})
         assert response.status_code == 200
         # CORS headers may or may not be present depending on origin allowlist
 
@@ -647,6 +595,7 @@ class TestCORS:
 # =============================================================================
 # Request/Response Logging Tests
 # =============================================================================
+
 
 class TestRequestLogging:
     """Test request/response logging."""
@@ -660,16 +609,14 @@ class TestRequestLogging:
     def test_custom_correlation_id(self, client: TestClient):
         """Test custom correlation ID is echoed back."""
         custom_id = "test-correlation-123"
-        response = client.get(
-            "/health",
-            headers={"X-Correlation-ID": custom_id}
-        )
+        response = client.get("/health", headers={"X-Correlation-ID": custom_id})
         assert response.headers.get("X-Correlation-ID") == custom_id
 
 
 # =============================================================================
 # Content Type Tests
 # =============================================================================
+
 
 class TestContentTypes:
     """Test content type handling."""
@@ -684,7 +631,7 @@ class TestContentTypes:
         response = client.post(
             "/api/v1/portfolio/",
             json={"name": "Test"},
-            headers={**auth_headers, "Content-Type": "application/json"}
+            headers={**auth_headers, "Content-Type": "application/json"},
         )
         # Request should be processed (even if it fails auth/validation)
         assert response.status_code in [201, 400, 401, 422]

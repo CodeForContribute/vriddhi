@@ -18,13 +18,11 @@ Factors:
 11. Export Factor (IT/Pharma INR sensitivity)
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from enum import Enum
-from typing import Optional
 
 import numpy as np
-from scipy import stats
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -187,7 +185,9 @@ class FactorRiskDecomposition:
             "factor_contributions": {k.value: v for k, v in self.factor_contributions.items()},
             "marginal_contributions": {k.value: v for k, v in self.marginal_contributions.items()},
             "r_squared": self.r_squared,
-            "percent_factor_risk": self.factor_variance / self.total_variance * 100 if self.total_variance > 0 else 0,
+            "percent_factor_risk": (
+                self.factor_variance / self.total_variance * 100 if self.total_variance > 0 else 0
+            ),
         }
 
 
@@ -204,7 +204,7 @@ class IndianFactorModel:
 
     def __init__(
         self,
-        factors: Optional[list[IndianFactor]] = None,
+        factors: list[IndianFactor] | None = None,
         lookback_days: int = 252,
     ):
         """
@@ -217,7 +217,7 @@ class IndianFactorModel:
         self.factors = factors or list(IndianFactor)
         self.lookback_days = lookback_days
         self.factor_returns: list[FactorReturn] = []
-        self.factor_covariance: Optional[np.ndarray] = None
+        self.factor_covariance: np.ndarray | None = None
         self.exposures: dict[str, FactorExposure] = {}
         self.logger = logger.bind(component="IndianFactorModel")
 
@@ -227,7 +227,7 @@ class IndianFactorModel:
         symbol: str,
         security_returns: np.ndarray,
         factor_returns_matrix: np.ndarray,
-        estimation_date: Optional[date] = None,
+        estimation_date: date | None = None,
     ) -> FactorExposure:
         """
         Estimate factor exposures for a security.
@@ -279,10 +279,7 @@ class IndianFactorModel:
             residual_vol = float(np.std(security_returns) * np.sqrt(self.TRADING_DAYS))
 
         # Create exposure dict
-        exposures = {
-            factor: float(factor_betas[i])
-            for i, factor in enumerate(self.factors)
-        }
+        exposures = {factor: float(factor_betas[i]) for i, factor in enumerate(self.factors)}
 
         exposure = FactorExposure(
             security_id=security_id,
@@ -382,10 +379,9 @@ class IndianFactorModel:
             return cov
 
         # Build returns matrix
-        returns_matrix = np.array([
-            [fr.returns.get(f, 0.0) for f in self.factors]
-            for fr in self.factor_returns
-        ])
+        returns_matrix = np.array(
+            [[fr.returns.get(f, 0.0) for f in self.factors] for fr in self.factor_returns]
+        )
 
         # Sample covariance
         sample_cov = np.cov(returns_matrix.T)
@@ -405,7 +401,7 @@ class IndianFactorModel:
         self,
         weights: np.ndarray,
         security_ids: list[str],
-        specific_risks: Optional[np.ndarray] = None,
+        specific_risks: np.ndarray | None = None,
     ) -> FactorRiskDecomposition:
         """
         Decompose portfolio risk into factor and specific components.
@@ -430,14 +426,14 @@ class IndianFactorModel:
             if exposure:
                 for j, factor in enumerate(self.factors):
                     B[i, j] = exposure.get_exposure(factor)
-                residual_vars[i] = exposure.residual_volatility ** 2
+                residual_vars[i] = exposure.residual_volatility**2
             else:
                 # Default: market beta = 1
                 B[i, 0] = 1.0
                 residual_vars[i] = 0.04  # 20% residual volatility
 
         if specific_risks is not None:
-            residual_vars = specific_risks ** 2
+            residual_vars = specific_risks**2
 
         # Ensure factor covariance exists
         if self.factor_covariance is None:
@@ -452,7 +448,7 @@ class IndianFactorModel:
         factor_variance = float(portfolio_betas @ F @ portfolio_betas)
 
         # Specific variance
-        specific_variance = float(np.sum((weights ** 2) * residual_vars))
+        specific_variance = float(np.sum((weights**2) * residual_vars))
 
         # Total variance
         total_variance = factor_variance + specific_variance
@@ -485,7 +481,7 @@ class IndianFactorModel:
     def expected_return(
         self,
         security_id: str,
-        factor_premiums: Optional[dict[IndianFactor, float]] = None,
+        factor_premiums: dict[IndianFactor, float] | None = None,
     ) -> float:
         """
         Compute expected return from factor model.
@@ -502,10 +498,7 @@ class IndianFactorModel:
             return self.RISK_FREE_RATE + 0.08  # Default market return
 
         if factor_premiums is None:
-            factor_premiums = {
-                f: INDIAN_FACTORS[f]["typical_premium"]
-                for f in self.factors
-            }
+            factor_premiums = {f: INDIAN_FACTORS[f]["typical_premium"] for f in self.factors}
 
         expected = self.RISK_FREE_RATE
         for factor in self.factors:
@@ -519,7 +512,7 @@ class IndianFactorModel:
         self,
         weights: np.ndarray,
         security_ids: list[str],
-        factor_premiums: Optional[dict[IndianFactor, float]] = None,
+        factor_premiums: dict[IndianFactor, float] | None = None,
     ) -> float:
         """
         Compute portfolio expected return.
@@ -615,10 +608,7 @@ class IndianFactorModel:
             "styles": styles,
             "market_beta": exposure.market_beta,
             "r_squared": exposure.r_squared,
-            "key_exposures": {
-                k.value: v for k, v in exposure.exposures.items()
-                if abs(v) > 0.2
-            },
+            "key_exposures": {k.value: v for k, v in exposure.exposures.items() if abs(v) > 0.2},
         }
 
     def get_factor_summary(self) -> dict:

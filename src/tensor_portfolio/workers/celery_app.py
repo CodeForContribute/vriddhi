@@ -10,7 +10,7 @@ Configures Celery for background task processing with:
 
 from celery import Celery
 from celery.schedules import crontab
-from kombu import Queue, Exchange
+from kombu import Exchange, Queue
 
 from tensor_portfolio.config import get_settings
 
@@ -36,36 +36,29 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="Asia/Kolkata",
     enable_utc=True,
-    
     # Result backend settings
     result_expires=3600 * 24,  # 24 hours
     result_extended=True,
-    
     # Task execution settings
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     task_time_limit=600,  # 10 minutes hard limit
     task_soft_time_limit=540,  # 9 minutes soft limit
-    
     # Worker settings
     worker_prefetch_multiplier=1,
     worker_concurrency=4,
     worker_max_tasks_per_child=100,
-    
     # Rate limiting
     task_default_rate_limit="100/m",
-    
     # Retry settings
     task_default_retry_delay=60,
     task_max_retries=3,
-    
     # Task routing
     task_routes={
         "tensor_portfolio.workers.optimization.*": {"queue": "optimization"},
         "tensor_portfolio.workers.data_sync.*": {"queue": "data_sync"},
         "tensor_portfolio.workers.push_notifications.*": {"queue": "notifications"},
     },
-    
     # Queue definitions
     task_queues=(
         Queue("default", Exchange("default"), routing_key="default"),
@@ -86,35 +79,30 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute="*/5", hour="9-15", day_of_week="1-5"),
         "options": {"queue": "data_sync"},
     },
-    
     # Sync end-of-day prices at 4 PM IST
     "sync-prices-eod": {
         "task": "tensor_portfolio.workers.data_sync.sync_prices_eod",
         "schedule": crontab(minute="0", hour="16", day_of_week="1-5"),
         "options": {"queue": "data_sync"},
     },
-    
     # Sync mutual fund NAVs at 10 PM IST (after NAV publication)
     "sync-nav-daily": {
         "task": "tensor_portfolio.workers.data_sync.sync_nav",
         "schedule": crontab(minute="0", hour="22", day_of_week="1-5"),
         "options": {"queue": "data_sync"},
     },
-    
     # Sync FII/DII data at 6 PM IST
     "sync-fii-dii-daily": {
         "task": "tensor_portfolio.workers.data_sync.sync_fii_dii",
         "schedule": crontab(minute="0", hour="18", day_of_week="1-5"),
         "options": {"queue": "data_sync"},
     },
-    
     # Refresh regime detection daily at 5 PM IST
     "refresh-regime": {
         "task": "tensor_portfolio.workers.optimization.refresh_regime_detection",
         "schedule": crontab(minute="0", hour="17", day_of_week="1-5"),
         "options": {"queue": "optimization"},
     },
-    
     # Cleanup old job results weekly
     "cleanup-old-results": {
         "task": "tensor_portfolio.workers.data_sync.cleanup_old_results",
@@ -133,17 +121,17 @@ def debug_task(self):
 
 
 # Custom task base class with logging
-from celery import Task
 import structlog
+from celery import Task
 
 logger = structlog.get_logger(__name__)
 
 
 class LoggedTask(Task):
     """Base task with structured logging."""
-    
+
     abstract = True
-    
+
     def on_success(self, retval, task_id, args, kwargs):
         """Log successful task completion."""
         logger.info(
@@ -151,7 +139,7 @@ class LoggedTask(Task):
             task_id=task_id,
             task_name=self.name,
         )
-    
+
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Log task failure."""
         logger.error(
@@ -161,7 +149,7 @@ class LoggedTask(Task):
             error=str(exc),
             traceback=str(einfo),
         )
-    
+
     def on_retry(self, exc, task_id, args, kwargs, einfo):
         """Log task retry."""
         logger.warning(

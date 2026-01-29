@@ -4,8 +4,8 @@ Portfolio Schema Definitions.
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional, Literal
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,28 +25,28 @@ class PortfolioCreate(BaseModel):
     """Create portfolio request."""
 
     name: str = Field(..., min_length=1, max_length=100)
-    description: Optional[str] = Field(None, max_length=500)
-    target_value: Optional[Decimal] = Field(None, gt=0)
-    risk_tolerance: Optional[str] = Field(
+    description: str | None = Field(None, max_length=500)
+    target_value: Decimal | None = Field(None, gt=0)
+    risk_tolerance: str | None = Field(
         "moderate",
         pattern="^(conservative|moderate|aggressive)$",
     )
-    investment_horizon_years: Optional[int] = Field(None, ge=1, le=50)
+    investment_horizon_years: int | None = Field(None, ge=1, le=50)
     is_tax_aware: bool = True
 
 
 class PortfolioUpdate(BaseModel):
     """Update portfolio request."""
 
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
-    description: Optional[str] = Field(None, max_length=500)
-    target_value: Optional[Decimal] = Field(None, gt=0)
-    risk_tolerance: Optional[str] = Field(
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=500)
+    target_value: Decimal | None = Field(None, gt=0)
+    risk_tolerance: str | None = Field(
         None,
         pattern="^(conservative|moderate|aggressive)$",
     )
-    investment_horizon_years: Optional[int] = Field(None, ge=1, le=50)
-    is_tax_aware: Optional[bool] = None
+    investment_horizon_years: int | None = Field(None, ge=1, le=50)
+    is_tax_aware: bool | None = None
 
 
 class HoldingResponse(BaseModel):
@@ -54,8 +54,8 @@ class HoldingResponse(BaseModel):
 
     id: str
     symbol: str
-    isin: Optional[str] = None
-    name: Optional[str] = None
+    isin: str | None = None
+    name: str | None = None
     exchange: str
     asset_class: AssetClass
     quantity: Decimal
@@ -68,7 +68,7 @@ class HoldingResponse(BaseModel):
     day_change: Decimal
     day_change_percent: Decimal
     weight: Decimal = Field(..., description="Weight in portfolio (0-1)")
-    sector: Optional[str] = None
+    sector: str | None = None
     is_ltcg_eligible: bool = False
     holding_days: int
 
@@ -96,14 +96,14 @@ class PortfolioResponse(BaseModel):
 
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     user_id: str
-    target_value: Optional[Decimal] = None
+    target_value: Decimal | None = None
     risk_tolerance: str
-    investment_horizon_years: Optional[int] = None
+    investment_horizon_years: int | None = None
     is_tax_aware: bool
     created_at: datetime
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
     summary: PortfolioSummary
     holdings: list[HoldingResponse]
     holdings_count: int
@@ -119,13 +119,13 @@ class PortfolioListItem(BaseModel):
 
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     current_value: Decimal
     total_pnl: Decimal
     total_pnl_percent: Decimal
     holdings_count: int
     created_at: datetime
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
 
 
 class PortfolioListResponse(BaseModel):
@@ -142,11 +142,11 @@ class HoldingImportItem(BaseModel):
     """Single holding for import."""
 
     symbol: str
-    isin: Optional[str] = None
+    isin: str | None = None
     exchange: str = "NSE"
     quantity: Decimal = Field(..., gt=0)
     average_price: Decimal = Field(..., gt=0)
-    purchase_date: Optional[date] = None
+    purchase_date: date | None = None
 
 
 class HoldingsImport(BaseModel):
@@ -160,7 +160,7 @@ class HoldingsImportCSV(BaseModel):
     """Holdings import from CSV."""
 
     csv_content: str
-    broker_format: Optional[str] = Field(
+    broker_format: str | None = Field(
         None,
         pattern="^(zerodha|upstox|groww|generic)$",
     )
@@ -175,8 +175,8 @@ class PerformanceDataPoint(BaseModel):
     invested_value: Decimal
     pnl: Decimal
     pnl_percent: Decimal
-    benchmark_value: Optional[Decimal] = None
-    benchmark_pnl_percent: Optional[Decimal] = None
+    benchmark_value: Decimal | None = None
+    benchmark_pnl_percent: Decimal | None = None
 
 
 class PerformanceMetrics(BaseModel):
@@ -195,10 +195,10 @@ class PerformanceMetrics(BaseModel):
     worst_month: Decimal
     positive_months: int
     negative_months: int
-    alpha: Optional[Decimal] = None
-    beta: Optional[Decimal] = None
-    tracking_error: Optional[Decimal] = None
-    information_ratio: Optional[Decimal] = None
+    alpha: Decimal | None = None
+    beta: Decimal | None = None
+    tracking_error: Decimal | None = None
+    information_ratio: Decimal | None = None
 
 
 class PerformanceResponse(BaseModel):
@@ -207,7 +207,7 @@ class PerformanceResponse(BaseModel):
     portfolio_id: str
     start_date: date
     end_date: date
-    benchmark: Optional[str] = None
+    benchmark: str | None = None
     data: list[PerformanceDataPoint]
     metrics: PerformanceMetrics
     period_returns: dict[str, Decimal]  # 1M, 3M, 6M, 1Y, 3Y, 5Y, YTD
@@ -225,9 +225,9 @@ class TradeResponse(BaseModel):
     value: Decimal
     fees: Decimal
     executed_at: datetime
-    order_id: Optional[str] = None
-    tax_type: Optional[str] = None  # STCG/LTCG
-    realized_pnl: Optional[Decimal] = None
+    order_id: str | None = None
+    tax_type: str | None = None  # STCG/LTCG
+    realized_pnl: Decimal | None = None
 
 
 class TradeHistoryResponse(BaseModel):
@@ -254,37 +254,37 @@ class SecurityLookupResponse(BaseModel):
 
     symbol: str
     name: str
-    isin: Optional[str] = None
+    isin: str | None = None
     exchange: str = "NSE"
     security_type: AssetClass = AssetClass.EQUITY
-    sector: Optional[str] = None
-    industry: Optional[str] = None
+    sector: str | None = None
+    industry: str | None = None
     is_active: bool = True
 
 
 class AddHoldingRequest(BaseModel):
     """Request to add a new holding/tax lot."""
 
-    symbol: str = Field(..., min_length=1, max_length=50, description="Stock symbol (e.g., RELIANCE)")
+    symbol: str = Field(
+        ..., min_length=1, max_length=50, description="Stock symbol (e.g., RELIANCE)"
+    )
     quantity: Decimal = Field(..., gt=0, description="Number of shares purchased")
     purchase_price: Decimal = Field(..., gt=0, description="Price per share at purchase")
     purchase_date: date = Field(..., description="Date of purchase")
 
     # Transaction costs (optional, can be auto-calculated)
-    brokerage: Optional[Decimal] = Field(None, ge=0, description="Brokerage fees")
-    stt: Optional[Decimal] = Field(None, ge=0, description="Securities Transaction Tax")
-    stamp_duty: Optional[Decimal] = Field(None, ge=0, description="Stamp duty charges")
-    other_charges: Optional[Decimal] = Field(None, ge=0, description="Other transaction charges")
+    brokerage: Decimal | None = Field(None, ge=0, description="Brokerage fees")
+    stt: Decimal | None = Field(None, ge=0, description="Securities Transaction Tax")
+    stamp_duty: Decimal | None = Field(None, ge=0, description="Stamp duty charges")
+    other_charges: Decimal | None = Field(None, ge=0, description="Other transaction charges")
 
     # Optional fields
     exchange: str = Field("NSE", pattern="^(NSE|BSE)$", description="Exchange (NSE or BSE)")
-    notes: Optional[str] = Field(None, max_length=500, description="Optional notes for this lot")
+    notes: str | None = Field(None, max_length=500, description="Optional notes for this lot")
 
     # For pre-2018 purchases (grandfathering)
-    fmv_jan31_2018: Optional[Decimal] = Field(
-        None,
-        ge=0,
-        description="Fair Market Value on Jan 31, 2018 (for pre-2018 purchases)"
+    fmv_jan31_2018: Decimal | None = Field(
+        None, ge=0, description="Fair Market Value on Jan 31, 2018 (for pre-2018 purchases)"
     )
 
     class Config:
@@ -298,7 +298,7 @@ class AddHoldingRequest(BaseModel):
                 "stt": "122.54",
                 "stamp_duty": "18.38",
                 "exchange": "NSE",
-                "notes": "Bought during market dip"
+                "notes": "Bought during market dip",
             }
         }
 
@@ -327,8 +327,8 @@ class AddHoldingResponse(BaseModel):
     # Tax info
     is_ltcg_eligible: bool
     holding_days: int
-    days_to_ltcg: Optional[int]
-    fmv_grandfathering: Optional[Decimal] = None
+    days_to_ltcg: int | None
+    fmv_grandfathering: Decimal | None = None
 
     created_at: datetime
 

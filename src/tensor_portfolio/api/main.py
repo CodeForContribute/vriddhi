@@ -152,9 +152,7 @@ def create_app() -> FastAPI:
             raise
 
         finally:
-            structlog.contextvars.unbind_contextvars(
-                "correlation_id", "path", "method"
-            )
+            structlog.contextvars.unbind_contextvars("correlation_id", "path", "method")
 
     # Register exception handlers
     register_exception_handlers(app)
@@ -238,17 +236,17 @@ def register_exception_handlers(app: FastAPI) -> None:
     """Register custom exception handlers."""
 
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(
-        request: Request, exc: RequestValidationError
-    ):
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
         """Handle validation errors with detailed messages."""
         errors = []
         for error in exc.errors():
-            errors.append({
-                "field": ".".join(str(loc) for loc in error["loc"]),
-                "message": error["msg"],
-                "type": error["type"],
-            })
+            errors.append(
+                {
+                    "field": ".".join(str(loc) for loc in error["loc"]),
+                    "message": error["msg"],
+                    "type": error["type"],
+                }
+            )
 
         logger.warning(
             "validation_error",

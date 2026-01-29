@@ -7,8 +7,6 @@ Pydantic models for sync API requests and responses.
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
-from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -37,13 +35,13 @@ class PriceSyncResult(BaseModel):
 
     security_id: str
     symbol: str
-    previous_price: Optional[Decimal] = None
+    previous_price: Decimal | None = None
     current_price: Decimal
-    price_change: Optional[Decimal] = None
-    price_change_pct: Optional[Decimal] = None
+    price_change: Decimal | None = None
+    price_change_pct: Decimal | None = None
     last_updated: datetime
     status: str = "success"
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class HoldingValuation(BaseModel):
@@ -52,7 +50,7 @@ class HoldingValuation(BaseModel):
     holding_id: str
     security_id: str
     symbol: str
-    name: Optional[str] = None
+    name: str | None = None
     quantity: Decimal
     average_cost: Decimal
     current_price: Decimal
@@ -60,8 +58,8 @@ class HoldingValuation(BaseModel):
     cost_basis: Decimal
     unrealized_gain: Decimal
     unrealized_gain_pct: Decimal
-    day_change: Optional[Decimal] = None
-    day_change_pct: Optional[Decimal] = None
+    day_change: Decimal | None = None
+    day_change_pct: Decimal | None = None
 
 
 class CorporateActionSync(BaseModel):
@@ -72,7 +70,7 @@ class CorporateActionSync(BaseModel):
     symbol: str
     action_type: str  # dividend, split, bonus
     ex_date: datetime
-    record_date: Optional[datetime] = None
+    record_date: datetime | None = None
     details: dict = Field(default_factory=dict)
     is_new: bool = False
 
@@ -96,10 +94,7 @@ class SyncTriggerRequest(BaseModel):
 
     portfolio_id: str
     sync_type: SyncType = SyncType.FULL
-    force_refresh: bool = Field(
-        default=False,
-        description="Force refresh even if recently synced"
-    )
+    force_refresh: bool = Field(default=False, description="Force refresh even if recently synced")
 
 
 class SyncProgressResponse(BaseModel):
@@ -112,8 +107,8 @@ class SyncProgressResponse(BaseModel):
     progress_pct: int = Field(ge=0, le=100)
     current_step: str
     started_at: datetime
-    completed_at: Optional[datetime] = None
-    error_message: Optional[str] = None
+    completed_at: datetime | None = None
+    error_message: str | None = None
 
 
 class SyncResultResponse(BaseModel):
@@ -133,7 +128,7 @@ class SyncResultResponse(BaseModel):
     price_results: list[PriceSyncResult] = Field(default_factory=list)
 
     # Valuation results
-    valuation_summary: Optional[PortfolioValuationSummary] = None
+    valuation_summary: PortfolioValuationSummary | None = None
     holding_valuations: list[HoldingValuation] = Field(default_factory=list)
 
     # Corporate actions
@@ -148,15 +143,15 @@ class SyncStatusResponse(BaseModel):
     """Response for sync status check."""
 
     portfolio_id: str
-    last_sync_time: Optional[datetime] = None
+    last_sync_time: datetime | None = None
     last_sync_status: SyncStatus = SyncStatus.IDLE
-    last_sync_type: Optional[SyncType] = None
-    current_sync: Optional[SyncProgressResponse] = None
-    next_scheduled_sync: Optional[datetime] = None
+    last_sync_type: SyncType | None = None
+    current_sync: SyncProgressResponse | None = None
+    next_scheduled_sync: datetime | None = None
 
     # Quick stats from last sync
-    total_value: Optional[Decimal] = None
-    total_unrealized_gain: Optional[Decimal] = None
+    total_value: Decimal | None = None
+    total_unrealized_gain: Decimal | None = None
     holdings_count: int = 0
 
 
@@ -167,8 +162,8 @@ class SyncHistoryItem(BaseModel):
     sync_type: SyncType
     status: SyncStatus
     started_at: datetime
-    completed_at: Optional[datetime] = None
-    duration_seconds: Optional[Decimal] = None
+    completed_at: datetime | None = None
+    duration_seconds: Decimal | None = None
     prices_synced: int = 0
     errors_count: int = 0
 

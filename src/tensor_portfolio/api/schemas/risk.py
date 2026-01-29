@@ -4,9 +4,8 @@ Risk Analytics Schema Definitions.
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class RegimeInfo(BaseModel):
@@ -87,7 +86,7 @@ class RiskMetricsResponse(BaseModel):
     # Basic risk metrics
     volatility_daily: Decimal
     volatility_annual: Decimal
-    tracking_error: Optional[Decimal] = None
+    tracking_error: Decimal | None = None
     beta: Decimal
     downside_deviation: Decimal
 
@@ -98,8 +97,8 @@ class RiskMetricsResponse(BaseModel):
     current_drawdown: Decimal
     max_drawdown: Decimal
     max_drawdown_start: date
-    max_drawdown_end: Optional[date] = None
-    max_drawdown_recovery: Optional[date] = None
+    max_drawdown_end: date | None = None
+    max_drawdown_recovery: date | None = None
     average_drawdown: Decimal
     drawdown_duration_days: int
 
@@ -170,7 +169,7 @@ class CorrelationResponse(BaseModel):
     portfolio_id: str
     analysis_date: date
     lookback_days: int
-    regime_filter: Optional[str] = None
+    regime_filter: str | None = None
 
     # Full correlation matrix
     symbols: list[str]

@@ -8,25 +8,17 @@ Celery tasks for:
 - Data cleanup
 """
 
-from datetime import datetime, date, timedelta
-from decimal import Decimal
-from typing import Optional
 import asyncio
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
-from celery import shared_task
-from sqlalchemy import select, delete
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 import structlog
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from tensor_portfolio.workers.celery_app import celery_app
 from tensor_portfolio.config import get_settings
-from tensor_portfolio.data.models import (
-    Security,
-    Price,
-    MutualFundNAV,
-    FIIDIIFlow,
-    OptimizationJob,
-)
+from tensor_portfolio.data.models import FIIDIIFlow, MutualFundNAV, OptimizationJob, Price, Security
+from tensor_portfolio.workers.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
@@ -56,56 +48,54 @@ def sync_prices(symbols: list[str] = None):
 async def _sync_prices_async(symbols: list[str] = None):
     """Async implementation of price sync."""
     from tensor_portfolio.data.ingestion.yahoo_client import YahooFinanceClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             # Get symbols to sync
             if symbols is None:
-                result = await db.execute(
-                    select(Security.symbol).where(Security.is_active == True)
-                )
+                result = await db.execute(select(Security.symbol).where(Security.is_active))
                 symbols = [row[0] for row in result.fetchall()]
-            
+
             if not symbols:
                 logger.warning("no_symbols_to_sync")
                 return {"synced": 0, "errors": 0}
-            
+
             logger.info("price_sync_started", count=len(symbols))
-            
+
             client = YahooFinanceClient()
             synced = 0
             errors = 0
-            
+
             # Batch symbols for efficiency
             batch_size = 50
             for i in range(0, len(symbols), batch_size):
-                batch = symbols[i:i + batch_size]
-                
+                batch = symbols[i : i + batch_size]
+
                 try:
                     prices = await client.get_prices(batch, period="1d")
-                    
+
                     for symbol, price_data in prices.items():
                         if price_data:
                             await _upsert_price(db, symbol, price_data)
                             synced += 1
                         else:
                             errors += 1
-                            
+
                 except Exception as e:
                     logger.error("batch_sync_failed", batch=batch, error=str(e))
                     errors += len(batch)
-            
+
             await db.commit()
-            
+
             logger.info(
                 "price_sync_completed",
                 synced=synced,
                 errors=errors,
             )
-            
+
             return {"synced": synced, "errors": errors}
-            
+
         except Exception as e:
             logger.error("price_sync_failed", error=str(e))
             raise
@@ -114,7 +104,7 @@ async def _sync_prices_async(symbols: list[str] = None):
 async def _upsert_price(db: AsyncSession, symbol: str, price_data: dict):
     """Insert or update price record."""
     price_date = price_data.get("date", date.today())
-    
+
     # Check if exists
     result = await db.execute(
         select(Price).where(
@@ -123,7 +113,7 @@ async def _upsert_price(db: AsyncSession, symbol: str, price_data: dict):
         )
     )
     existing = result.scalar_one_or_none()
-    
+
     if existing:
         existing.open = Decimal(str(price_data.get("open", 0)))
         existing.high = Decimal(str(price_data.get("high", 0)))
@@ -160,29 +150,29 @@ def sync_prices_eod():
 async def _sync_prices_eod_async():
     """Async implementation of EOD price sync."""
     from tensor_portfolio.data.ingestion.nse_client import NSEClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = NSEClient()
-            
+
             # Get bhavcopy data
             bhavcopy = await client.get_bhavcopy(date.today())
-            
+
             if not bhavcopy:
                 logger.warning("bhavcopy_not_available")
                 return {"synced": 0}
-            
+
             synced = 0
             for record in bhavcopy:
                 await _upsert_price(db, record["symbol"], record)
                 synced += 1
-            
+
             await db.commit()
-            
+
             logger.info("eod_sync_completed", synced=synced)
             return {"synced": synced}
-            
+
         except Exception as e:
             logger.error("eod_sync_failed", error=str(e))
             raise
@@ -204,27 +194,27 @@ def sync_nav():
 async def _sync_nav_async():
     """Async implementation of NAV sync."""
     from tensor_portfolio.data.ingestion.amfi_client import AMFIClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = AMFIClient()
-            
+
             # Get all NAVs
             navs = await client.get_all_navs()
-            
+
             if not navs:
                 logger.warning("nav_data_not_available")
                 return {"synced": 0}
-            
+
             synced = 0
             nav_date = date.today()
-            
+
             for nav_data in navs:
                 scheme_code = nav_data.get("scheme_code")
                 if not scheme_code:
                     continue
-                
+
                 # Check if exists
                 result = await db.execute(
                     select(MutualFundNAV).where(
@@ -233,7 +223,7 @@ async def _sync_nav_async():
                     )
                 )
                 existing = result.scalar_one_or_none()
-                
+
                 if existing:
                     existing.nav = Decimal(str(nav_data.get("nav", 0)))
                     existing.updated_at = datetime.now()
@@ -246,14 +236,14 @@ async def _sync_nav_async():
                         nav=Decimal(str(nav_data.get("nav", 0))),
                     )
                     db.add(nav)
-                
+
                 synced += 1
-            
+
             await db.commit()
-            
+
             logger.info("nav_sync_completed", synced=synced)
             return {"synced": synced}
-            
+
         except Exception as e:
             logger.error("nav_sync_failed", error=str(e))
             raise
@@ -275,27 +265,25 @@ def sync_fii_dii():
 async def _sync_fii_dii_async():
     """Async implementation of FII/DII sync."""
     from tensor_portfolio.data.ingestion.nsdl_client import NSDLClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = NSDLClient()
-            
+
             # Get today's data
             flow_data = await client.get_daily_flows(date.today())
-            
+
             if not flow_data:
                 logger.warning("fii_dii_data_not_available")
                 return {"synced": False}
-            
+
             flow_date = date.today()
-            
+
             # Check if exists
-            result = await db.execute(
-                select(FIIDIIFlow).where(FIIDIIFlow.date == flow_date)
-            )
+            result = await db.execute(select(FIIDIIFlow).where(FIIDIIFlow.date == flow_date))
             existing = result.scalar_one_or_none()
-            
+
             if existing:
                 existing.fii_buy = Decimal(str(flow_data.get("fii_buy", 0)))
                 existing.fii_sell = Decimal(str(flow_data.get("fii_sell", 0)))
@@ -315,16 +303,16 @@ async def _sync_fii_dii_async():
                     dii_net=Decimal(str(flow_data.get("dii_net", 0))),
                 )
                 db.add(flow)
-            
+
             await db.commit()
-            
+
             logger.info(
                 "fii_dii_sync_completed",
                 fii_net=flow_data.get("fii_net"),
                 dii_net=flow_data.get("dii_net"),
             )
             return {"synced": True, "data": flow_data}
-            
+
         except Exception as e:
             logger.error("fii_dii_sync_failed", error=str(e))
             raise
@@ -344,26 +332,26 @@ def sync_index_data():
 async def _sync_index_data_async():
     """Async implementation of index data sync."""
     from tensor_portfolio.data.ingestion.nse_client import NSEClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = NSEClient()
-            
+
             indices = ["NIFTY 50", "NIFTY BANK", "INDIA VIX", "NIFTY IT", "NIFTY PHARMA"]
             synced = 0
-            
+
             for index in indices:
                 data = await client.get_index_data(index)
                 if data:
                     await _upsert_price(db, index.replace(" ", ""), data)
                     synced += 1
-            
+
             await db.commit()
-            
+
             logger.info("index_sync_completed", synced=synced)
             return {"synced": synced}
-            
+
         except Exception as e:
             logger.error("index_sync_failed", error=str(e))
             raise
@@ -386,7 +374,7 @@ async def _cleanup_old_results_async(days_to_keep: int):
     async with session_factory() as db:
         try:
             cutoff_date = datetime.now() - timedelta(days=days_to_keep)
-            
+
             # Delete old optimization jobs
             result = await db.execute(
                 delete(OptimizationJob).where(
@@ -395,17 +383,17 @@ async def _cleanup_old_results_async(days_to_keep: int):
                 )
             )
             deleted_jobs = result.rowcount
-            
+
             await db.commit()
-            
+
             logger.info(
                 "cleanup_completed",
                 deleted_jobs=deleted_jobs,
                 cutoff_date=cutoff_date.isoformat(),
             )
-            
+
             return {"deleted_jobs": deleted_jobs}
-            
+
         except Exception as e:
             logger.error("cleanup_failed", error=str(e))
             raise
@@ -431,24 +419,24 @@ async def _backfill_prices_async(
 ):
     """Async implementation of price backfill."""
     from tensor_portfolio.data.ingestion.yahoo_client import YahooFinanceClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = YahooFinanceClient()
-            
+
             start = datetime.fromisoformat(start_date).date()
             end = datetime.fromisoformat(end_date).date() if end_date else date.today()
-            
+
             logger.info(
                 "backfill_started",
                 symbols=len(symbols),
                 start=start.isoformat(),
                 end=end.isoformat(),
             )
-            
+
             synced = 0
-            
+
             for symbol in symbols:
                 try:
                     prices = await client.get_historical_prices(
@@ -456,23 +444,23 @@ async def _backfill_prices_async(
                         start=start,
                         end=end,
                     )
-                    
+
                     for price_data in prices:
                         await _upsert_price(db, symbol, price_data)
                         synced += 1
-                        
+
                 except Exception as e:
                     logger.warning(
                         "symbol_backfill_failed",
                         symbol=symbol,
                         error=str(e),
                     )
-            
+
             await db.commit()
-            
+
             logger.info("backfill_completed", synced=synced)
             return {"synced": synced}
-            
+
         except Exception as e:
             logger.error("backfill_failed", error=str(e))
             raise
@@ -489,26 +477,26 @@ def sync_corporate_actions():
 async def _sync_corporate_actions_async():
     """Async implementation of corporate actions sync."""
     from tensor_portfolio.data.ingestion.corporate_actions import CorporateActionsClient
-    
+
     session_factory = get_db_session()
     async with session_factory() as db:
         try:
             client = CorporateActionsClient()
-            
+
             # Get upcoming and recent corporate actions
             actions = await client.get_recent_actions(days=30)
-            
+
             synced = 0
-            for action in actions:
+            for _action in actions:
                 # Store corporate action
                 # Implementation depends on data model
                 synced += 1
-            
+
             await db.commit()
-            
+
             logger.info("corporate_actions_sync_completed", synced=synced)
             return {"synced": synced}
-            
+
         except Exception as e:
             logger.error("corporate_actions_sync_failed", error=str(e))
             raise
@@ -536,55 +524,59 @@ async def _validate_data_quality_async(
         try:
             issues = []
             start_date = date.today() - timedelta(days=date_range_days)
-            
+
             # Get symbols
             if symbols is None:
-                result = await db.execute(
-                    select(Security.symbol).where(Security.is_active == True)
-                )
+                result = await db.execute(select(Security.symbol).where(Security.is_active))
                 symbols = [row[0] for row in result.fetchall()]
-            
+
             for symbol in symbols:
                 # Check for missing data
                 result = await db.execute(
-                    select(Price).where(
+                    select(Price)
+                    .where(
                         Price.symbol == symbol,
                         Price.date >= start_date,
-                    ).order_by(Price.date)
+                    )
+                    .order_by(Price.date)
                 )
                 prices = result.scalars().all()
-                
+
                 if len(prices) < date_range_days * 0.6:  # Less than 60% data
-                    issues.append({
-                        "symbol": symbol,
-                        "issue": "missing_data",
-                        "expected": date_range_days,
-                        "actual": len(prices),
-                    })
-                
+                    issues.append(
+                        {
+                            "symbol": symbol,
+                            "issue": "missing_data",
+                            "expected": date_range_days,
+                            "actual": len(prices),
+                        }
+                    )
+
                 # Check for price anomalies
                 for i in range(1, len(prices)):
-                    prev_close = float(prices[i-1].close)
+                    prev_close = float(prices[i - 1].close)
                     curr_close = float(prices[i].close)
-                    
+
                     if prev_close > 0:
                         change = abs(curr_close - prev_close) / prev_close
                         if change > 0.20:  # More than 20% change
-                            issues.append({
-                                "symbol": symbol,
-                                "issue": "price_anomaly",
-                                "date": prices[i].date.isoformat(),
-                                "change": round(change * 100, 2),
-                            })
-            
+                            issues.append(
+                                {
+                                    "symbol": symbol,
+                                    "issue": "price_anomaly",
+                                    "date": prices[i].date.isoformat(),
+                                    "change": round(change * 100, 2),
+                                }
+                            )
+
             logger.info(
                 "data_quality_validation_completed",
                 symbols_checked=len(symbols),
                 issues_found=len(issues),
             )
-            
+
             return {"issues": issues, "symbols_checked": len(symbols)}
-            
+
         except Exception as e:
             logger.error("data_quality_validation_failed", error=str(e))
             raise

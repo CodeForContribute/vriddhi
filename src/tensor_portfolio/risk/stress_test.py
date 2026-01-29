@@ -14,7 +14,6 @@ market returns during those periods.
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
-from typing import Optional
 
 import numpy as np
 import structlog
@@ -260,7 +259,7 @@ class StressTestResult:
     max_drawdown: float
     component_contributions: dict[str, float]
     sector_impacts: dict[str, float]
-    recovery_estimate_days: Optional[int]
+    recovery_estimate_days: int | None
     risk_metrics: dict[str, float]
     warnings: list[str] = field(default_factory=list)
 
@@ -324,7 +323,9 @@ class StressTester:
         sector_impacts = {}
         warnings = []
 
-        for i, (sec_id, weight) in enumerate(zip(security_sectors.keys(), portfolio_weights)):
+        for _i, (sec_id, weight) in enumerate(
+            zip(security_sectors.keys(), portfolio_weights, strict=False)
+        ):
             sector = security_sectors.get(sec_id, "Other")
             market_cap = security_market_caps.get(sec_id, "large")
 
@@ -361,9 +362,7 @@ class StressTester:
         # Check for concentration risks
         for sector, impact in sector_impacts.items():
             if abs(impact) > 0.15:  # More than 15% impact from one sector
-                warnings.append(
-                    f"High concentration risk in {sector}: {impact*100:.1f}% impact"
-                )
+                warnings.append(f"High concentration risk in {sector}: {impact*100:.1f}% impact")
 
         # Estimate recovery
         recovery_days = None
@@ -428,7 +427,7 @@ class StressTester:
         security_betas: dict[str, float],
         security_sectors: dict[str, str],
         market_shock: float,
-        sector_shocks: Optional[dict[str, float]] = None,
+        sector_shocks: dict[str, float] | None = None,
         inr_shock: float = 0.0,
         crude_shock: float = 0.0,
         vix_level: float = 25.0,
@@ -455,7 +454,9 @@ class StressTester:
         component_contributions = {}
         sector_impacts = {}
 
-        for i, (sec_id, weight) in enumerate(zip(security_betas.keys(), portfolio_weights)):
+        for _i, (sec_id, weight) in enumerate(
+            zip(security_betas.keys(), portfolio_weights, strict=False)
+        ):
             beta = security_betas.get(sec_id, 1.0)
             sector = security_sectors.get(sec_id, "Other")
 
@@ -541,11 +542,13 @@ class StressTester:
                 security_sectors,
                 market_shock=shock,
             )
-            results.append({
-                "market_shock": shock,
-                "portfolio_return": result.portfolio_return,
-                "relative_return": result.relative_return,
-            })
+            results.append(
+                {
+                    "market_shock": shock,
+                    "portfolio_return": result.portfolio_return,
+                    "relative_return": result.relative_return,
+                }
+            )
 
         # Compute sensitivity metrics
         portfolio_returns = [r["portfolio_return"] for r in results]
@@ -630,8 +633,7 @@ class StressTester:
                 sector_vulnerabilities[sector].append(impact)
 
         avg_sector_impact = {
-            sector: np.mean(impacts)
-            for sector, impacts in sector_vulnerabilities.items()
+            sector: np.mean(impacts) for sector, impacts in sector_vulnerabilities.items()
         }
 
         return {
@@ -642,7 +644,6 @@ class StressTester:
             "sector_vulnerability": avg_sector_impact,
             "most_vulnerable_sector": min(avg_sector_impact.items(), key=lambda x: x[1])[0],
             "all_scenario_returns": {
-                name: result.portfolio_return
-                for name, result in all_results.items()
+                name: result.portfolio_return for name, result in all_results.items()
             },
         }

@@ -154,7 +154,22 @@ select = [
 ignore = [
     "E501",  # line too long (handled by black)
     "B008",  # do not perform function calls in argument defaults
+    "B904",  # raise from in exception handlers (stylistic)
+    "E722",  # bare except (will fix gradually)
+    "ARG001", # unused function arguments (common in stubs/interfaces)
+    "ARG002", # unused method arguments (common in overrides)
+    "ARG003", # unused class method arguments
+    "SIM102", # nested if statements (sometimes clearer)
+    "SIM117", # nested with statements (sometimes clearer)
+    "SIM108", # ternary operator suggestions (sometimes less readable)
+    "E741",   # ambiguous variable names (l, O, I)
+    "E402",   # module level import not at top (sometimes needed for setup)
+    "B007",   # loop variable not used
+    "F402",   # import shadowed by loop variable
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["ARG", "B017"]  # Unused arguments common in fixtures, blind assertions in tests
 
 [tool.ruff.lint.isort]
 known-first-party = ["tensor_portfolio"]

@@ -5,18 +5,17 @@ Tests the end-to-end flow from portfolio data through tensor network
 optimization to trade generation.
 """
 
-import numpy as np
-import pytest
-import pytest_asyncio
 from datetime import date, timedelta
 from decimal import Decimal
-from unittest.mock import Mock, patch, AsyncMock, MagicMock
 from uuid import uuid4
 
+import numpy as np
+import pytest
 
 # =============================================================================
 # MPS (Matrix Product State) Tests
 # =============================================================================
+
 
 class TestMPSFitting:
     """Test MPS fitting to historical data."""
@@ -112,6 +111,7 @@ class TestMPSFitting:
 # DMRG Optimizer Tests
 # =============================================================================
 
+
 class TestDMRGOptimizer:
     """Test DMRG optimization."""
 
@@ -123,13 +123,15 @@ class TestDMRGOptimizer:
         n_assets = 5
 
         # Correlated returns
-        corr = np.array([
-            [1.0, 0.6, 0.4, 0.3, 0.2],
-            [0.6, 1.0, 0.5, 0.4, 0.3],
-            [0.4, 0.5, 1.0, 0.6, 0.4],
-            [0.3, 0.4, 0.6, 1.0, 0.5],
-            [0.2, 0.3, 0.4, 0.5, 1.0],
-        ])
+        corr = np.array(
+            [
+                [1.0, 0.6, 0.4, 0.3, 0.2],
+                [0.6, 1.0, 0.5, 0.4, 0.3],
+                [0.4, 0.5, 1.0, 0.6, 0.4],
+                [0.3, 0.4, 0.6, 1.0, 0.5],
+                [0.2, 0.3, 0.4, 0.5, 1.0],
+            ]
+        )
 
         vol = np.array([0.25, 0.30, 0.22, 0.28, 0.24]) / np.sqrt(252)
         cov = np.outer(vol, vol) * corr
@@ -191,7 +193,7 @@ class TestDMRGOptimizer:
         result = optimizer.optimize(max_sweeps=5)
 
         # Should have truncation error in result
-        assert hasattr(result, 'truncation_error')
+        assert hasattr(result, "truncation_error")
         assert result.truncation_error >= 0
 
     def test_portfolio_weights_constraints(self, sample_returns):
@@ -219,8 +221,8 @@ class TestDMRGOptimizer:
 
     def test_risk_return_tradeoff(self, sample_returns):
         """Test that higher risk aversion leads to lower volatility."""
-        from tensor_portfolio.core.mps import MatrixProductState
         from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
+        from tensor_portfolio.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
@@ -243,6 +245,7 @@ class TestDMRGOptimizer:
 # =============================================================================
 # Rebalancing Pipeline Tests
 # =============================================================================
+
 
 @pytest.mark.skip(reason="Rebalancer interface has changed - needs update")
 class TestRebalancingPipeline:
@@ -267,6 +270,7 @@ class TestRebalancingPipeline:
 # Tax-Aware Optimization Tests
 # =============================================================================
 
+
 class TestTaxAwareOptimization:
     """Test tax integration in optimization."""
 
@@ -284,13 +288,12 @@ class TestTaxAwareOptimization:
                 "lots": [
                     {"quantity": 20, "price": 3000, "date": date(2023, 3, 10)},
                 ]
-            }
+            },
         }
 
     def test_tax_lot_tracker_basics(self, holdings_with_lots):
         """Test TaxLotTracker basic functionality."""
-        from tensor_portfolio.tax.lot_tracker import TaxLotTracker, TaxLot, LotSource
-        from decimal import Decimal
+        from tensor_portfolio.tax.lot_tracker import LotSource, TaxLot, TaxLotTracker
 
         portfolio_id = uuid4()
         tracker = TaxLotTracker(portfolio_id=portfolio_id)
@@ -313,7 +316,6 @@ class TestTaxAwareOptimization:
     def test_ltcg_eligibility(self):
         """Test LTCG eligibility calculation."""
         from tensor_portfolio.tax.lot_tracker import TaxLot
-        from decimal import Decimal
 
         # Old lot (more than 12 months)
         old_lot = TaxLot(
@@ -343,6 +345,7 @@ class TestTaxAwareOptimization:
 # =============================================================================
 # Constraint Validation Tests
 # =============================================================================
+
 
 class TestConstraintValidation:
     """Test constraint validation in optimization."""
@@ -387,6 +390,7 @@ class TestConstraintValidation:
 # End-to-End Pipeline Tests
 # =============================================================================
 
+
 class TestEndToEndPipeline:
     """Test complete optimization pipeline end-to-end."""
 
@@ -422,8 +426,8 @@ class TestEndToEndPipeline:
     @pytest.mark.asyncio
     async def test_full_optimization_flow(self, sample_portfolio, market_data):
         """Test complete optimization flow from data to trades."""
-        from tensor_portfolio.core.mps import MatrixProductState
         from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
+        from tensor_portfolio.core.mps import MatrixProductState
 
         symbols = list(market_data.keys())
         returns_matrix = np.column_stack([market_data[s] for s in symbols])
@@ -456,8 +460,8 @@ class TestEndToEndPipeline:
     @pytest.mark.asyncio
     async def test_optimization_result_metrics(self, sample_portfolio, market_data):
         """Test that optimization returns expected metrics."""
-        from tensor_portfolio.core.mps import MatrixProductState
         from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
+        from tensor_portfolio.core.mps import MatrixProductState
 
         symbols = list(market_data.keys())
         returns_matrix = np.column_stack([market_data[s] for s in symbols])
@@ -473,11 +477,11 @@ class TestEndToEndPipeline:
         result = optimizer.optimize(max_sweeps=10)
 
         # Check that result has expected attributes
-        assert hasattr(result, 'weights')
-        assert hasattr(result, 'expected_return')
-        assert hasattr(result, 'volatility')
-        assert hasattr(result, 'sharpe_ratio')
-        assert hasattr(result, 'objective_value')
-        assert hasattr(result, 'num_sweeps')
-        assert hasattr(result, 'convergence_achieved')
-        assert hasattr(result, 'truncation_error')
+        assert hasattr(result, "weights")
+        assert hasattr(result, "expected_return")
+        assert hasattr(result, "volatility")
+        assert hasattr(result, "sharpe_ratio")
+        assert hasattr(result, "objective_value")
+        assert hasattr(result, "num_sweeps")
+        assert hasattr(result, "convergence_achieved")
+        assert hasattr(result, "truncation_error")

@@ -6,7 +6,7 @@ Handles notification CRUD, marking as read, and filtering.
 
 from datetime import datetime
 from enum import Enum
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -14,18 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import (
-    Notification as NotificationModel,
-    NotificationCategory as NotificationCategoryEnum,
-)
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.data.models import Notification as NotificationModel
+from tensor_portfolio.data.models import NotificationCategory as NotificationCategoryEnum
 from tensor_portfolio.services.notification_service import (
-    NotificationService,
-    NotificationChannel,
     NotificationCategory,
-    NotificationPreferences,
-    NotificationRecord,
+    NotificationChannel,
     NotificationStatus,
     get_notification_service,
 )
@@ -112,6 +107,7 @@ class DeleteNotificationResponse(BaseModel):
 
 class ChannelPreferences(BaseModel):
     """Preferences for a notification category."""
+
     email: bool = True
     sms: bool = False
     push: bool = True
@@ -119,6 +115,7 @@ class ChannelPreferences(BaseModel):
 
 class NotificationPreferencesRequest(BaseModel):
     """Request model for updating notification preferences."""
+
     email_enabled: bool | None = None
     sms_enabled: bool | None = None
     push_enabled: bool | None = None
@@ -142,6 +139,7 @@ class NotificationPreferencesRequest(BaseModel):
 
 class NotificationPreferencesResponse(BaseModel):
     """Response model for notification preferences."""
+
     user_id: str
     email_enabled: bool
     sms_enabled: bool
@@ -166,12 +164,14 @@ class NotificationPreferencesResponse(BaseModel):
 
 class TestNotificationRequest(BaseModel):
     """Request to send a test notification."""
+
     channel: str = Field(..., description="Channel: email, sms, or push")
     recipient: str | None = Field(None, description="Override recipient (email or phone)")
 
 
 class NotificationHistoryResponse(BaseModel):
     """Response for notification history."""
+
     id: str
     channel: str
     category: str
@@ -185,6 +185,7 @@ class NotificationHistoryResponse(BaseModel):
 
 class NotificationHealthResponse(BaseModel):
     """Response for notification service health."""
+
     email: bool
     sms: bool
     push: bool
@@ -209,7 +210,9 @@ def _map_notification_type(api_type: NotificationType) -> NotificationCategoryEn
 async def list_notifications(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(10, ge=1, le=50, description="Items per page"),
-    notification_type: NotificationType | None = Query(None, description="Filter by notification type"),
+    notification_type: NotificationType | None = Query(
+        None, description="Filter by notification type"
+    ),
     unread_only: bool = Query(False, description="Show only unread notifications"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -234,7 +237,9 @@ async def list_notifications(
         query = query.where(NotificationModel.is_read.is_(False))
 
     # Get total count
-    count_query = select(func.count(NotificationModel.id)).where(NotificationModel.user_id == user_uuid)
+    count_query = select(func.count(NotificationModel.id)).where(
+        NotificationModel.user_id == user_uuid
+    )
     if notification_type:
         db_type = _map_notification_type(notification_type)
         count_query = count_query.where(NotificationModel.category == db_type)
@@ -246,8 +251,7 @@ async def list_notifications(
 
     # Get unread count (from all notifications, not filtered)
     unread_query = select(func.count(NotificationModel.id)).where(
-        NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read.is_(False)
+        NotificationModel.user_id == user_uuid, NotificationModel.is_read.is_(False)
     )
     unread_result = await db.execute(unread_query)
     unread_count = unread_result.scalar() or 0
@@ -307,8 +311,7 @@ async def get_unread_count(
     user_uuid = UUID(user_id)
 
     unread_query = select(func.count(NotificationModel.id)).where(
-        NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read.is_(False)
+        NotificationModel.user_id == user_uuid, NotificationModel.is_read.is_(False)
     )
     result = await db.execute(unread_query)
     unread_count = result.scalar() or 0
@@ -555,7 +558,9 @@ async def mark_notification_unread(
 
 @router.put("/read-all", response_model=MarkAllReadResponse)
 async def mark_all_notifications_read(
-    notification_type: NotificationType | None = Query(None, description="Only mark specific type as read"),
+    notification_type: NotificationType | None = Query(
+        None, description="Only mark specific type as read"
+    ),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -571,8 +576,7 @@ async def mark_all_notifications_read(
 
     # Build query for unread notifications
     query = select(NotificationModel).where(
-        NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read.is_(False)
+        NotificationModel.user_id == user_uuid, NotificationModel.is_read.is_(False)
     )
 
     if notification_type:
@@ -661,8 +665,7 @@ async def list_notification_types(
     """
     return {
         "types": [
-            {"value": t.value, "label": t.value.replace("_", " ").title()}
-            for t in NotificationType
+            {"value": t.value, "label": t.value.replace("_", " ").title()} for t in NotificationType
         ]
     }
 
@@ -678,7 +681,7 @@ async def send_test_notification(
     Useful for testing email, SMS, or push notification delivery.
     """
     user_id = current_user["user_id"]
-    user_email = current_user.get("email", "user@example.com")
+    current_user.get("email", "user@example.com")
     service = get_notification_service()
 
     channel_map = {

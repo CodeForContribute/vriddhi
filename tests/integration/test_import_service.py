@@ -4,13 +4,12 @@ Integration tests for the import service.
 Tests CSV/Excel file parsing and import functionality with sample files.
 """
 
-import pytest
-import pytest_asyncio
 from datetime import date
 from decimal import Decimal
-from io import BytesIO, StringIO
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
+
+import pytest
 
 
 class TestImportServiceCSVParsing:
@@ -20,6 +19,7 @@ class TestImportServiceCSVParsing:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     def test_parse_zerodha_csv(self, import_service, sample_zerodha_csv):
@@ -101,6 +101,7 @@ class TestImportServiceValidation:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     def test_validate_positive_quantity(self, import_service):
@@ -167,6 +168,7 @@ class TestImportServiceDuplicateDetection:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     def test_detect_duplicate_symbols(self, import_service):
@@ -184,7 +186,7 @@ RELIANCE,50,2600.00
 
         # At least one should be flagged as potential duplicate
         duplicate_found = any(
-            h.status == "DUPLICATE" or "duplicate" in str(getattr(h, 'warnings', [])).lower()
+            h.status == "DUPLICATE" or "duplicate" in str(getattr(h, "warnings", [])).lower()
             for h in reliance_entries
         )
         # This might vary based on implementation
@@ -210,6 +212,7 @@ class TestImportServiceFormatDetection:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     def test_detect_zerodha_by_columns(self, import_service):
@@ -260,6 +263,7 @@ class TestImportServiceExcelParsing:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     @pytest.mark.skip(reason="Requires pandas and openpyxl for Excel parsing")
@@ -276,6 +280,7 @@ class TestImportServiceConfirmation:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     @pytest.mark.asyncio
@@ -289,7 +294,7 @@ class TestImportServiceConfirmation:
         validation = await import_service.validate_for_import(result.holdings)
 
         assert validation is not None
-        assert "valid" in validation or hasattr(validation, 'is_valid')
+        assert "valid" in validation or hasattr(validation, "is_valid")
 
     @pytest.mark.asyncio
     async def test_confirm_import(self, import_service, sample_generic_csv):
@@ -303,7 +308,7 @@ class TestImportServiceConfirmation:
         mock_session.add = MagicMock()
         mock_session.commit = AsyncMock()
 
-        with patch.object(import_service, '_get_db_session', AsyncMock(return_value=mock_session)):
+        with patch.object(import_service, "_get_db_session", AsyncMock(return_value=mock_session)):
             portfolio_id = str(uuid4())
             user_id = str(uuid4())
 
@@ -324,6 +329,7 @@ class TestImportServiceErrorHandling:
     def import_service(self):
         """Create an import service instance."""
         from tensor_portfolio.services.import_service import ImportService
+
         return ImportService()
 
     def test_malformed_csv_handling(self, import_service):
@@ -404,7 +410,7 @@ class TestImportResultDataclass:
 
     def test_import_result_creation(self):
         """Test creating ImportResult instance."""
-        from tensor_portfolio.services.import_service import ImportResult, ImportedHolding
+        from tensor_portfolio.services.import_service import ImportedHolding, ImportResult
 
         holdings = [
             ImportedHolding(
@@ -429,7 +435,7 @@ class TestImportResultDataclass:
 
     def test_import_result_with_errors(self):
         """Test ImportResult with validation errors."""
-        from tensor_portfolio.services.import_service import ImportResult, ImportedHolding
+        from tensor_portfolio.services.import_service import ImportedHolding, ImportResult
 
         holdings = [
             ImportedHolding(

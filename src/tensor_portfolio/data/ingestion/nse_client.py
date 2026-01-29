@@ -8,14 +8,13 @@ Fetches stock data from NSE India including:
 - Market status
 """
 
+import asyncio
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
-import asyncio
 
 import aiohttp
-import structlog
 import pandas as pd
+import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -42,7 +41,7 @@ class NSEClient:
 
     def __init__(self):
         """Initialize the NSE client."""
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
         self._cookies = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -60,7 +59,7 @@ class NSEClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def get_quote(self, symbol: str) -> Optional[dict]:
+    async def get_quote(self, symbol: str) -> dict | None:
         """
         Get live quote for a symbol.
 
@@ -83,8 +82,12 @@ class NSEClient:
                         "change": Decimal(str(data.get("priceInfo", {}).get("change", 0))),
                         "change_pct": Decimal(str(data.get("priceInfo", {}).get("pChange", 0))),
                         "open": Decimal(str(data.get("priceInfo", {}).get("open", 0))),
-                        "high": Decimal(str(data.get("priceInfo", {}).get("intraDayHighLow", {}).get("max", 0))),
-                        "low": Decimal(str(data.get("priceInfo", {}).get("intraDayHighLow", {}).get("min", 0))),
+                        "high": Decimal(
+                            str(data.get("priceInfo", {}).get("intraDayHighLow", {}).get("max", 0))
+                        ),
+                        "low": Decimal(
+                            str(data.get("priceInfo", {}).get("intraDayHighLow", {}).get("min", 0))
+                        ),
                         "close": Decimal(str(data.get("priceInfo", {}).get("previousClose", 0))),
                         "volume": data.get("securityWiseDP", {}).get("quantityTraded", 0),
                     }
@@ -119,7 +122,9 @@ class NSEClient:
             from_date = start_date.strftime("%d-%m-%Y")
             to_date = end_date.strftime("%d-%m-%Y")
 
-            url = f"{self.API_URL}/historical/cm/equity?symbol={symbol}&from={from_date}&to={to_date}"
+            url = (
+                f"{self.API_URL}/historical/cm/equity?symbol={symbol}&from={from_date}&to={to_date}"
+            )
 
             async with session.get(url, cookies=self._cookies) as response:
                 if response.status == 200:
@@ -131,13 +136,15 @@ class NSEClient:
 
                     df = pd.DataFrame(records)
                     df["date"] = pd.to_datetime(df["CH_TIMESTAMP"])
-                    df = df.rename(columns={
-                        "CH_OPENING_PRICE": "open",
-                        "CH_TRADE_HIGH_PRICE": "high",
-                        "CH_TRADE_LOW_PRICE": "low",
-                        "CH_CLOSING_PRICE": "close",
-                        "CH_TOT_TRADED_QTY": "volume",
-                    })
+                    df = df.rename(
+                        columns={
+                            "CH_OPENING_PRICE": "open",
+                            "CH_TRADE_HIGH_PRICE": "high",
+                            "CH_TRADE_LOW_PRICE": "low",
+                            "CH_CLOSING_PRICE": "close",
+                            "CH_TOT_TRADED_QTY": "volume",
+                        }
+                    )
 
                     return df[["date", "open", "high", "low", "close", "volume"]]
 

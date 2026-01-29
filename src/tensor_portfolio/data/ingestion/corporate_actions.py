@@ -4,15 +4,12 @@ Corporate Actions data client.
 Fetches corporate action data (dividends, splits, bonuses) from various sources.
 """
 
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Optional
 import asyncio
+import contextlib
+from datetime import date, datetime
 
 import aiohttp
 import structlog
-import pandas as pd
-from bs4 import BeautifulSoup
 
 logger = structlog.get_logger(__name__)
 
@@ -38,7 +35,7 @@ class CorporateActionsClient:
 
     def __init__(self):
         """Initialize the corporate actions client."""
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create an aiohttp session."""
@@ -54,8 +51,8 @@ class CorporateActionsClient:
     async def get_upcoming_actions(
         self,
         segment: str = "equities",
-        from_date: Optional[date] = None,
-        to_date: Optional[date] = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
     ) -> list[dict]:
         """
         Get upcoming corporate actions.
@@ -110,16 +107,18 @@ class CorporateActionsClient:
             try:
                 action_type = self._determine_action_type(item.get("subject", ""))
 
-                actions.append({
-                    "symbol": item.get("symbol"),
-                    "company_name": item.get("comp"),
-                    "action_type": action_type,
-                    "subject": item.get("subject"),
-                    "ex_date": self._parse_date(item.get("exDate")),
-                    "record_date": self._parse_date(item.get("recDate")),
-                    "bc_start_date": self._parse_date(item.get("bcStartDate")),
-                    "bc_end_date": self._parse_date(item.get("bcEndDate")),
-                })
+                actions.append(
+                    {
+                        "symbol": item.get("symbol"),
+                        "company_name": item.get("comp"),
+                        "action_type": action_type,
+                        "subject": item.get("subject"),
+                        "ex_date": self._parse_date(item.get("exDate")),
+                        "record_date": self._parse_date(item.get("recDate")),
+                        "bc_start_date": self._parse_date(item.get("bcStartDate")),
+                        "bc_end_date": self._parse_date(item.get("bcEndDate")),
+                    }
+                )
 
             except Exception as e:
                 logger.debug("action_parse_error", item=item, error=str(e))
@@ -147,7 +146,7 @@ class CorporateActionsClient:
         else:
             return "other"
 
-    def _parse_date(self, date_str: Optional[str]) -> Optional[date]:
+    def _parse_date(self, date_str: str | None) -> date | None:
         """Parse date string to date object."""
         if not date_str or date_str == "-":
             return None
@@ -253,10 +252,7 @@ class CorporateActionsClient:
                 actions = self._parse_nse_actions(data)
 
                 # Filter for splits and bonuses
-                return [
-                    a for a in actions
-                    if a.get("action_type") in ["split", "bonus"]
-                ]
+                return [a for a in actions if a.get("action_type") in ["split", "bonus"]]
 
         except Exception as e:
             logger.error("split_history_error", symbol=symbol, error=str(e))
@@ -265,8 +261,8 @@ class CorporateActionsClient:
     async def get_actions_by_symbol(
         self,
         symbol: str,
-        from_date: Optional[date] = None,
-        to_date: Optional[date] = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
     ) -> list[dict]:
         """
         Get all corporate actions for a specific symbol.
@@ -315,10 +311,8 @@ class CorporateActionsClient:
     def __del__(self):
         """Cleanup on deletion."""
         if self._session and not self._session.closed:
-            try:
+            with contextlib.suppress(BaseException):
                 asyncio.get_event_loop().run_until_complete(self.close())
-            except:
-                pass
 
 
 # Import timedelta at module level

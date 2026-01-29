@@ -4,8 +4,6 @@ Email Service.
 Handles sending emails via SendGrid, AWS SES, or SMTP.
 """
 
-from typing import Optional
-
 import structlog
 
 from tensor_portfolio.config import get_settings
@@ -60,7 +58,7 @@ Tensor Portfolio Team
         to: str,
         subject: str,
         body: str,
-        html_body: Optional[str] = None,
+        html_body: str | None = None,
     ) -> bool:
         """
         Send an email.
@@ -115,12 +113,12 @@ Tensor Portfolio Team
         to: str,
         subject: str,
         body: str,
-        html_body: Optional[str] = None,
+        html_body: str | None = None,
     ) -> bool:
         """Send email via SendGrid."""
         try:
             from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Content
+            from sendgrid.helpers.mail import Content, Mail
 
             settings = self.settings
 
@@ -170,7 +168,7 @@ Tensor Portfolio Team
         to: str,
         subject: str,
         body: str,
-        html_body: Optional[str] = None,
+        html_body: str | None = None,
     ) -> bool:
         """Send email via AWS SES."""
         try:
@@ -219,13 +217,13 @@ Tensor Portfolio Team
         to: str,
         subject: str,
         body: str,
-        html_body: Optional[str] = None,
+        html_body: str | None = None,
     ) -> bool:
         """Send email via SMTP."""
         try:
             import smtplib
-            from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
+            from email.mime.text import MIMEText
 
             settings = self.settings
 
@@ -264,7 +262,7 @@ Tensor Portfolio Team
 
 
 # Singleton instance
-_email_service: Optional[EmailService] = None
+_email_service: EmailService | None = None
 
 
 def get_email_service() -> EmailService:

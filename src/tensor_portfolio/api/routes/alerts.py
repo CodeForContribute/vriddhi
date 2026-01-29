@@ -5,17 +5,13 @@ Handles system-wide alerts and notifications about market status,
 maintenance windows, and important announcements.
 """
 
-from datetime import datetime, date
-from uuid import UUID
+from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from tensor_portfolio.api.routes.auth import get_current_user
-from tensor_portfolio.api.dependencies import get_db
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -58,7 +54,6 @@ def _get_market_status_alert() -> Alert | None:
 
     Indian market hours: 9:15 AM - 3:30 PM IST (Mon-Fri)
     """
-    from datetime import timezone
     import pytz
 
     try:
@@ -77,7 +72,7 @@ def _get_market_status_alert() -> Alert | None:
                 created_at=datetime.utcnow(),
             )
 
-        market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
+        now.replace(hour=9, minute=15, second=0, microsecond=0)
         market_close = now.replace(hour=15, minute=30, second=0, microsecond=0)
         pre_open = now.replace(hour=9, minute=0, second=0, microsecond=0)
 
@@ -87,7 +82,7 @@ def _get_market_status_alert() -> Alert | None:
                 type="market_status",
                 severity="info",
                 title="Pre-Market",
-                message=f"Markets open at 9:15 AM IST. Pre-open session starts at 9:00 AM.",
+                message="Markets open at 9:15 AM IST. Pre-open session starts at 9:00 AM.",
                 is_active=True,
                 created_at=datetime.utcnow(),
             )
@@ -142,10 +137,7 @@ async def list_alerts(
     # Filter inactive if not requested
     if not include_inactive:
         now = datetime.utcnow()
-        alerts = [
-            a for a in alerts
-            if a.is_active and (a.ends_at is None or a.ends_at > now)
-        ]
+        alerts = [a for a in alerts if a.is_active and (a.ends_at is None or a.ends_at > now)]
 
     active_count = len([a for a in alerts if a.is_active])
 
@@ -196,9 +188,21 @@ async def list_alert_types(
     """
     return {
         "types": [
-            {"value": "market_status", "label": "Market Status", "description": "Market open/close notifications"},
-            {"value": "maintenance", "label": "Maintenance", "description": "Scheduled maintenance windows"},
-            {"value": "announcement", "label": "Announcement", "description": "Important system announcements"},
+            {
+                "value": "market_status",
+                "label": "Market Status",
+                "description": "Market open/close notifications",
+            },
+            {
+                "value": "maintenance",
+                "label": "Maintenance",
+                "description": "Scheduled maintenance windows",
+            },
+            {
+                "value": "announcement",
+                "label": "Announcement",
+                "description": "Important system announcements",
+            },
             {"value": "warning", "label": "Warning", "description": "System warnings and issues"},
         ]
     }

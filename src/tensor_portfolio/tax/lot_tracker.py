@@ -7,14 +7,11 @@ Each purchase is recorded as a separate tax lot with full cost basis tracking.
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
-from typing import Optional
 from uuid import UUID, uuid4
 
 import structlog
-
-from tensor_portfolio.config import settings
 
 logger = structlog.get_logger(__name__)
 
@@ -73,16 +70,16 @@ class TaxLot:
     other_charges: Decimal = Decimal("0")
 
     # For grandfathering (equity purchased before Jan 31, 2018)
-    fmv_grandfathering: Optional[Decimal] = None  # FMV on Jan 31, 2018
+    fmv_grandfathering: Decimal | None = None  # FMV on Jan 31, 2018
 
     # Source tracking
     source: LotSource = LotSource.PURCHASE
-    source_trade_id: Optional[UUID] = None
-    source_corporate_action_id: Optional[UUID] = None
+    source_trade_id: UUID | None = None
+    source_corporate_action_id: UUID | None = None
 
     # Status
     status: LotStatus = LotStatus.OPEN
-    closed_date: Optional[date] = None
+    closed_date: date | None = None
 
     # Metadata
     created_at: datetime = field(default_factory=datetime.utcnow)
@@ -97,7 +94,7 @@ class TaxLot:
         if self.cost_per_unit == Decimal("0") and self.original_quantity > 0:
             self.cost_per_unit = self.cost_basis / self.original_quantity
 
-    def holding_period_days(self, as_of: Optional[date] = None) -> int:
+    def holding_period_days(self, as_of: date | None = None) -> int:
         """
         Calculate holding period in days.
 
@@ -111,7 +108,7 @@ class TaxLot:
             as_of = date.today()
         return (as_of - self.purchase_date).days
 
-    def holding_period_months(self, as_of: Optional[date] = None) -> int:
+    def holding_period_months(self, as_of: date | None = None) -> int:
         """
         Calculate holding period in months (approximate).
 
@@ -126,7 +123,7 @@ class TaxLot:
 
     def is_ltcg_eligible(
         self,
-        as_of: Optional[date] = None,
+        as_of: date | None = None,
         holding_period_months: int = 12,
     ) -> bool:
         """
@@ -150,9 +147,9 @@ class TaxLot:
 
     def days_to_ltcg(
         self,
-        as_of: Optional[date] = None,
+        as_of: date | None = None,
         holding_period_months: int = 12,
-    ) -> Optional[int]:
+    ) -> int | None:
         """
         Calculate days until LTCG eligibility.
 
@@ -196,11 +193,9 @@ class TaxLot:
             return Decimal("0")
 
         gain = self.unrealized_gain(current_price)
-        return (gain / cost_of_remaining * 100).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        return (gain / cost_of_remaining * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    def effective_cost_per_unit(self, sale_price: Optional[Decimal] = None) -> Decimal:
+    def effective_cost_per_unit(self, sale_price: Decimal | None = None) -> Decimal:
         """
         Get effective cost per unit considering grandfathering.
 
@@ -413,8 +408,8 @@ class TaxLotTracker:
         stt: Decimal = Decimal("0"),
         stamp_duty: Decimal = Decimal("0"),
         other_charges: Decimal = Decimal("0"),
-        trade_id: Optional[UUID] = None,
-        fmv_grandfathering: Optional[Decimal] = None,
+        trade_id: UUID | None = None,
+        fmv_grandfathering: Decimal | None = None,
     ) -> TaxLot:
         """
         Create and add a lot from a purchase.
@@ -477,10 +472,7 @@ class TaxLotTracker:
         Returns:
             List of lots sorted by purchase date (FIFO order)
         """
-        lots = [
-            lot for lot in self._lots.values()
-            if lot.security_id == security_id
-        ]
+        lots = [lot for lot in self._lots.values() if lot.security_id == security_id]
 
         if only_open:
             lots = [lot for lot in lots if lot.status != LotStatus.CLOSED]
@@ -508,9 +500,7 @@ class TaxLotTracker:
         if total_quantity == 0:
             return Decimal("0")
 
-        return (total_cost / total_quantity).quantize(
-            Decimal("0.0001"), rounding=ROUND_HALF_UP
-        )
+        return (total_cost / total_quantity).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
     def get_unrealized_gains(
         self,
@@ -559,7 +549,7 @@ class TaxLotTracker:
         ex_date: date,
         bonus_ratio_new: int,
         bonus_ratio_old: int,
-        corporate_action_id: Optional[UUID] = None,
+        corporate_action_id: UUID | None = None,
     ) -> list[TaxLot]:
         """
         Process a bonus issue.
@@ -624,7 +614,7 @@ class TaxLotTracker:
         ex_date: date,
         split_ratio_new: int,
         split_ratio_old: int,
-        corporate_action_id: Optional[UUID] = None,
+        corporate_action_id: UUID | None = None,
     ) -> None:
         """
         Process a stock split.
@@ -685,10 +675,7 @@ class TaxLotTracker:
         end_date: date,
     ) -> list[TaxEvent]:
         """Get tax events within a date range."""
-        return [
-            event for event in self._events
-            if start_date <= event.sale_date <= end_date
-        ]
+        return [event for event in self._events if start_date <= event.sale_date <= end_date]
 
     def get_realized_gains_summary(
         self,

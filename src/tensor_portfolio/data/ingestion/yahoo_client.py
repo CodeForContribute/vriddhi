@@ -4,14 +4,13 @@ Yahoo Finance data client.
 Fetches stock price data from Yahoo Finance using yfinance library.
 """
 
-from datetime import date, datetime, timedelta
-from decimal import Decimal
-from typing import Optional
 import asyncio
+from datetime import date, timedelta
+from decimal import Decimal
 
+import pandas as pd
 import structlog
 import yfinance as yf
-import pandas as pd
 
 logger = structlog.get_logger(__name__)
 
@@ -33,8 +32,8 @@ class YahooFinanceClient:
     def get_historical_prices(
         self,
         symbol: str,
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         interval: str = "1d",
     ) -> pd.DataFrame:
         """
@@ -67,14 +66,16 @@ class YahooFinanceClient:
                 return pd.DataFrame()
 
             # Standardize column names
-            df = df.rename(columns={
-                "Open": "open",
-                "High": "high",
-                "Low": "low",
-                "Close": "close",
-                "Volume": "volume",
-                "Adj Close": "adj_close",
-            })
+            df = df.rename(
+                columns={
+                    "Open": "open",
+                    "High": "high",
+                    "Low": "low",
+                    "Close": "close",
+                    "Volume": "volume",
+                    "Adj Close": "adj_close",
+                }
+            )
 
             df.index.name = "date"
             return df.reset_index()
@@ -83,7 +84,7 @@ class YahooFinanceClient:
             logger.error("yahoo_fetch_error", symbol=symbol, error=str(e))
             return pd.DataFrame()
 
-    def get_current_price(self, symbol: str) -> Optional[Decimal]:
+    def get_current_price(self, symbol: str) -> Decimal | None:
         """
         Get current price for a symbol.
 
@@ -105,8 +106,8 @@ class YahooFinanceClient:
     def get_batch_prices(
         self,
         symbols: list[str],
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> dict[str, pd.DataFrame]:
         """
         Get historical prices for multiple symbols.
@@ -138,22 +139,21 @@ class YahooFinanceClient:
 
             for symbol in symbols:
                 try:
-                    if len(symbols) == 1:
-                        df = data.copy()
-                    else:
-                        df = data[symbol].copy()
+                    df = data.copy() if len(symbols) == 1 else data[symbol].copy()
 
                     if df.empty:
                         continue
 
-                    df = df.rename(columns={
-                        "Open": "open",
-                        "High": "high",
-                        "Low": "low",
-                        "Close": "close",
-                        "Volume": "volume",
-                        "Adj Close": "adj_close",
-                    })
+                    df = df.rename(
+                        columns={
+                            "Open": "open",
+                            "High": "high",
+                            "Low": "low",
+                            "Close": "close",
+                            "Volume": "volume",
+                            "Adj Close": "adj_close",
+                        }
+                    )
                     df.index.name = "date"
                     results[symbol] = df.reset_index()
 
@@ -193,25 +193,23 @@ class YahooFinanceClient:
     async def get_historical_prices_async(
         self,
         symbol: str,
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> pd.DataFrame:
         """Async wrapper for get_historical_prices."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
-            None,
-            lambda: self.get_historical_prices(symbol, start_date, end_date)
+            None, lambda: self.get_historical_prices(symbol, start_date, end_date)
         )
 
     async def get_batch_prices_async(
         self,
         symbols: list[str],
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> dict[str, pd.DataFrame]:
         """Async wrapper for get_batch_prices."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
-            None,
-            lambda: self.get_batch_prices(symbols, start_date, end_date)
+            None, lambda: self.get_batch_prices(symbols, start_date, end_date)
         )

@@ -4,14 +4,11 @@ Integration tests for broker adapters.
 Tests broker adapter interfaces with mock HTTP responses.
 """
 
-import pytest
-import pytest_asyncio
 from datetime import datetime, timedelta
-from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
+import pytest
 
 
 class TestZerodhaAdapter:
@@ -21,12 +18,14 @@ class TestZerodhaAdapter:
     def zerodha_adapter(self):
         """Create a Zerodha adapter instance."""
         from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+
         return ZerodhaAdapter(api_key="test_api_key", api_secret="test_api_secret")
 
     @pytest.fixture
     def mock_auth_token(self):
         """Create a mock auth token."""
         from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+
         return AuthToken(
             access_token="test_access_token",
             refresh_token="test_refresh_token",
@@ -89,7 +88,7 @@ class TestZerodhaAdapter:
             ],
         }
 
-        with patch.object(zerodha_adapter, '_make_request', AsyncMock(return_value=mock_response)):
+        with patch.object(zerodha_adapter, "_make_request", AsyncMock(return_value=mock_response)):
             holdings = await zerodha_adapter.get_holdings()
 
             assert len(holdings) == 2
@@ -122,7 +121,7 @@ class TestZerodhaAdapter:
             },
         }
 
-        with patch.object(zerodha_adapter, '_make_request', AsyncMock(return_value=mock_response)):
+        with patch.object(zerodha_adapter, "_make_request", AsyncMock(return_value=mock_response)):
             quote = await zerodha_adapter.get_quote("RELIANCE", "NSE")
 
             assert quote is not None
@@ -132,7 +131,7 @@ class TestZerodhaAdapter:
     @pytest.mark.asyncio
     async def test_place_order_validation(self, zerodha_adapter, mock_auth_token):
         """Test order placement validation."""
-        from tensor_portfolio.execution.brokers.base import Order, OrderType, OrderSide, ProductType
+        from tensor_portfolio.execution.brokers.base import Order, OrderSide, OrderType, ProductType
 
         zerodha_adapter.auth_token = mock_auth_token
 
@@ -152,7 +151,7 @@ class TestZerodhaAdapter:
             },
         }
 
-        with patch.object(zerodha_adapter, '_make_request', AsyncMock(return_value=mock_response)):
+        with patch.object(zerodha_adapter, "_make_request", AsyncMock(return_value=mock_response)):
             response = await zerodha_adapter.place_order(order)
 
             assert response is not None
@@ -166,12 +165,14 @@ class TestUpstoxAdapter:
     def upstox_adapter(self):
         """Create an Upstox adapter instance."""
         from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+
         return UpstoxAdapter(client_id="test_client_id", client_secret="test_client_secret")
 
     @pytest.fixture
     def mock_auth_token(self):
         """Create a mock auth token."""
         from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+
         return AuthToken(
             access_token="test_access_token",
             refresh_token="test_refresh_token",
@@ -215,7 +216,7 @@ class TestUpstoxAdapter:
             ],
         }
 
-        with patch.object(upstox_adapter, '_make_request', AsyncMock(return_value=mock_response)):
+        with patch.object(upstox_adapter, "_make_request", AsyncMock(return_value=mock_response)):
             holdings = await upstox_adapter.get_holdings()
 
             assert len(holdings) >= 1
@@ -229,6 +230,7 @@ class TestGrowwAdapter:
     def groww_adapter(self):
         """Create a Groww adapter instance (paper trading mode)."""
         from tensor_portfolio.execution.brokers.groww import GrowwAdapter
+
         return GrowwAdapter(paper_trading=True)
 
     def test_adapter_initialization(self, groww_adapter):
@@ -246,7 +248,7 @@ class TestGrowwAdapter:
     @pytest.mark.asyncio
     async def test_paper_trading_place_order(self, groww_adapter):
         """Test paper trading accepts orders."""
-        from tensor_portfolio.execution.brokers.base import Order, OrderType, OrderSide, ProductType
+        from tensor_portfolio.execution.brokers.base import Order, OrderSide, OrderType, ProductType
 
         order = Order(
             symbol="RELIANCE",
@@ -318,7 +320,7 @@ class TestBrokerAdapterBase:
 
     def test_order_dataclass(self):
         """Test Order dataclass creation."""
-        from tensor_portfolio.execution.brokers.base import Order, OrderType, OrderSide, ProductType
+        from tensor_portfolio.execution.brokers.base import Order, OrderSide, OrderType, ProductType
 
         order = Order(
             symbol="RELIANCE",
@@ -418,6 +420,7 @@ class TestBrokerErrorHandling:
     def zerodha_adapter(self):
         """Create a Zerodha adapter instance."""
         from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+
         return ZerodhaAdapter(api_key="test_api_key", api_secret="test_api_secret")
 
     @pytest.mark.asyncio
@@ -437,13 +440,10 @@ class TestBrokerErrorHandling:
         )
 
         # Mock an API error response
-        mock_error_response = {
-            "status": "error",
-            "message": "Invalid token",
-            "error_type": "TokenException",
-        }
 
-        with patch.object(zerodha_adapter, '_make_request', AsyncMock(side_effect=Exception("Invalid token"))):
+        with patch.object(
+            zerodha_adapter, "_make_request", AsyncMock(side_effect=Exception("Invalid token"))
+        ):
             with pytest.raises(Exception) as exc_info:
                 await zerodha_adapter.get_holdings()
 
@@ -465,6 +465,12 @@ class TestBrokerErrorHandling:
             scopes=[],
         )
 
-        with patch.object(zerodha_adapter, '_make_request', AsyncMock(side_effect=aiohttp.ClientError("Network error"))):
-            with pytest.raises(Exception):
-                await zerodha_adapter.get_holdings()
+        with (
+            patch.object(
+                zerodha_adapter,
+                "_make_request",
+                AsyncMock(side_effect=aiohttp.ClientError("Network error")),
+            ),
+            pytest.raises(Exception),
+        ):
+            await zerodha_adapter.get_holdings()

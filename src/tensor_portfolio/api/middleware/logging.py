@@ -11,13 +11,13 @@ import logging
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Callable, Dict, Any, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime
 
+import structlog
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
-import structlog
 
 from tensor_portfolio.config import settings
 
@@ -34,7 +34,7 @@ class JSONFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         """Format log record as JSON."""
         log_data = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname.lower(),
             "logger": record.name,
             "message": record.getMessage(),
@@ -47,8 +47,15 @@ class JSONFormatter(logging.Formatter):
             log_data["exception"] = self.formatException(record.exc_info)
 
         # Add extra fields from structlog
-        for key in ["request_id", "user_id", "endpoint", "method",
-                    "status_code", "duration_ms", "correlation_id"]:
+        for key in [
+            "request_id",
+            "user_id",
+            "endpoint",
+            "method",
+            "status_code",
+            "duration_ms",
+            "correlation_id",
+        ]:
             if hasattr(record, key):
                 log_data[key] = getattr(record, key)
 
@@ -75,9 +82,9 @@ def setup_production_logging(
     if json_format and getattr(settings, "ENVIRONMENT", "development") != "development":
         console_handler.setFormatter(JSONFormatter(service_name))
     else:
-        console_handler.setFormatter(logging.Formatter(
-            "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
-        ))
+        console_handler.setFormatter(
+            logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s")
+        )
 
     root_logger.addHandler(console_handler)
 
@@ -249,7 +256,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
 
         # Initialize Prometheus metrics if available
         try:
-            from prometheus_client import Counter, Histogram, Gauge
+            from prometheus_client import Counter, Gauge, Histogram
 
             self.request_counter = Counter(
                 "http_requests_total",
@@ -305,7 +312,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
 
             return response
 
-        except Exception as e:
+        except Exception:
             self._error_count += 1
             if self.prometheus_enabled:
                 self.request_counter.labels(
@@ -348,9 +355,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             "total_errors": self._error_count,
             "active_requests": self._active_requests,
             "error_rate": (
-                self._error_count / self._request_count
-                if self._request_count > 0
-                else 0
+                self._error_count / self._request_count if self._request_count > 0 else 0
             ),
         }
 

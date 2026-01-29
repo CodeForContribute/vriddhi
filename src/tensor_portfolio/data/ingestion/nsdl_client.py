@@ -4,14 +4,14 @@ NSDL (National Securities Depository Limited) data client.
 Fetches FII/DII flow data from NSDL website.
 """
 
+import asyncio
+import contextlib
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
-import asyncio
 
 import aiohttp
-import structlog
 import pandas as pd
+import structlog
 from bs4 import BeautifulSoup
 
 logger = structlog.get_logger(__name__)
@@ -31,7 +31,7 @@ class NSDLClient:
 
     def __init__(self):
         """Initialize the NSDL client."""
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create an aiohttp session."""
@@ -47,7 +47,7 @@ class NSDLClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def get_fii_dii_data(self, target_date: Optional[date] = None) -> Optional[dict]:
+    async def get_fii_dii_data(self, target_date: date | None = None) -> dict | None:
         """
         Get FII/DII investment data for a specific date.
 
@@ -85,9 +85,15 @@ class NSDLClient:
                                 if row_date == target_date:
                                     return {
                                         "date": row_date,
-                                        "fii_buy": self._parse_decimal(cells[1].get_text(strip=True)),
-                                        "fii_sell": self._parse_decimal(cells[2].get_text(strip=True)),
-                                        "fii_net": self._parse_decimal(cells[3].get_text(strip=True)),
+                                        "fii_buy": self._parse_decimal(
+                                            cells[1].get_text(strip=True)
+                                        ),
+                                        "fii_sell": self._parse_decimal(
+                                            cells[2].get_text(strip=True)
+                                        ),
+                                        "fii_net": self._parse_decimal(
+                                            cells[3].get_text(strip=True)
+                                        ),
                                         "dii_buy": Decimal("0"),  # May need separate endpoint
                                         "dii_sell": Decimal("0"),
                                         "dii_net": Decimal("0"),
@@ -152,12 +158,20 @@ class NSDLClient:
                                 row_date = datetime.strptime(date_cell, "%d-%b-%Y").date()
 
                                 if start_date <= row_date <= end_date:
-                                    records.append({
-                                        "date": row_date,
-                                        "fii_buy": self._parse_decimal(cells[1].get_text(strip=True)),
-                                        "fii_sell": self._parse_decimal(cells[2].get_text(strip=True)),
-                                        "fii_net": self._parse_decimal(cells[3].get_text(strip=True)),
-                                    })
+                                    records.append(
+                                        {
+                                            "date": row_date,
+                                            "fii_buy": self._parse_decimal(
+                                                cells[1].get_text(strip=True)
+                                            ),
+                                            "fii_sell": self._parse_decimal(
+                                                cells[2].get_text(strip=True)
+                                            ),
+                                            "fii_net": self._parse_decimal(
+                                                cells[3].get_text(strip=True)
+                                            ),
+                                        }
+                                    )
                             except:
                                 continue
 
@@ -167,7 +181,7 @@ class NSDLClient:
             logger.error("nsdl_historical_error", error=str(e))
             return pd.DataFrame()
 
-    async def get_latest_fii_dii_data(self) -> Optional[dict]:
+    async def get_latest_fii_dii_data(self) -> dict | None:
         """
         Get the most recent FII/DII data available.
 
@@ -201,9 +215,15 @@ class NSDLClient:
                                     latest_date = row_date
                                     latest_record = {
                                         "date": row_date,
-                                        "fii_buy": self._parse_decimal(cells[1].get_text(strip=True)),
-                                        "fii_sell": self._parse_decimal(cells[2].get_text(strip=True)),
-                                        "fii_net": self._parse_decimal(cells[3].get_text(strip=True)),
+                                        "fii_buy": self._parse_decimal(
+                                            cells[1].get_text(strip=True)
+                                        ),
+                                        "fii_sell": self._parse_decimal(
+                                            cells[2].get_text(strip=True)
+                                        ),
+                                        "fii_net": self._parse_decimal(
+                                            cells[3].get_text(strip=True)
+                                        ),
                                         "dii_buy": Decimal("0"),
                                         "dii_sell": Decimal("0"),
                                         "dii_net": Decimal("0"),
@@ -220,7 +240,5 @@ class NSDLClient:
     def __del__(self):
         """Cleanup on deletion."""
         if self._session and not self._session.closed:
-            try:
+            with contextlib.suppress(BaseException):
                 asyncio.get_event_loop().run_until_complete(self.close())
-            except:
-                pass

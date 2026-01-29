@@ -7,9 +7,8 @@ with correct tax rates for FY 2024-25.
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
-from typing import Optional
 
 import structlog
 
@@ -134,8 +133,8 @@ class TaxClassifier:
 
     def __init__(
         self,
-        ltcg_exemption_limit: Optional[Decimal] = None,
-        user_slab_rate: Optional[Decimal] = None,
+        ltcg_exemption_limit: Decimal | None = None,
+        user_slab_rate: Decimal | None = None,
     ):
         """
         Initialize tax classifier.
@@ -330,9 +329,7 @@ class TaxClassifier:
                     self.ltcg_exemption_used_ytd += exemption_used
 
                 if exemption_used > 0:
-                    notes.append(
-                        f"LTCG exemption applied: Rs {exemption_used:,.2f}"
-                    )
+                    notes.append(f"LTCG exemption applied: Rs {exemption_used:,.2f}")
 
             notes.append("Equity LTCG taxed at 10%")
 
@@ -373,14 +370,10 @@ class TaxClassifier:
             )
 
         # Calculate tax
-        tax_amount = (taxable_gain * tax_rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        tax_amount = (taxable_gain * tax_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         # Calculate cess (4% on tax)
-        cess = (tax_amount * self.CESS_RATE).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        cess = (tax_amount * self.CESS_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         # Surcharge calculation (simplified - actual depends on total income)
         surcharge = Decimal("0")
@@ -390,11 +383,9 @@ class TaxClassifier:
         # Effective rate
         effective_rate = Decimal("0")
         if gain > 0:
-            effective_rate = (total_tax / gain).quantize(
-                Decimal("0.0001"), rounding=ROUND_HALF_UP
-            )
+            effective_rate = (total_tax / gain).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
-        notes.append(f"Health & Education Cess: 4%")
+        notes.append("Health & Education Cess: 4%")
 
         return TaxCalculation(
             tax_type=tax_type,
@@ -493,9 +484,7 @@ class TaxClassifier:
             "exemption_used_ytd": str(self.ltcg_exemption_used_ytd),
             "exemption_remaining": str(self.ltcg_exemption - self.ltcg_exemption_used_ytd),
             "utilization_percentage": str(
-                (self.ltcg_exemption_used_ytd / self.ltcg_exemption * 100).quantize(
-                    Decimal("0.01")
-                )
+                (self.ltcg_exemption_used_ytd / self.ltcg_exemption * 100).quantize(Decimal("0.01"))
             ),
         }
 
@@ -522,33 +511,39 @@ class TaxClassifier:
             SecurityTaxCategory.EQUITY_ETF,
             SecurityTaxCategory.HYBRID_MF_EQUITY,
         }:
-            rules.update({
-                "stcg_rate": "15%",
-                "ltcg_rate": "10%",
-                "ltcg_exemption": f"Rs {self.ltcg_exemption:,.0f}",
-                "grandfathering": "Applicable for pre-31-Jan-2018 purchases",
-                "indexation": "Not applicable",
-            })
+            rules.update(
+                {
+                    "stcg_rate": "15%",
+                    "ltcg_rate": "10%",
+                    "ltcg_exemption": f"Rs {self.ltcg_exemption:,.0f}",
+                    "grandfathering": "Applicable for pre-31-Jan-2018 purchases",
+                    "indexation": "Not applicable",
+                }
+            )
         elif security_category in {
             SecurityTaxCategory.DEBT_MF,
             SecurityTaxCategory.DEBT_ETF,
             SecurityTaxCategory.LIQUID_MF,
         }:
-            rules.update({
-                "stcg_rate": "As per income tax slab",
-                "ltcg_rate": "As per slab (post Apr-2023) / 20% with indexation (pre Apr-2023)",
-                "ltcg_exemption": "Not applicable",
-                "grandfathering": "Not applicable",
-                "indexation": "Only for pre-Apr-2023 purchases",
-                "note": "Debt MFs purchased after Apr 1, 2023 have no LTCG benefit",
-            })
+            rules.update(
+                {
+                    "stcg_rate": "As per income tax slab",
+                    "ltcg_rate": "As per slab (post Apr-2023) / 20% with indexation (pre Apr-2023)",
+                    "ltcg_exemption": "Not applicable",
+                    "grandfathering": "Not applicable",
+                    "indexation": "Only for pre-Apr-2023 purchases",
+                    "note": "Debt MFs purchased after Apr 1, 2023 have no LTCG benefit",
+                }
+            )
         elif security_category == SecurityTaxCategory.SGS:
-            rules.update({
-                "stcg_rate": "As per income tax slab",
-                "ltcg_rate": "Exempt if held to maturity",
-                "ltcg_exemption": "Full exemption at maturity",
-                "grandfathering": "Not applicable",
-                "indexation": "Available for premature redemption",
-            })
+            rules.update(
+                {
+                    "stcg_rate": "As per income tax slab",
+                    "ltcg_rate": "Exempt if held to maturity",
+                    "ltcg_exemption": "Full exemption at maturity",
+                    "grandfathering": "Not applicable",
+                    "indexation": "Available for premature redemption",
+                }
+            )
 
         return rules

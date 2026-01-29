@@ -9,22 +9,20 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Optional, Dict, Any, List
-from dataclasses import dataclass, asdict
+from typing import Any
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from pydantic import BaseModel
-
-from tensor_portfolio.config import settings
 
 logger = logging.getLogger("audit")
 
 
 class AuditAction(str, Enum):
     """Types of auditable actions."""
+
     # Authentication
     LOGIN = "auth.login"
     LOGOUT = "auth.logout"
@@ -74,6 +72,7 @@ class AuditAction(str, Enum):
 
 class AuditSeverity(str, Enum):
     """Severity level for audit events."""
+
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"
@@ -82,21 +81,22 @@ class AuditSeverity(str, Enum):
 @dataclass
 class AuditEvent:
     """Represents an audit log event."""
+
     event_id: str
     timestamp: str
     action: str
     severity: str
-    user_id: Optional[str]
-    user_email: Optional[str]
+    user_id: str | None
+    user_email: str | None
     ip_address: str
-    user_agent: Optional[str]
-    request_id: Optional[str]
-    resource_type: Optional[str]
-    resource_id: Optional[str]
-    details: Dict[str, Any]
+    user_agent: str | None
+    request_id: str | None
+    resource_type: str | None
+    resource_id: str | None
+    details: dict[str, Any]
     status: str  # success, failure
-    error_message: Optional[str]
-    duration_ms: Optional[float]
+    error_message: str | None
+    duration_ms: float | None
 
     def to_json(self) -> str:
         """Convert to JSON string for logging."""
@@ -107,40 +107,33 @@ class AuditLogger:
     """Centralized audit logging service."""
 
     # Map endpoints to audit actions
-    ENDPOINT_ACTIONS: Dict[str, tuple[AuditAction, AuditSeverity]] = {
+    ENDPOINT_ACTIONS: dict[str, tuple[AuditAction, AuditSeverity]] = {
         # Authentication
         ("POST", "/api/auth/login"): (AuditAction.LOGIN, AuditSeverity.INFO),
         ("POST", "/api/auth/logout"): (AuditAction.LOGOUT, AuditSeverity.INFO),
         ("POST", "/api/auth/refresh"): (AuditAction.TOKEN_REFRESH, AuditSeverity.INFO),
         ("POST", "/api/auth/password"): (AuditAction.PASSWORD_CHANGE, AuditSeverity.WARNING),
-
         # User operations
         ("POST", "/api/users"): (AuditAction.USER_CREATE, AuditSeverity.WARNING),
         ("DELETE", "/api/users"): (AuditAction.USER_DELETE, AuditSeverity.CRITICAL),
         ("PUT", "/api/users/profile"): (AuditAction.PROFILE_UPDATE, AuditSeverity.INFO),
-
         # Portfolio operations
         ("POST", "/api/portfolios"): (AuditAction.PORTFOLIO_CREATE, AuditSeverity.INFO),
         ("DELETE", "/api/portfolios"): (AuditAction.PORTFOLIO_DELETE, AuditSeverity.WARNING),
         ("POST", "/api/portfolios/import"): (AuditAction.HOLDINGS_IMPORT, AuditSeverity.INFO),
-
         # Trading operations
         ("POST", "/api/orders"): (AuditAction.ORDER_PLACE, AuditSeverity.CRITICAL),
         ("DELETE", "/api/orders"): (AuditAction.ORDER_CANCEL, AuditSeverity.WARNING),
-
         # Broker operations
         ("POST", "/api/brokers/connect"): (AuditAction.BROKER_CONNECT, AuditSeverity.WARNING),
         ("DELETE", "/api/brokers"): (AuditAction.BROKER_DISCONNECT, AuditSeverity.WARNING),
         ("POST", "/api/brokers/sync"): (AuditAction.BROKER_SYNC, AuditSeverity.INFO),
-
         # Optimization
         ("POST", "/api/optimize"): (AuditAction.OPTIMIZATION_RUN, AuditSeverity.INFO),
         ("POST", "/api/optimize/apply"): (AuditAction.OPTIMIZATION_APPLY, AuditSeverity.CRITICAL),
-
         # Reports
         ("POST", "/api/reports"): (AuditAction.REPORT_GENERATE, AuditSeverity.INFO),
         ("GET", "/api/export"): (AuditAction.EXPORT_DATA, AuditSeverity.INFO),
-
         # Admin
         ("POST", "/api/admin/api-keys"): (AuditAction.API_KEY_CREATE, AuditSeverity.CRITICAL),
         ("DELETE", "/api/admin/api-keys"): (AuditAction.API_KEY_REVOKE, AuditSeverity.CRITICAL),
@@ -181,9 +174,7 @@ class AuditLogger:
 
         return False
 
-    def get_action_info(
-        self, method: str, path: str
-    ) -> tuple[AuditAction, AuditSeverity]:
+    def get_action_info(self, method: str, path: str) -> tuple[AuditAction, AuditSeverity]:
         """Get audit action and severity for an endpoint."""
         # Check exact match first
         if (method, path) in self.ENDPOINT_ACTIONS:
@@ -211,12 +202,12 @@ class AuditLogger:
         request: Request,
         response: Response,
         duration_ms: float,
-        action: Optional[AuditAction] = None,
-        severity: Optional[AuditSeverity] = None,
-        resource_type: Optional[str] = None,
-        resource_id: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-        error_message: Optional[str] = None,
+        action: AuditAction | None = None,
+        severity: AuditSeverity | None = None,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        details: dict[str, Any] | None = None,
+        error_message: str | None = None,
     ) -> AuditEvent:
         """Create an audit event from request/response."""
         # Get user info from request state
@@ -232,7 +223,7 @@ class AuditLogger:
 
         return AuditEvent(
             event_id=str(uuid.uuid4()),
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             action=action.value if isinstance(action, AuditAction) else action,
             severity=severity.value if isinstance(severity, AuditSeverity) else severity,
             user_id=str(user.id) if user else None,
@@ -308,9 +299,10 @@ class AuditMiddleware(BaseHTTPMiddleware):
 def audit_operation(
     action: AuditAction,
     severity: AuditSeverity = AuditSeverity.INFO,
-    resource_type: Optional[str] = None,
+    resource_type: str | None = None,
 ):
     """Decorator to add audit logging to a function."""
+
     def decorator(func):
         async def wrapper(request: Request, *args, **kwargs):
             start_time = time.time()
@@ -348,26 +340,27 @@ def audit_operation(
                 audit_logger.log_event(event)
 
         return wrapper
+
     return decorator
 
 
 # Convenience function for manual audit logging
 def log_audit(
     action: AuditAction,
-    user_id: Optional[str],
-    user_email: Optional[str],
+    user_id: str | None,
+    user_email: str | None,
     ip_address: str,
     severity: AuditSeverity = AuditSeverity.INFO,
-    resource_type: Optional[str] = None,
-    resource_id: Optional[str] = None,
-    details: Optional[Dict[str, Any]] = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    details: dict[str, Any] | None = None,
     status: str = "success",
-    error_message: Optional[str] = None,
+    error_message: str | None = None,
 ) -> None:
     """Manually log an audit event."""
     event = AuditEvent(
         event_id=str(uuid.uuid4()),
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         action=action.value,
         severity=severity.value,
         user_id=user_id,

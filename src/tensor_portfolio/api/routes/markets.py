@@ -13,23 +13,19 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, delete, func, or_, and_
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import (
-    Security as SecurityModel,
-    Price as PriceModel,
-    MutualFundNAV as MutualFundNAVModel,
-    FIIDIIFlow as FIIDIIFlowModel,
-    Watchlist as WatchlistModel,
-    WatchlistItem as WatchlistItemModel,
-    WatchlistItemType,
-    SecurityType,
-    Exchange,
-)
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.data.models import FIIDIIFlow as FIIDIIFlowModel
+from tensor_portfolio.data.models import MutualFundNAV as MutualFundNAVModel
+from tensor_portfolio.data.models import Price as PriceModel
+from tensor_portfolio.data.models import Security as SecurityModel
+from tensor_portfolio.data.models import SecurityType, WatchlistItemType
+from tensor_portfolio.data.models import Watchlist as WatchlistModel
+from tensor_portfolio.data.models import WatchlistItem as WatchlistItemModel
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -39,8 +35,10 @@ router = APIRouter()
 # Response Schemas
 # ============================================================================
 
+
 class MarketStatusResponse(BaseModel):
     """Market status response."""
+
     market: str
     status: Literal["open", "closed", "pre_open", "post_close"]
     timestamp: datetime
@@ -49,6 +47,7 @@ class MarketStatusResponse(BaseModel):
 
 class IndexQuote(BaseModel):
     """Index quote data."""
+
     symbol: str
     name: str
     last_price: Decimal
@@ -63,6 +62,7 @@ class IndexQuote(BaseModel):
 
 class StockQuote(BaseModel):
     """Stock quote data."""
+
     symbol: str
     name: str
     exchange: str | None = None
@@ -84,6 +84,7 @@ class StockQuote(BaseModel):
 
 class StockSearchResult(BaseModel):
     """Stock search result."""
+
     symbol: str
     name: str
     exchange: str | None = None
@@ -94,6 +95,7 @@ class StockSearchResult(BaseModel):
 
 class StockDetail(BaseModel):
     """Detailed stock information."""
+
     symbol: str
     name: str
     isin: str | None = None
@@ -119,6 +121,7 @@ class StockDetail(BaseModel):
 
 class HistoricalPrice(BaseModel):
     """Historical price data point."""
+
     date: date
     open: Decimal
     high: Decimal
@@ -130,6 +133,7 @@ class HistoricalPrice(BaseModel):
 
 class MutualFundSearchResult(BaseModel):
     """Mutual fund search result."""
+
     scheme_code: str
     symbol: str
     name: str
@@ -139,6 +143,7 @@ class MutualFundSearchResult(BaseModel):
 
 class MutualFundDetail(BaseModel):
     """Detailed mutual fund information."""
+
     scheme_code: str
     symbol: str
     name: str
@@ -161,6 +166,7 @@ class MutualFundDetail(BaseModel):
 
 class HistoricalNAV(BaseModel):
     """Historical NAV data point."""
+
     date: date
     nav: Decimal
     repurchase_price: Decimal | None = None
@@ -169,6 +175,7 @@ class HistoricalNAV(BaseModel):
 
 class TopMover(BaseModel):
     """Top mover stock."""
+
     symbol: str
     name: str
     last_price: Decimal
@@ -179,6 +186,7 @@ class TopMover(BaseModel):
 
 class FIIDIIActivity(BaseModel):
     """FII/DII activity data."""
+
     date: date
     fii_buy_value: Decimal
     fii_sell_value: Decimal
@@ -190,6 +198,7 @@ class FIIDIIActivity(BaseModel):
 
 class WatchlistCreate(BaseModel):
     """Create watchlist request."""
+
     name: str = Field(..., min_length=1, max_length=100)
     description: str | None = None
     is_default: bool = False
@@ -197,6 +206,7 @@ class WatchlistCreate(BaseModel):
 
 class WatchlistUpdate(BaseModel):
     """Update watchlist request."""
+
     name: str | None = Field(None, min_length=1, max_length=100)
     description: str | None = None
     is_default: bool | None = None
@@ -204,6 +214,7 @@ class WatchlistUpdate(BaseModel):
 
 class WatchlistItemCreate(BaseModel):
     """Add item to watchlist request."""
+
     symbol: str = Field(..., min_length=1, max_length=50)
     item_type: str = Field(default="stock")
     scheme_code: str | None = None
@@ -214,6 +225,7 @@ class WatchlistItemCreate(BaseModel):
 
 class WatchlistItemResponse(BaseModel):
     """Watchlist item response."""
+
     id: str
     symbol: str
     item_type: str
@@ -234,6 +246,7 @@ class WatchlistItemResponse(BaseModel):
 
 class WatchlistResponse(BaseModel):
     """Watchlist response."""
+
     id: str
     name: str
     description: str | None = None
@@ -249,6 +262,7 @@ class WatchlistResponse(BaseModel):
 
 class PaginatedResponse(BaseModel):
     """Generic paginated response wrapper."""
+
     items: list
     total: int
     page: int
@@ -260,6 +274,7 @@ class PaginatedResponse(BaseModel):
 # Market Status & Overview
 # ============================================================================
 
+
 @router.get("/status", response_model=MarketStatusResponse)
 async def get_market_status():
     """
@@ -267,7 +282,6 @@ async def get_market_status():
 
     Checks NSE trading hours (9:15 AM - 3:30 PM IST on weekdays).
     """
-    from datetime import timezone
     import pytz
 
     ist = pytz.timezone("Asia/Kolkata")
@@ -276,10 +290,7 @@ async def get_market_status():
     # Market is closed on weekends
     if now.weekday() >= 5:
         return MarketStatusResponse(
-            market="NSE",
-            status="closed",
-            timestamp=now,
-            message="Market is closed on weekends"
+            market="NSE", status="closed", timestamp=now, message="Market is closed on weekends"
         )
 
     market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -288,31 +299,19 @@ async def get_market_status():
 
     if now < pre_open_start:
         return MarketStatusResponse(
-            market="NSE",
-            status="closed",
-            timestamp=now,
-            message="Market opens at 9:15 AM IST"
+            market="NSE", status="closed", timestamp=now, message="Market opens at 9:15 AM IST"
         )
     elif now < market_open:
         return MarketStatusResponse(
-            market="NSE",
-            status="pre_open",
-            timestamp=now,
-            message="Pre-open session in progress"
+            market="NSE", status="pre_open", timestamp=now, message="Pre-open session in progress"
         )
     elif now < market_close:
         return MarketStatusResponse(
-            market="NSE",
-            status="open",
-            timestamp=now,
-            message="Market is open for trading"
+            market="NSE", status="open", timestamp=now, message="Market is open for trading"
         )
     else:
         return MarketStatusResponse(
-            market="NSE",
-            status="closed",
-            timestamp=now,
-            message="Market closed for the day"
+            market="NSE", status="closed", timestamp=now, message="Market closed for the day"
         )
 
 
@@ -353,18 +352,20 @@ async def get_indices(
             change = current.close - prev.close
             change_pct = (change / prev.close * 100) if prev.close else Decimal("0")
 
-            response.append(IndexQuote(
-                symbol=idx.symbol,
-                name=idx.name,
-                last_price=current.close,
-                change=change,
-                change_percent=change_pct.quantize(Decimal("0.01")),
-                open=current.open,
-                high=current.high,
-                low=current.low,
-                prev_close=prev.close,
-                timestamp=datetime.combine(current.date, datetime.min.time())
-            ))
+            response.append(
+                IndexQuote(
+                    symbol=idx.symbol,
+                    name=idx.name,
+                    last_price=current.close,
+                    change=change,
+                    change_percent=change_pct.quantize(Decimal("0.01")),
+                    open=current.open,
+                    high=current.high,
+                    low=current.low,
+                    prev_close=prev.close,
+                    timestamp=datetime.combine(current.date, datetime.min.time()),
+                )
+            )
 
     # Return simulated data if no indices found
     if not response:
@@ -376,7 +377,7 @@ async def get_indices(
                 change=Decimal("125.30"),
                 change_percent=Decimal("0.56"),
                 prev_close=Decimal("22375.20"),
-                timestamp=datetime.now()
+                timestamp=datetime.now(),
             ),
             IndexQuote(
                 symbol="SENSEX",
@@ -385,7 +386,7 @@ async def get_indices(
                 change=Decimal("350.25"),
                 change_percent=Decimal("0.47"),
                 prev_close=Decimal("73900.50"),
-                timestamp=datetime.now()
+                timestamp=datetime.now(),
             ),
             IndexQuote(
                 symbol="NIFTY BANK",
@@ -394,7 +395,7 @@ async def get_indices(
                 change=Decimal("-120.50"),
                 change_percent=Decimal("-0.25"),
                 prev_close=Decimal("47920.50"),
-                timestamp=datetime.now()
+                timestamp=datetime.now(),
             ),
         ]
 
@@ -412,19 +413,15 @@ async def get_top_movers(
     Get top gainers or losers for the day.
     """
     # Get stocks with latest prices
-    subquery = (
-        select(
-            PriceModel.security_id,
-            PriceModel.close,
-            PriceModel.open,
-            PriceModel.volume,
-            func.row_number().over(
-                partition_by=PriceModel.security_id,
-                order_by=PriceModel.date.desc()
-            ).label("rn")
-        )
-        .subquery()
-    )
+    subquery = select(
+        PriceModel.security_id,
+        PriceModel.close,
+        PriceModel.open,
+        PriceModel.volume,
+        func.row_number()
+        .over(partition_by=PriceModel.security_id, order_by=PriceModel.date.desc())
+        .label("rn"),
+    ).subquery()
 
     result = await db.execute(
         select(
@@ -432,7 +429,7 @@ async def get_top_movers(
             SecurityModel.name,
             subquery.c.close,
             subquery.c.open,
-            subquery.c.volume
+            subquery.c.volume,
         )
         .join(subquery, SecurityModel.id == subquery.c.security_id)
         .where(subquery.c.rn == 1)
@@ -446,15 +443,17 @@ async def get_top_movers(
     for stock in stocks:
         if stock.open and stock.open > 0:
             change = stock.close - stock.open
-            change_pct = (change / stock.open * 100)
-            movers.append(TopMover(
-                symbol=stock.symbol,
-                name=stock.name,
-                last_price=stock.close,
-                change=change,
-                change_percent=change_pct.quantize(Decimal("0.01")),
-                volume=stock.volume
-            ))
+            change_pct = change / stock.open * 100
+            movers.append(
+                TopMover(
+                    symbol=stock.symbol,
+                    name=stock.name,
+                    last_price=stock.close,
+                    change=change,
+                    change_percent=change_pct.quantize(Decimal("0.01")),
+                    volume=stock.volume,
+                )
+            )
 
     # Sort by change percent
     movers.sort(key=lambda x: x.change_percent, reverse=(mover_type == "gainers"))
@@ -463,19 +462,89 @@ async def get_top_movers(
     if not movers:
         if mover_type == "gainers":
             movers = [
-                TopMover(symbol="TATASTEEL", name="Tata Steel Ltd", last_price=Decimal("165.50"), change=Decimal("12.30"), change_percent=Decimal("8.03"), volume=25000000),
-                TopMover(symbol="HINDALCO", name="Hindalco Industries Ltd", last_price=Decimal("625.40"), change=Decimal("42.15"), change_percent=Decimal("7.23"), volume=18000000),
-                TopMover(symbol="JSWSTEEL", name="JSW Steel Ltd", last_price=Decimal("875.25"), change=Decimal("52.10"), change_percent=Decimal("6.33"), volume=12000000),
-                TopMover(symbol="ADANIPORTS", name="Adani Ports and SEZ Ltd", last_price=Decimal("1380.00"), change=Decimal("75.50"), change_percent=Decimal("5.79"), volume=8000000),
-                TopMover(symbol="COALINDIA", name="Coal India Ltd", last_price=Decimal("485.60"), change=Decimal("22.40"), change_percent=Decimal("4.84"), volume=15000000),
+                TopMover(
+                    symbol="TATASTEEL",
+                    name="Tata Steel Ltd",
+                    last_price=Decimal("165.50"),
+                    change=Decimal("12.30"),
+                    change_percent=Decimal("8.03"),
+                    volume=25000000,
+                ),
+                TopMover(
+                    symbol="HINDALCO",
+                    name="Hindalco Industries Ltd",
+                    last_price=Decimal("625.40"),
+                    change=Decimal("42.15"),
+                    change_percent=Decimal("7.23"),
+                    volume=18000000,
+                ),
+                TopMover(
+                    symbol="JSWSTEEL",
+                    name="JSW Steel Ltd",
+                    last_price=Decimal("875.25"),
+                    change=Decimal("52.10"),
+                    change_percent=Decimal("6.33"),
+                    volume=12000000,
+                ),
+                TopMover(
+                    symbol="ADANIPORTS",
+                    name="Adani Ports and SEZ Ltd",
+                    last_price=Decimal("1380.00"),
+                    change=Decimal("75.50"),
+                    change_percent=Decimal("5.79"),
+                    volume=8000000,
+                ),
+                TopMover(
+                    symbol="COALINDIA",
+                    name="Coal India Ltd",
+                    last_price=Decimal("485.60"),
+                    change=Decimal("22.40"),
+                    change_percent=Decimal("4.84"),
+                    volume=15000000,
+                ),
             ]
         else:
             movers = [
-                TopMover(symbol="SUNPHARMA", name="Sun Pharmaceutical Industries", last_price=Decimal("1425.30"), change=Decimal("-65.20"), change_percent=Decimal("-4.37"), volume=6000000),
-                TopMover(symbol="DRREDDY", name="Dr. Reddy's Laboratories", last_price=Decimal("6250.00"), change=Decimal("-180.50"), change_percent=Decimal("-2.81"), volume=2500000),
-                TopMover(symbol="CIPLA", name="Cipla Ltd", last_price=Decimal("1520.75"), change=Decimal("-38.25"), change_percent=Decimal("-2.45"), volume=4000000),
-                TopMover(symbol="DIVISLAB", name="Divi's Laboratories Ltd", last_price=Decimal("4125.00"), change=Decimal("-85.00"), change_percent=Decimal("-2.02"), volume=1200000),
-                TopMover(symbol="APOLLOHOSP", name="Apollo Hospitals Enterprise", last_price=Decimal("6850.00"), change=Decimal("-125.00"), change_percent=Decimal("-1.79"), volume=800000),
+                TopMover(
+                    symbol="SUNPHARMA",
+                    name="Sun Pharmaceutical Industries",
+                    last_price=Decimal("1425.30"),
+                    change=Decimal("-65.20"),
+                    change_percent=Decimal("-4.37"),
+                    volume=6000000,
+                ),
+                TopMover(
+                    symbol="DRREDDY",
+                    name="Dr. Reddy's Laboratories",
+                    last_price=Decimal("6250.00"),
+                    change=Decimal("-180.50"),
+                    change_percent=Decimal("-2.81"),
+                    volume=2500000,
+                ),
+                TopMover(
+                    symbol="CIPLA",
+                    name="Cipla Ltd",
+                    last_price=Decimal("1520.75"),
+                    change=Decimal("-38.25"),
+                    change_percent=Decimal("-2.45"),
+                    volume=4000000,
+                ),
+                TopMover(
+                    symbol="DIVISLAB",
+                    name="Divi's Laboratories Ltd",
+                    last_price=Decimal("4125.00"),
+                    change=Decimal("-85.00"),
+                    change_percent=Decimal("-2.02"),
+                    volume=1200000,
+                ),
+                TopMover(
+                    symbol="APOLLOHOSP",
+                    name="Apollo Hospitals Enterprise",
+                    last_price=Decimal("6850.00"),
+                    change=Decimal("-125.00"),
+                    change_percent=Decimal("-1.79"),
+                    volume=800000,
+                ),
             ]
 
     return movers[:limit]
@@ -506,7 +575,7 @@ async def get_fii_dii_activity(
             fii_net_value=f.fii_net_value,
             dii_buy_value=f.dii_buy_value,
             dii_sell_value=f.dii_sell_value,
-            dii_net_value=f.dii_net_value
+            dii_net_value=f.dii_net_value,
         )
         for f in flows
     ]
@@ -534,6 +603,7 @@ async def get_fii_dii_activity(
 # Stocks
 # ============================================================================
 
+
 @router.get("/stocks", response_model=PaginatedResponse)
 async def list_stocks(
     index: str | None = Query(None, description="Filter by index (NIFTY50, NIFTY100, etc.)"),
@@ -547,8 +617,7 @@ async def list_stocks(
     Browse stocks with filtering and pagination.
     """
     query = select(SecurityModel).where(
-        SecurityModel.security_type == SecurityType.EQUITY,
-        SecurityModel.is_active.is_(True)
+        SecurityModel.security_type == SecurityType.EQUITY, SecurityModel.is_active.is_(True)
     )
 
     if sector:
@@ -557,16 +626,12 @@ async def list_stocks(
         query = query.where(SecurityModel.market_cap_category == market_cap)
 
     # Get total count
-    count_result = await db.execute(
-        select(func.count()).select_from(query.subquery())
-    )
+    count_result = await db.execute(select(func.count()).select_from(query.subquery()))
     total = count_result.scalar() or 0
 
     # Get paginated results
     result = await db.execute(
-        query.order_by(SecurityModel.symbol)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        query.order_by(SecurityModel.symbol).offset((page - 1) * page_size).limit(page_size)
     )
     stocks = result.scalars().all()
 
@@ -594,23 +659,21 @@ async def list_stocks(
                 "volume": current.volume,
             }
 
-        items.append(StockQuote(
-            symbol=stock.symbol,
-            name=stock.name,
-            exchange=stock.exchange.value if stock.exchange else None,
-            sector=stock.sector,
-            industry=stock.industry,
-            **quote_data
-        ))
+        items.append(
+            StockQuote(
+                symbol=stock.symbol,
+                name=stock.name,
+                exchange=stock.exchange.value if stock.exchange else None,
+                sector=stock.sector,
+                industry=stock.industry,
+                **quote_data,
+            )
+        )
 
     total_pages = (total + page_size - 1) // page_size
 
     return PaginatedResponse(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-        total_pages=total_pages
+        items=items, total=total, page=page, page_size=page_size, total_pages=total_pages
     )
 
 
@@ -630,15 +693,12 @@ async def search_stocks(
         .where(
             SecurityModel.security_type == SecurityType.EQUITY,
             SecurityModel.is_active.is_(True),
-            or_(
-                SecurityModel.symbol.ilike(search_term),
-                SecurityModel.name.ilike(search_term)
-            )
+            or_(SecurityModel.symbol.ilike(search_term), SecurityModel.name.ilike(search_term)),
         )
         .order_by(
             # Prioritize exact symbol matches
             SecurityModel.symbol.ilike(q.upper()).desc(),
-            SecurityModel.symbol
+            SecurityModel.symbol,
         )
         .limit(limit)
     )
@@ -651,7 +711,7 @@ async def search_stocks(
             exchange=s.exchange.value if s.exchange else None,
             security_type=s.security_type.value,
             sector=s.sector,
-            market_cap_category=s.market_cap_category
+            market_cap_category=s.market_cap_category,
         )
         for s in stocks
     ]
@@ -666,18 +726,16 @@ async def get_stock_detail(
     Get detailed information for a stock.
     """
     result = await db.execute(
-        select(SecurityModel)
-        .where(
+        select(SecurityModel).where(
             SecurityModel.symbol == symbol.upper(),
-            SecurityModel.security_type == SecurityType.EQUITY
+            SecurityModel.security_type == SecurityType.EQUITY,
         )
     )
     stock = result.scalar_one_or_none()
 
     if not stock:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Stock {symbol} not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Stock {symbol} not found"
         )
 
     # Get latest prices and 52-week high/low
@@ -723,7 +781,7 @@ async def get_stock_detail(
         lot_size=stock.lot_size,
         is_fo_enabled=stock.is_fo_enabled,
         listing_date=stock.listing_date,
-        **quote_data
+        **quote_data,
     )
 
 
@@ -736,18 +794,16 @@ async def get_stock_quote(
     Get live quote for a stock.
     """
     result = await db.execute(
-        select(SecurityModel)
-        .where(
+        select(SecurityModel).where(
             SecurityModel.symbol == symbol.upper(),
-            SecurityModel.security_type == SecurityType.EQUITY
+            SecurityModel.security_type == SecurityType.EQUITY,
         )
     )
     stock = result.scalar_one_or_none()
 
     if not stock:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Stock {symbol} not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Stock {symbol} not found"
         )
 
     # Get latest prices
@@ -761,8 +817,7 @@ async def get_stock_quote(
 
     if not prices:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No price data for {symbol}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"No price data for {symbol}"
         )
 
     current = prices[0]
@@ -785,7 +840,7 @@ async def get_stock_quote(
         volume=current.volume,
         sector=stock.sector,
         industry=stock.industry,
-        timestamp=datetime.combine(current.date, datetime.min.time())
+        timestamp=datetime.combine(current.date, datetime.min.time()),
     )
 
 
@@ -801,18 +856,16 @@ async def get_stock_historical(
     Get historical price data for a stock.
     """
     result = await db.execute(
-        select(SecurityModel)
-        .where(
+        select(SecurityModel).where(
             SecurityModel.symbol == symbol.upper(),
-            SecurityModel.security_type == SecurityType.EQUITY
+            SecurityModel.security_type == SecurityType.EQUITY,
         )
     )
     stock = result.scalar_one_or_none()
 
     if not stock:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Stock {symbol} not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Stock {symbol} not found"
         )
 
     # Calculate date range
@@ -837,7 +890,7 @@ async def get_stock_historical(
         .where(
             PriceModel.security_id == stock.id,
             PriceModel.date >= from_date,
-            PriceModel.date <= to_date
+            PriceModel.date <= to_date,
         )
         .order_by(PriceModel.date.asc())
     )
@@ -851,7 +904,7 @@ async def get_stock_historical(
             low=p.low,
             close=p.close,
             adj_close=p.adj_close,
-            volume=p.volume
+            volume=p.volume,
         )
         for p in prices
     ]
@@ -860,6 +913,7 @@ async def get_stock_historical(
 # ============================================================================
 # Mutual Funds
 # ============================================================================
+
 
 @router.get("/mutual-funds", response_model=PaginatedResponse)
 async def list_mutual_funds(
@@ -873,8 +927,7 @@ async def list_mutual_funds(
     Browse mutual funds with filtering and pagination.
     """
     query = select(SecurityModel).where(
-        SecurityModel.security_type == SecurityType.MUTUAL_FUND,
-        SecurityModel.is_active.is_(True)
+        SecurityModel.security_type == SecurityType.MUTUAL_FUND, SecurityModel.is_active.is_(True)
     )
 
     if category:
@@ -883,16 +936,12 @@ async def list_mutual_funds(
         query = query.where(SecurityModel.fund_house == fund_house)
 
     # Get total count
-    count_result = await db.execute(
-        select(func.count()).select_from(query.subquery())
-    )
+    count_result = await db.execute(select(func.count()).select_from(query.subquery()))
     total = count_result.scalar() or 0
 
     # Get paginated results
     result = await db.execute(
-        query.order_by(SecurityModel.name)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        query.order_by(SecurityModel.name).offset((page - 1) * page_size).limit(page_size)
     )
     funds = result.scalars().all()
 
@@ -905,24 +954,22 @@ async def list_mutual_funds(
             .order_by(MutualFundNAVModel.date.desc())
             .limit(1)
         )
-        nav = nav_result.scalar_one_or_none()
+        nav_result.scalar_one_or_none()
 
-        items.append(MutualFundSearchResult(
-            scheme_code=fund.amfi_code or "",
-            symbol=fund.symbol,
-            name=fund.name,
-            fund_house=fund.fund_house,
-            category=fund.fund_category
-        ))
+        items.append(
+            MutualFundSearchResult(
+                scheme_code=fund.amfi_code or "",
+                symbol=fund.symbol,
+                name=fund.name,
+                fund_house=fund.fund_house,
+                category=fund.fund_category,
+            )
+        )
 
     total_pages = (total + page_size - 1) // page_size
 
     return PaginatedResponse(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-        total_pages=total_pages
+        items=items, total=total, page=page, page_size=page_size, total_pages=total_pages
     )
 
 
@@ -945,8 +992,8 @@ async def search_mutual_funds(
             or_(
                 SecurityModel.name.ilike(search_term),
                 SecurityModel.amfi_code.ilike(search_term),
-                SecurityModel.symbol.ilike(search_term)
-            )
+                SecurityModel.symbol.ilike(search_term),
+            ),
         )
         .order_by(SecurityModel.name)
         .limit(limit)
@@ -959,7 +1006,7 @@ async def search_mutual_funds(
             symbol=f.symbol,
             name=f.name,
             fund_house=f.fund_house,
-            category=f.fund_category
+            category=f.fund_category,
         )
         for f in funds
     ]
@@ -974,21 +1021,18 @@ async def get_mutual_fund_detail(
     Get detailed information for a mutual fund.
     """
     result = await db.execute(
-        select(SecurityModel)
-        .where(
+        select(SecurityModel).where(
             SecurityModel.security_type == SecurityType.MUTUAL_FUND,
             or_(
-                SecurityModel.amfi_code == scheme_code,
-                SecurityModel.symbol == scheme_code.upper()
-            )
+                SecurityModel.amfi_code == scheme_code, SecurityModel.symbol == scheme_code.upper()
+            ),
         )
     )
     fund = result.scalar_one_or_none()
 
     if not fund:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Mutual fund {scheme_code} not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Mutual fund {scheme_code} not found"
         )
 
     # Get NAV history for performance calculation
@@ -1026,7 +1070,7 @@ async def get_mutual_fund_detail(
         for key, target_date in periods.items():
             old_nav = find_nav_at_date(target_date)
             if old_nav and old_nav > 0:
-                returns = ((current_nav.nav - old_nav) / old_nav * 100)
+                returns = (current_nav.nav - old_nav) / old_nav * 100
                 nav_data[key] = returns.quantize(Decimal("0.01"))
 
     return MutualFundDetail(
@@ -1036,7 +1080,7 @@ async def get_mutual_fund_detail(
         isin=fund.isin,
         fund_house=fund.fund_house,
         category=fund.fund_category,
-        **nav_data
+        **nav_data,
     )
 
 
@@ -1052,21 +1096,18 @@ async def get_mutual_fund_historical(
     Get historical NAV data for a mutual fund.
     """
     result = await db.execute(
-        select(SecurityModel)
-        .where(
+        select(SecurityModel).where(
             SecurityModel.security_type == SecurityType.MUTUAL_FUND,
             or_(
-                SecurityModel.amfi_code == scheme_code,
-                SecurityModel.symbol == scheme_code.upper()
-            )
+                SecurityModel.amfi_code == scheme_code, SecurityModel.symbol == scheme_code.upper()
+            ),
         )
     )
     fund = result.scalar_one_or_none()
 
     if not fund:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Mutual fund {scheme_code} not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Mutual fund {scheme_code} not found"
         )
 
     # Calculate date range
@@ -1091,7 +1132,7 @@ async def get_mutual_fund_historical(
         .where(
             MutualFundNAVModel.security_id == fund.id,
             MutualFundNAVModel.date >= from_date,
-            MutualFundNAVModel.date <= to_date
+            MutualFundNAVModel.date <= to_date,
         )
         .order_by(MutualFundNAVModel.date.asc())
     )
@@ -1099,10 +1140,7 @@ async def get_mutual_fund_historical(
 
     return [
         HistoricalNAV(
-            date=n.date,
-            nav=n.nav,
-            repurchase_price=n.repurchase_price,
-            sale_price=n.sale_price
+            date=n.date, nav=n.nav, repurchase_price=n.repurchase_price, sale_price=n.sale_price
         )
         for n in navs
     ]
@@ -1111,6 +1149,7 @@ async def get_mutual_fund_historical(
 # ============================================================================
 # Watchlists
 # ============================================================================
+
 
 @router.get("/watchlists", response_model=list[WatchlistResponse])
 async def list_watchlists(
@@ -1146,10 +1185,10 @@ async def list_watchlists(
                     notes=item.notes,
                     alert_price_above=item.alert_price_above,
                     alert_price_below=item.alert_price_below,
-                    added_at=item.added_at
+                    added_at=item.added_at,
                 )
                 for item in w.items
-            ]
+            ],
         )
         for w in watchlists
     ]
@@ -1168,27 +1207,23 @@ async def create_watchlist(
 
     # Check for duplicate name
     existing = await db.execute(
-        select(WatchlistModel)
-        .where(
-            WatchlistModel.user_id == user_id,
-            WatchlistModel.name == request.name
+        select(WatchlistModel).where(
+            WatchlistModel.user_id == user_id, WatchlistModel.name == request.name
         )
     )
     if existing.scalar_one_or_none():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Watchlist '{request.name}' already exists"
+            detail=f"Watchlist '{request.name}' already exists",
         )
 
     # If setting as default, unset other defaults
     if request.is_default:
-        await db.execute(
-            select(WatchlistModel)
-            .where(WatchlistModel.user_id == user_id)
-        )
+        await db.execute(select(WatchlistModel).where(WatchlistModel.user_id == user_id))
         result = await db.execute(
-            select(WatchlistModel)
-            .where(WatchlistModel.user_id == user_id, WatchlistModel.is_default.is_(True))
+            select(WatchlistModel).where(
+                WatchlistModel.user_id == user_id, WatchlistModel.is_default.is_(True)
+            )
         )
         for w in result.scalars().all():
             w.is_default = False
@@ -1198,7 +1233,7 @@ async def create_watchlist(
         user_id=user_id,
         name=request.name,
         description=request.description,
-        is_default=request.is_default
+        is_default=request.is_default,
     )
     db.add(watchlist)
     await db.commit()
@@ -1212,7 +1247,7 @@ async def create_watchlist(
         created_at=watchlist.created_at,
         updated_at=watchlist.updated_at,
         item_count=0,
-        items=[]
+        items=[],
     )
 
 
@@ -1230,16 +1265,13 @@ async def get_watchlist(
         .options(selectinload(WatchlistModel.items))
         .where(
             WatchlistModel.id == UUID(watchlist_id),
-            WatchlistModel.user_id == UUID(current_user["user_id"])
+            WatchlistModel.user_id == UUID(current_user["user_id"]),
         )
     )
     watchlist = result.scalar_one_or_none()
 
     if not watchlist:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist not found")
 
     # Get current prices for all items
     items_with_prices = []
@@ -1252,13 +1284,12 @@ async def get_watchlist(
             notes=item.notes,
             alert_price_above=item.alert_price_above,
             alert_price_below=item.alert_price_below,
-            added_at=item.added_at
+            added_at=item.added_at,
         )
 
         # Look up security and price
         security_result = await db.execute(
-            select(SecurityModel)
-            .where(SecurityModel.symbol == item.symbol)
+            select(SecurityModel).where(SecurityModel.symbol == item.symbol)
         )
         security = security_result.scalar_one_or_none()
 
@@ -1280,8 +1311,7 @@ async def get_watchlist(
                     item_data.last_price = current.nav
                     item_data.change = current.nav - prev.nav
                     item_data.change_percent = (
-                        (item_data.change / prev.nav * 100)
-                        if prev.nav else Decimal("0")
+                        (item_data.change / prev.nav * 100) if prev.nav else Decimal("0")
                     ).quantize(Decimal("0.01"))
             else:
                 price_result = await db.execute(
@@ -1297,8 +1327,7 @@ async def get_watchlist(
                     item_data.last_price = current.close
                     item_data.change = current.close - prev.close
                     item_data.change_percent = (
-                        (item_data.change / prev.close * 100)
-                        if prev.close else Decimal("0")
+                        (item_data.change / prev.close * 100) if prev.close else Decimal("0")
                     ).quantize(Decimal("0.01"))
 
         items_with_prices.append(item_data)
@@ -1311,7 +1340,7 @@ async def get_watchlist(
         created_at=watchlist.created_at,
         updated_at=watchlist.updated_at,
         item_count=len(items_with_prices),
-        items=items_with_prices
+        items=items_with_prices,
     )
 
 
@@ -1330,33 +1359,26 @@ async def update_watchlist(
     result = await db.execute(
         select(WatchlistModel)
         .options(selectinload(WatchlistModel.items))
-        .where(
-            WatchlistModel.id == UUID(watchlist_id),
-            WatchlistModel.user_id == user_id
-        )
+        .where(WatchlistModel.id == UUID(watchlist_id), WatchlistModel.user_id == user_id)
     )
     watchlist = result.scalar_one_or_none()
 
     if not watchlist:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist not found")
 
     # Check for duplicate name if renaming
     if request.name and request.name != watchlist.name:
         existing = await db.execute(
-            select(WatchlistModel)
-            .where(
+            select(WatchlistModel).where(
                 WatchlistModel.user_id == user_id,
                 WatchlistModel.name == request.name,
-                WatchlistModel.id != UUID(watchlist_id)
+                WatchlistModel.id != UUID(watchlist_id),
             )
         )
         if existing.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Watchlist '{request.name}' already exists"
+                detail=f"Watchlist '{request.name}' already exists",
             )
 
     # Update fields
@@ -1368,11 +1390,10 @@ async def update_watchlist(
         if request.is_default:
             # Unset other defaults
             other_defaults = await db.execute(
-                select(WatchlistModel)
-                .where(
+                select(WatchlistModel).where(
                     WatchlistModel.user_id == user_id,
                     WatchlistModel.is_default.is_(True),
-                    WatchlistModel.id != UUID(watchlist_id)
+                    WatchlistModel.id != UUID(watchlist_id),
                 )
             )
             for w in other_defaults.scalars().all():
@@ -1399,10 +1420,10 @@ async def update_watchlist(
                 notes=item.notes,
                 alert_price_above=item.alert_price_above,
                 alert_price_below=item.alert_price_below,
-                added_at=item.added_at
+                added_at=item.added_at,
             )
             for item in watchlist.items
-        ]
+        ],
     )
 
 
@@ -1416,25 +1437,25 @@ async def delete_watchlist(
     Delete a watchlist and all its items.
     """
     result = await db.execute(
-        select(WatchlistModel)
-        .where(
+        select(WatchlistModel).where(
             WatchlistModel.id == UUID(watchlist_id),
-            WatchlistModel.user_id == UUID(current_user["user_id"])
+            WatchlistModel.user_id == UUID(current_user["user_id"]),
         )
     )
     watchlist = result.scalar_one_or_none()
 
     if not watchlist:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist not found")
 
     await db.delete(watchlist)
     await db.commit()
 
 
-@router.post("/watchlists/{watchlist_id}/items", response_model=WatchlistItemResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/watchlists/{watchlist_id}/items",
+    response_model=WatchlistItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def add_watchlist_item(
     watchlist_id: str,
     request: WatchlistItemCreate,
@@ -1446,32 +1467,27 @@ async def add_watchlist_item(
     """
     # Verify watchlist ownership
     result = await db.execute(
-        select(WatchlistModel)
-        .where(
+        select(WatchlistModel).where(
             WatchlistModel.id == UUID(watchlist_id),
-            WatchlistModel.user_id == UUID(current_user["user_id"])
+            WatchlistModel.user_id == UUID(current_user["user_id"]),
         )
     )
     watchlist = result.scalar_one_or_none()
 
     if not watchlist:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist not found")
 
     # Check for duplicate symbol
     existing = await db.execute(
-        select(WatchlistItemModel)
-        .where(
+        select(WatchlistItemModel).where(
             WatchlistItemModel.watchlist_id == UUID(watchlist_id),
-            WatchlistItemModel.symbol == request.symbol.upper()
+            WatchlistItemModel.symbol == request.symbol.upper(),
         )
     )
     if existing.scalar_one_or_none():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Symbol '{request.symbol}' is already in this watchlist"
+            detail=f"Symbol '{request.symbol}' is already in this watchlist",
         )
 
     # Map string to enum
@@ -1491,7 +1507,7 @@ async def add_watchlist_item(
         scheme_code=request.scheme_code,
         notes=request.notes,
         alert_price_above=request.alert_price_above,
-        alert_price_below=request.alert_price_below
+        alert_price_below=request.alert_price_below,
     )
     db.add(item)
     await db.commit()
@@ -1505,7 +1521,7 @@ async def add_watchlist_item(
         notes=item.notes,
         alert_price_above=item.alert_price_above,
         alert_price_below=item.alert_price_below,
-        added_at=item.added_at
+        added_at=item.added_at,
     )
 
 
@@ -1521,32 +1537,26 @@ async def remove_watchlist_item(
     """
     # Verify watchlist ownership
     watchlist_result = await db.execute(
-        select(WatchlistModel)
-        .where(
+        select(WatchlistModel).where(
             WatchlistModel.id == UUID(watchlist_id),
-            WatchlistModel.user_id == UUID(current_user["user_id"])
+            WatchlistModel.user_id == UUID(current_user["user_id"]),
         )
     )
     if not watchlist_result.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist not found")
 
     # Delete the item
     result = await db.execute(
-        select(WatchlistItemModel)
-        .where(
+        select(WatchlistItemModel).where(
             WatchlistItemModel.id == UUID(item_id),
-            WatchlistItemModel.watchlist_id == UUID(watchlist_id)
+            WatchlistItemModel.watchlist_id == UUID(watchlist_id),
         )
     )
     item = result.scalar_one_or_none()
 
     if not item:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Watchlist item not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Watchlist item not found"
         )
 
     await db.delete(item)

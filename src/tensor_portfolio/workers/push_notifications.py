@@ -4,15 +4,14 @@ Push Notification Worker Tasks.
 Handles sending push notifications to mobile devices via Firebase Cloud Messaging (FCM).
 """
 
-from datetime import datetime, timedelta
-from typing import Optional
 import json
 import os
+from datetime import datetime, timedelta
 
 import structlog
 
-from tensor_portfolio.workers.celery_app import celery_app
 from tensor_portfolio.config import get_settings
+from tensor_portfolio.workers.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
 
@@ -42,7 +41,9 @@ def _init_firebase():
             return True
 
         # Load credentials from path or JSON string
-        if settings.firebase.credentials_path and os.path.exists(settings.firebase.credentials_path):
+        if settings.firebase.credentials_path and os.path.exists(
+            settings.firebase.credentials_path
+        ):
             cred = credentials.Certificate(settings.firebase.credentials_path)
         elif settings.firebase.credentials_json:
             cred_dict = json.loads(settings.firebase.credentials_json.get_secret_value())
@@ -88,7 +89,7 @@ def send_push_notification(
     device_tokens: list[str],
     title: str,
     body: str,
-    data: Optional[dict] = None,
+    data: dict | None = None,
     notification_type: str = "general",
     priority: str = "normal",
 ):
@@ -189,7 +190,9 @@ def send_push_notification(
                     logger.warning(
                         "fcm_token_failed",
                         token_index=idx,
-                        error=str(send_response.exception) if send_response.exception else "Unknown",
+                        error=(
+                            str(send_response.exception) if send_response.exception else "Unknown"
+                        ),
                     )
 
         logger.info(
@@ -228,7 +231,7 @@ def send_notification_to_user(
     user_id: str,
     title: str,
     body: str,
-    data: Optional[dict] = None,
+    data: dict | None = None,
     notification_type: str = "general",
     priority: str = "normal",
 ):
@@ -247,7 +250,9 @@ def send_notification_to_user(
     """
     try:
         from uuid import UUID
+
         from sqlalchemy import select
+
         from tensor_portfolio.data.models import DeviceToken
 
         # Fetch device tokens from database using sync session
@@ -256,7 +261,7 @@ def send_notification_to_user(
             result = session.execute(
                 select(DeviceToken.device_token)
                 .where(DeviceToken.user_id == UUID(user_id))
-                .where(DeviceToken.is_active == True)
+                .where(DeviceToken.is_active)
             )
             tokens = [row[0] for row in result.fetchall()]
         finally:
@@ -449,15 +454,14 @@ def cleanup_inactive_tokens():
     """
     try:
         from sqlalchemy import delete
+
         from tensor_portfolio.data.models import DeviceToken
 
         # Get sync database session
         session = _get_sync_db_session()
         try:
             cutoff = datetime.utcnow() - timedelta(days=30)
-            result = session.execute(
-                delete(DeviceToken).where(DeviceToken.updated_at < cutoff)
-            )
+            result = session.execute(delete(DeviceToken).where(DeviceToken.updated_at < cutoff))
             session.commit()
             cleaned_count = result.rowcount
 

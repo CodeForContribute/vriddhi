@@ -27,12 +27,17 @@ Formula:
        COA = Actual Cost
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional
+from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import structlog
+
+if TYPE_CHECKING:
+    from tensor_portfolio.tax.lot_tracker import TaxLot
 
 logger = structlog.get_logger(__name__)
 
@@ -46,7 +51,7 @@ class GrandfatheredCost:
     """Result of grandfathering calculation."""
 
     original_cost: Decimal
-    jan_31_2018_fmv: Optional[Decimal]
+    jan_31_2018_fmv: Decimal | None
     sale_price: Decimal
     grandfathered_cost: Decimal
     applies: bool
@@ -93,7 +98,7 @@ class GrandfatheringCalculator:
 
     GRANDFATHERING_DATE = GRANDFATHERING_DATE
 
-    def __init__(self, fmv_provider: Optional["FMVProvider"] = None):
+    def __init__(self, fmv_provider: FMVProvider | None = None):
         """
         Initialize calculator.
 
@@ -124,7 +129,7 @@ class GrandfatheringCalculator:
     def calculate_grandfathered_cost(
         self,
         original_cost: Decimal,
-        jan_31_2018_fmv: Optional[Decimal],
+        jan_31_2018_fmv: Decimal | None,
         sale_price: Decimal,
         purchase_date: date,
         is_equity: bool = True,
@@ -193,25 +198,15 @@ class GrandfatheringCalculator:
 
         # Add explanation
         if sale_price > jan_31_2018_fmv > original_cost:
-            notes.append(
-                f"Case: Sale > FMV > Cost. Using FMV as cost basis."
-            )
+            notes.append("Case: Sale > FMV > Cost. Using FMV as cost basis.")
         elif sale_price > original_cost > jan_31_2018_fmv:
-            notes.append(
-                f"Case: Sale > Cost > FMV. Using original cost as basis."
-            )
+            notes.append("Case: Sale > Cost > FMV. Using original cost as basis.")
         elif jan_31_2018_fmv > sale_price > original_cost:
-            notes.append(
-                f"Case: FMV > Sale > Cost. Using sale price as cost (no gain/loss)."
-            )
+            notes.append("Case: FMV > Sale > Cost. Using sale price as cost (no gain/loss).")
         elif original_cost > sale_price:
-            notes.append(
-                f"Case: Cost > Sale. Actual loss; no grandfathering benefit."
-            )
+            notes.append("Case: Cost > Sale. Actual loss; no grandfathering benefit.")
         elif jan_31_2018_fmv > sale_price and original_cost > sale_price:
-            notes.append(
-                f"Case: Both FMV and Cost > Sale. Using original cost (actual loss)."
-            )
+            notes.append("Case: Both FMV and Cost > Sale. Using original cost (actual loss).")
 
         notes.append(f"Grandfathered cost: Rs {grandfathered_cost:,.2f}")
         notes.append(f"Capital gain: Rs {capital_gain:,.2f}")
@@ -257,7 +252,7 @@ class GrandfatheringCalculator:
 
     def calculate_for_lot(
         self,
-        lot: "TaxLot",
+        lot: TaxLot,
         sale_price: Decimal,
     ) -> GrandfatheredCost:
         """
@@ -294,7 +289,7 @@ class GrandfatheringCalculator:
 
     def bulk_calculate(
         self,
-        lots: list["TaxLot"],
+        lots: list[TaxLot],
         sale_prices: dict[str, Decimal],
     ) -> dict[str, GrandfatheredCost]:
         """
@@ -316,7 +311,7 @@ class GrandfatheringCalculator:
 
     def estimate_tax_savings(
         self,
-        lots: list["TaxLot"],
+        lots: list[TaxLot],
         sale_prices: dict[str, Decimal],
         ltcg_rate: Decimal = Decimal("0.10"),
     ) -> dict:
@@ -376,7 +371,7 @@ class FMVProvider:
     In production, this would query a database or API.
     """
 
-    def __init__(self, fmv_data: Optional[dict[str, Decimal]] = None):
+    def __init__(self, fmv_data: dict[str, Decimal] | None = None):
         """
         Initialize FMV provider.
 
@@ -422,7 +417,7 @@ class FMVProvider:
             if symbol not in self.fmv_data:
                 self.fmv_data[symbol] = fmv
 
-    def get_fmv(self, symbol: str) -> Optional[Decimal]:
+    def get_fmv(self, symbol: str) -> Decimal | None:
         """
         Get FMV for a symbol as on Jan 31, 2018.
 

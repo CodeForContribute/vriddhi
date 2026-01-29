@@ -11,21 +11,19 @@ Provides WebSocket endpoints for:
 import json
 
 import structlog
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException, status
-from jose import jwt, JWTError
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from jose import JWTError, jwt
 
-from tensor_portfolio.config import get_settings
 from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.config import get_settings
 from tensor_portfolio.services.websocket_service import (
-    ConnectionManager,
-    WebSocketMessage,
     MessageType,
-    SubscriptionType,
-    get_connection_manager,
-    PriceStreamService,
-    PortfolioStreamService,
-    OrderStreamService,
     NotificationStreamService,
+    OrderStreamService,
+    PortfolioStreamService,
+    PriceStreamService,
+    WebSocketMessage,
+    get_connection_manager,
 )
 
 logger = structlog.get_logger(__name__)
@@ -299,6 +297,7 @@ async def websocket_status(
 
 
 # Helper functions for publishing updates (used by other services)
+
 
 async def publish_price_update(
     symbol: str,

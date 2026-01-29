@@ -7,18 +7,17 @@ Handles optimization job submission, status tracking, and results retrieval.
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
-import json
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import Portfolio, OptimizationRun
-from tensor_portfolio.workers.optimization import run_optimization, run_backtest
+from tensor_portfolio.api.routes.auth import get_current_user
+from tensor_portfolio.data.models import OptimizationRun, Portfolio
+from tensor_portfolio.workers.optimization import run_backtest, run_optimization
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -161,7 +160,9 @@ class BacktestResult(BaseModel):
 async def start_optimization(
     request: OptimizationRequest | None = None,
     portfolio_id: str | None = Query(None, description="Portfolio ID (query param for mobile)"),
-    risk_aversion: float | None = Query(None, ge=0, le=10, description="Risk aversion (query param for mobile)"),
+    risk_aversion: float | None = Query(
+        None, ge=0, le=10, description="Risk aversion (query param for mobile)"
+    ),
     tax_awareness: bool | None = Query(None, description="Tax awareness (query param for mobile)"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -181,7 +182,9 @@ async def start_optimization(
     if request is None and portfolio_id is not None:
         request = OptimizationRequest(
             portfolio_id=portfolio_id,
-            risk_aversion=Decimal(str(risk_aversion)) if risk_aversion is not None else Decimal("2.0"),
+            risk_aversion=(
+                Decimal(str(risk_aversion)) if risk_aversion is not None else Decimal("2.0")
+            ),
             tax_aware=tax_awareness if tax_awareness is not None else True,
         )
     elif request is None:
@@ -404,6 +407,7 @@ async def cancel_optimization(
 
     # Revoke Celery task if running
     from tensor_portfolio.workers.celery_app import celery_app
+
     celery_app.control.revoke(job_id, terminate=True)
 
     logger.info("optimization_cancelled", job_id=job_id, user_id=user_id)

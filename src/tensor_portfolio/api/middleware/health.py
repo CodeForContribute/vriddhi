@@ -8,14 +8,14 @@ including database, Redis, external APIs, and internal services.
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import field
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Optional, Dict, Any, List, Callable
+from typing import Any
 
+import aiohttp
 from fastapi import APIRouter, Response
 from pydantic import BaseModel
-import aiohttp
 
 from tensor_portfolio.config import settings
 
@@ -26,6 +26,7 @@ router = APIRouter(tags=["Health"])
 
 class HealthStatus(str, Enum):
     """Health check status values."""
+
     HEALTHY = "healthy"
     DEGRADED = "degraded"
     UNHEALTHY = "unhealthy"
@@ -33,22 +34,24 @@ class HealthStatus(str, Enum):
 
 class ComponentHealth(BaseModel):
     """Health status for a single component."""
+
     name: str
     status: HealthStatus
-    latency_ms: Optional[float] = None
-    message: Optional[str] = None
-    details: Optional[Dict[str, Any]] = None
-    last_check: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    latency_ms: float | None = None
+    message: str | None = None
+    details: dict[str, Any] | None = None
+    last_check: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class SystemHealth(BaseModel):
     """Overall system health response."""
+
     status: HealthStatus
     version: str
     environment: str
     timestamp: datetime
     uptime_seconds: float
-    components: List[ComponentHealth]
+    components: list[ComponentHealth]
 
 
 # Track startup time for uptime calculation
@@ -152,11 +155,7 @@ async def check_celery() -> ComponentHealth:
         )
 
 
-async def check_external_api(
-    name: str,
-    url: str,
-    timeout: float = 5.0
-) -> ComponentHealth:
+async def check_external_api(name: str, url: str, timeout: float = 5.0) -> ComponentHealth:
     """Check external API health."""
     start = time.time()
     try:
@@ -178,7 +177,7 @@ async def check_external_api(
                         latency_ms=latency,
                         message=f"API returned status {response.status}",
                     )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return ComponentHealth(
             name=name,
             status=HealthStatus.UNHEALTHY,
@@ -288,11 +287,13 @@ async def health_check(response: Response) -> SystemHealth:
     components = []
     for check in checks:
         if isinstance(check, Exception):
-            components.append(ComponentHealth(
-                name="unknown",
-                status=HealthStatus.UNHEALTHY,
-                message=str(check),
-            ))
+            components.append(
+                ComponentHealth(
+                    name="unknown",
+                    status=HealthStatus.UNHEALTHY,
+                    message=str(check),
+                )
+            )
         else:
             components.append(check)
 
@@ -311,14 +312,14 @@ async def health_check(response: Response) -> SystemHealth:
         status=overall_status,
         version=settings.VERSION,
         environment=settings.ENVIRONMENT,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         uptime_seconds=time.time() - _startup_time,
         components=components,
     )
 
 
 @router.get("/health/live")
-async def liveness_probe() -> Dict[str, str]:
+async def liveness_probe() -> dict[str, str]:
     """
     Kubernetes liveness probe.
 
@@ -329,7 +330,7 @@ async def liveness_probe() -> Dict[str, str]:
 
 
 @router.get("/health/ready")
-async def readiness_probe(response: Response) -> Dict[str, Any]:
+async def readiness_probe(response: Response) -> dict[str, Any]:
     """
     Kubernetes readiness probe.
 
@@ -341,8 +342,7 @@ async def readiness_probe(response: Response) -> Dict[str, Any]:
     redis_health = await check_redis()
 
     is_ready = (
-        db_health.status != HealthStatus.UNHEALTHY and
-        redis_health.status != HealthStatus.UNHEALTHY
+        db_health.status != HealthStatus.UNHEALTHY and redis_health.status != HealthStatus.UNHEALTHY
     )
 
     if not is_ready:
@@ -358,7 +358,7 @@ async def readiness_probe(response: Response) -> Dict[str, Any]:
 
 
 @router.get("/health/startup")
-async def startup_probe(response: Response) -> Dict[str, Any]:
+async def startup_probe(response: Response) -> dict[str, Any]:
     """
     Kubernetes startup probe.
 

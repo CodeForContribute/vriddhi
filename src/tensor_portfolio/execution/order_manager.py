@@ -11,25 +11,18 @@ Manages the lifecycle of orders:
 Provides a unified interface for executing trades across brokers.
 """
 
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Optional, Callable, Awaitable
-from collections import deque
-import asyncio
 
 import structlog
 
-from tensor_portfolio.execution.brokers.base import (
-    BrokerAdapter,
-    Order,
-    OrderResponse,
-    OrderStatus,
-    OrderSide,
-    Exchange,
-)
-from tensor_portfolio.execution.rebalancer import Trade, ExecutionPlan
+from tensor_portfolio.execution.brokers.base import BrokerAdapter, Order, OrderResponse, OrderStatus
+from tensor_portfolio.execution.rebalancer import ExecutionPlan, Trade
 
 logger = structlog.get_logger(__name__)
 
@@ -74,11 +67,11 @@ class ManagedOrder:
     """Order being managed by the order manager."""
 
     trade: Trade
-    order: Optional[Order] = None
-    response: Optional[OrderResponse] = None
+    order: Order | None = None
+    response: OrderResponse | None = None
     status: OrderStatus = OrderStatus.PENDING
-    submitted_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    submitted_at: datetime | None = None
+    completed_at: datetime | None = None
     events: list[OrderEvent] = field(default_factory=list)
     retries: int = 0
     max_retries: int = 3
@@ -132,7 +125,7 @@ class ExecutionReport:
     total_value_executed: Decimal
     total_fees: Decimal
     execution_start: datetime
-    execution_end: Optional[datetime]
+    execution_end: datetime | None
     orders: list[ManagedOrder]
     errors: list[str] = field(default_factory=list)
 
@@ -182,7 +175,7 @@ class OrderQueue:
         managed_order.add_event(OrderEventType.QUEUED)
         self._queue.append(managed_order)
 
-    def get_next(self) -> Optional[ManagedOrder]:
+    def get_next(self) -> ManagedOrder | None:
         """Get next order from queue."""
         if self._queue:
             return self._queue.popleft()
@@ -192,7 +185,7 @@ class OrderQueue:
         """Mark order as being processed."""
         self._processing[order_id] = managed_order
 
-    def mark_complete(self, order_id: str) -> Optional[ManagedOrder]:
+    def mark_complete(self, order_id: str) -> ManagedOrder | None:
         """Mark order as complete and move to completed list."""
         if order_id in self._processing:
             managed_order = self._processing.pop(order_id)
@@ -362,13 +355,10 @@ class OrderManager:
         """Process all orders in queue."""
         self._running = True
 
-        while self._running and (
-            self.queue.pending_count > 0 or self.queue.processing_count > 0
-        ):
+        while self._running and (self.queue.pending_count > 0 or self.queue.processing_count > 0):
             # Submit new orders up to max concurrent
             while (
-                self.queue.pending_count > 0
-                and self.queue.processing_count < self.max_concurrent
+                self.queue.pending_count > 0 and self.queue.processing_count < self.max_concurrent
             ):
                 managed = self.queue.get_next()
                 if managed:
@@ -502,7 +492,7 @@ class OrderManager:
     def _generate_report(
         self,
         start_time: datetime,
-        orders: Optional[list[ManagedOrder]] = None,
+        orders: list[ManagedOrder] | None = None,
     ) -> ExecutionReport:
         """Generate execution report."""
         all_orders = orders or self.queue.get_all_orders()
@@ -518,9 +508,7 @@ class OrderManager:
         )
 
         total_fees = sum(
-            o.trade.transaction_cost.total
-            for o in all_orders
-            if o.status == OrderStatus.COMPLETE
+            o.trade.transaction_cost.total for o in all_orders if o.status == OrderStatus.COMPLETE
         )
 
         errors = [

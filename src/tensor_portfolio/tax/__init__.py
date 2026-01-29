@@ -19,25 +19,18 @@ Tax Rates (FY 2024-25):
 - Debt MF (post Apr 2023): Taxed at slab rate, no indexation
 """
 
-from tensor_portfolio.tax.lot_tracker import TaxLot, TaxLotTracker, TaxEvent
-from tensor_portfolio.tax.fifo import FIFOEngine, FIFOMatch
 from tensor_portfolio.tax.classification import (
-    TaxClassifier,
-    TaxType,
     SecurityTaxCategory,
     TaxCalculation,
+    TaxClassifier,
+    TaxType,
 )
-from tensor_portfolio.tax.grandfathering import (
-    GrandfatheringCalculator,
-    GrandfatheredCost,
-)
-from tensor_portfolio.tax.harvesting import (
-    TaxHarvester,
-    HarvestOpportunity,
-    ReplacementSuggestion,
-)
+from tensor_portfolio.tax.fifo import FIFOEngine, FIFOMatch
+from tensor_portfolio.tax.grandfathering import GrandfatheredCost, GrandfatheringCalculator
+from tensor_portfolio.tax.harvesting import HarvestOpportunity, ReplacementSuggestion, TaxHarvester
+from tensor_portfolio.tax.lot_tracker import TaxEvent, TaxLot, TaxLotTracker
 from tensor_portfolio.tax.optimizer import TaxAwareOptimizer, TaxOptimizationResult
-from tensor_portfolio.tax.reports import ScheduleCGGenerator, CapitalGainsReport
+from tensor_portfolio.tax.reports import CapitalGainsReport, ScheduleCGGenerator
 
 __all__ = [
     # Lot Tracking

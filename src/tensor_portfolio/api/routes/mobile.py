@@ -9,6 +9,7 @@ Endpoints specifically designed for mobile app features including:
 - Market regime
 """
 
+import contextlib
 import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -16,31 +17,12 @@ from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, delete, func
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
-from tensor_portfolio.data.models import (
-    DeviceToken as DeviceTokenModel,
-    User,
-    Portfolio,
-    Holding,
-    Security,
-    Price,
-    Trade,
-    MarketRegimeState,
-    BrokerConnection,
-    TaxLot as TaxLotModel,
-)
-from tensor_portfolio.services.otp_service import get_otp_service
-from tensor_portfolio.services.email_service import get_email_service
-from tensor_portfolio.services.sms_service import get_sms_service
-from tensor_portfolio.utils.encryption import encrypt_value, decrypt_value
-from tensor_portfolio.config import get_settings
-from tensor_portfolio.execution.brokers.base import Exchange as BrokerExchange
-from tensor_portfolio.tax.lot_tracker import TaxLot
+from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.schemas.mobile import (
     DeviceInfo,
     DeviceListResponse,
@@ -72,6 +54,24 @@ from tensor_portfolio.api.schemas.mobile import (
     TradePreviewRequest,
     TradePreviewResponse,
 )
+from tensor_portfolio.config import get_settings
+from tensor_portfolio.data.models import (
+    BrokerConnection,
+    Holding,
+    MarketRegimeState,
+    Portfolio,
+    Price,
+    Security,
+    Trade,
+    User,
+)
+from tensor_portfolio.data.models import DeviceToken as DeviceTokenModel
+from tensor_portfolio.data.models import TaxLot as TaxLotModel
+from tensor_portfolio.execution.brokers.base import Exchange as BrokerExchange
+from tensor_portfolio.services.email_service import get_email_service
+from tensor_portfolio.services.otp_service import get_otp_service
+from tensor_portfolio.services.sms_service import get_sms_service
+from tensor_portfolio.utils.encryption import decrypt_value, encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -97,24 +97,28 @@ async def register_device(
     user_id = current_user.get("user_id") or current_user.get("sub")
 
     # Upsert device token (insert or update if device_id exists)
-    stmt = insert(DeviceTokenModel).values(
-        id=uuid4(),
-        user_id=UUID(user_id),
-        device_token=request.device_token,
-        platform=request.platform,
-        device_id=request.device_id,
-        app_version=request.app_version,
-        os_version=request.os_version,
-        is_active=True,
-    ).on_conflict_do_update(
-        index_elements=["device_id"],
-        set_={
-            "device_token": request.device_token,
-            "app_version": request.app_version,
-            "os_version": request.os_version,
-            "is_active": True,
-            "updated_at": func.now(),
-        },
+    stmt = (
+        insert(DeviceTokenModel)
+        .values(
+            id=uuid4(),
+            user_id=UUID(user_id),
+            device_token=request.device_token,
+            platform=request.platform,
+            device_id=request.device_id,
+            app_version=request.app_version,
+            os_version=request.os_version,
+            is_active=True,
+        )
+        .on_conflict_do_update(
+            index_elements=["device_id"],
+            set_={
+                "device_token": request.device_token,
+                "app_version": request.app_version,
+                "os_version": request.os_version,
+                "is_active": True,
+                "updated_at": func.now(),
+            },
+        )
     )
 
     await db.execute(stmt)
@@ -178,7 +182,7 @@ async def list_devices(
     result = await db.execute(
         select(DeviceTokenModel)
         .where(DeviceTokenModel.user_id == UUID(user_id))
-        .where(DeviceTokenModel.is_active == True)
+        .where(DeviceTokenModel.is_active)
         .order_by(DeviceTokenModel.updated_at.desc())
     )
     devices = result.scalars().all()
@@ -275,9 +279,7 @@ async def verify_email_otp(
         )
 
     # Update user's email_verified flag in database
-    result = await db.execute(
-        select(User).where(User.id == UUID(user_id))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(user_id)))
     user = result.scalar_one_or_none()
 
     if user:
@@ -365,9 +367,7 @@ async def verify_phone_otp(
         )
 
     # Update user's phone and phone_verified flag in database
-    result = await db.execute(
-        select(User).where(User.id == UUID(user_id))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(user_id)))
     user = result.scalar_one_or_none()
 
     if user:
@@ -431,9 +431,7 @@ async def verify_pan(
     pan_masked = f"{pan[:5]}****{pan[-1]}"
 
     # Store encrypted PAN in database
-    result = await db.execute(
-        select(User).where(User.id == UUID(user_id))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(user_id)))
     user = result.scalar_one_or_none()
 
     if user:
@@ -470,9 +468,7 @@ async def get_kyc_status(
     user_id = current_user.get("user_id") or current_user.get("sub")
 
     # Fetch actual status from database
-    result = await db.execute(
-        select(User).where(User.id == UUID(user_id))
-    )
+    result = await db.execute(select(User).where(User.id == UUID(user_id)))
     user = result.scalar_one_or_none()
 
     if user:
@@ -609,15 +605,17 @@ async def get_portfolio_summary(
         total_value += value
         total_invested += cost
 
-        holdings_data.append({
-            "symbol": security.symbol,
-            "name": security.name,
-            "quantity": holding.quantity,
-            "value": value,
-            "pnl": pnl,
-            "pnl_percent": pnl_percent,
-            "sector": getattr(security, "sector", "Others") or "Others",
-        })
+        holdings_data.append(
+            {
+                "symbol": security.symbol,
+                "name": security.name,
+                "quantity": holding.quantity,
+                "value": value,
+                "pnl": pnl,
+                "pnl_percent": pnl_percent,
+                "sector": getattr(security, "sector", "Others") or "Others",
+            }
+        )
 
         sector = getattr(security, "sector", "Others") or "Others"
         sector_values[sector] = sector_values.get(sector, Decimal("0")) + value
@@ -650,22 +648,30 @@ async def get_portfolio_summary(
         day_pnl=Decimal("0"),  # Would need previous day prices
         day_pnl_percent=Decimal("0"),
         holdings_count=len(holdings),
-        top_gainer=HoldingSummary(
-            symbol=top_gainer["symbol"],
-            name=top_gainer["name"],
-            quantity=top_gainer["quantity"],
-            current_value=top_gainer["value"],
-            pnl=round(top_gainer["pnl"], 2),
-            pnl_percent=round(top_gainer["pnl_percent"], 2),
-        ) if top_gainer else None,
-        top_loser=HoldingSummary(
-            symbol=top_loser["symbol"],
-            name=top_loser["name"],
-            quantity=top_loser["quantity"],
-            current_value=top_loser["value"],
-            pnl=round(top_loser["pnl"], 2),
-            pnl_percent=round(top_loser["pnl_percent"], 2),
-        ) if top_loser and top_loser["pnl"] < 0 else None,
+        top_gainer=(
+            HoldingSummary(
+                symbol=top_gainer["symbol"],
+                name=top_gainer["name"],
+                quantity=top_gainer["quantity"],
+                current_value=top_gainer["value"],
+                pnl=round(top_gainer["pnl"], 2),
+                pnl_percent=round(top_gainer["pnl_percent"], 2),
+            )
+            if top_gainer
+            else None
+        ),
+        top_loser=(
+            HoldingSummary(
+                symbol=top_loser["symbol"],
+                name=top_loser["name"],
+                quantity=top_loser["quantity"],
+                current_value=top_loser["value"],
+                pnl=round(top_loser["pnl"], 2),
+                pnl_percent=round(top_loser["pnl_percent"], 2),
+            )
+            if top_loser and top_loser["pnl"] < 0
+            else None
+        ),
         sector_allocation=sector_allocation,
         last_updated=datetime.utcnow(),
     )
@@ -696,9 +702,7 @@ async def get_market_regime(
 
     # Fetch latest regime from database
     result = await db.execute(
-        select(MarketRegimeState)
-        .order_by(MarketRegimeState.date.desc())
-        .limit(1)
+        select(MarketRegimeState).order_by(MarketRegimeState.date.desc()).limit(1)
     )
     regime_state = result.scalar_one_or_none()
 
@@ -753,18 +757,20 @@ async def get_market_quote(
 
     # First, try to get live quote from connected broker
     broker_result = await db.execute(
-        select(BrokerConnection).where(
+        select(BrokerConnection)
+        .where(
             BrokerConnection.user_id == UUID(user_id),
-            BrokerConnection.is_active == True,
-        ).limit(1)
+            BrokerConnection.is_active,
+        )
+        .limit(1)
     )
     broker_conn = broker_result.scalar_one_or_none()
 
     if broker_conn and broker_conn.access_token_encrypted:
         try:
-            from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
-            from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
             from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+            from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+            from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
 
             adapter = None
             if broker_conn.broker == "zerodha":
@@ -781,7 +787,7 @@ async def get_market_quote(
             if adapter:
                 access_token = decrypt_value(
                     broker_conn.access_token_encrypted,
-                    settings.security.encryption_key.get_secret_value()
+                    settings.security.encryption_key.get_secret_value(),
                 )
                 adapter.auth_token = AuthToken(
                     access_token=access_token,
@@ -794,16 +800,23 @@ async def get_market_quote(
                     scopes=[],
                 )
 
-                broker_exchange = BrokerExchange.NSE if exchange.upper() == "NSE" else BrokerExchange.BSE
+                broker_exchange = (
+                    BrokerExchange.NSE if exchange.upper() == "NSE" else BrokerExchange.BSE
+                )
                 quote = await adapter.get_quote(symbol, broker_exchange)
                 await adapter.close()
 
                 # Calculate day change
                 day_change = quote.last_price - quote.previous_close
-                day_change_percent = (day_change / quote.previous_close * 100) if quote.previous_close else Decimal("0")
+                day_change_percent = (
+                    (day_change / quote.previous_close * 100)
+                    if quote.previous_close
+                    else Decimal("0")
+                )
 
                 # Determine if market is open (Indian market: 9:15 AM - 3:30 PM IST)
                 from zoneinfo import ZoneInfo
+
                 ist = ZoneInfo("Asia/Kolkata")
                 now_ist = datetime.now(ist)
                 market_open = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -834,9 +847,7 @@ async def get_market_quote(
             logger.warning("broker_quote_fetch_failed", error=str(e), symbol=symbol)
 
     # Fallback: Get from database
-    security_result = await db.execute(
-        select(Security).where(Security.symbol == symbol)
-    )
+    security_result = await db.execute(select(Security).where(Security.symbol == symbol))
     security = security_result.scalar_one_or_none()
 
     if not security:
@@ -847,10 +858,7 @@ async def get_market_quote(
 
     # Get latest price from database
     price_result = await db.execute(
-        select(Price)
-        .where(Price.security_id == security.id)
-        .order_by(Price.date.desc())
-        .limit(1)
+        select(Price).where(Price.security_id == security.id).order_by(Price.date.desc()).limit(1)
     )
     price = price_result.scalar_one_or_none()
 
@@ -862,7 +870,9 @@ async def get_market_quote(
 
     # Calculate day change from database
     day_change = Decimal(str(price.close)) - Decimal(str(price.open))
-    day_change_percent = (day_change / Decimal(str(price.open)) * 100) if price.open else Decimal("0")
+    day_change_percent = (
+        (day_change / Decimal(str(price.open)) * 100) if price.open else Decimal("0")
+    )
 
     # Market is closed if we're using database data
     return QuoteResponse(
@@ -929,18 +939,20 @@ async def preview_trade(
         # If still no price, try to fetch from connected broker
         if not market_price:
             broker_result = await db.execute(
-                select(BrokerConnection).where(
+                select(BrokerConnection)
+                .where(
                     BrokerConnection.user_id == UUID(user_id),
-                    BrokerConnection.is_active == True,
-                ).limit(1)
+                    BrokerConnection.is_active,
+                )
+                .limit(1)
             )
             broker_conn = broker_result.scalar_one_or_none()
 
             if broker_conn and broker_conn.access_token_encrypted:
                 try:
-                    from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
-                    from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
                     from tensor_portfolio.execution.brokers.base import AuthToken, BrokerType
+                    from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+                    from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
 
                     # Create appropriate adapter based on broker type
                     adapter = None
@@ -959,7 +971,7 @@ async def preview_trade(
                         # Decrypt and set auth token
                         access_token = decrypt_value(
                             broker_conn.access_token_encrypted,
-                            settings.security.encryption_key.get_secret_value()
+                            settings.security.encryption_key.get_secret_value(),
                         )
                         adapter.auth_token = AuthToken(
                             access_token=access_token,
@@ -973,7 +985,11 @@ async def preview_trade(
                         )
 
                         # Fetch live quote
-                        exchange = BrokerExchange.NSE if request.exchange.upper() == "NSE" else BrokerExchange.BSE
+                        exchange = (
+                            BrokerExchange.NSE
+                            if request.exchange.upper() == "NSE"
+                            else BrokerExchange.BSE
+                        )
                         quote = await adapter.get_quote(request.symbol, exchange)
                         market_price = quote.last_price
                         await adapter.close()
@@ -1003,7 +1019,9 @@ async def preview_trade(
         stt = trade_value * Decimal("0.001")  # 0.1% on sell
         stamp_duty = Decimal("0")
 
-    brokerage = min(trade_value * Decimal("0.0003"), Decimal("20"))  # Rs 20 or 0.03% whichever is lower
+    brokerage = min(
+        trade_value * Decimal("0.0003"), Decimal("20")
+    )  # Rs 20 or 0.03% whichever is lower
     exchange_charges = trade_value * Decimal("0.0000345")
     sebi_fees = trade_value * Decimal("0.000001")
     gst = (brokerage + exchange_charges + sebi_fees) * Decimal("0.18")
@@ -1088,7 +1106,11 @@ async def preview_trade(
 
                     if total_qty_used > 0:
                         gain_amount = total_proceeds - total_cost_basis
-                        avg_holding_days = int(weighted_holding_days / int(total_qty_used)) if total_qty_used > 0 else 0
+                        avg_holding_days = (
+                            int(weighted_holding_days / int(total_qty_used))
+                            if total_qty_used > 0
+                            else 0
+                        )
 
                         # Determine tax type
                         if has_ltcg and not has_stcg:
@@ -1160,9 +1182,7 @@ async def execute_trades(
     user_id = current_user.get("user_id") or current_user.get("sub")
 
     # Fetch user and verify KYC status
-    user_result = await db.execute(
-        select(User).where(User.id == UUID(user_id))
-    )
+    user_result = await db.execute(select(User).where(User.id == UUID(user_id)))
     user = user_result.scalar_one_or_none()
 
     if user:
@@ -1191,7 +1211,7 @@ async def execute_trades(
         select(BrokerConnection).where(
             BrokerConnection.user_id == UUID(user_id),
             BrokerConnection.broker == request.broker,
-            BrokerConnection.is_active == True,
+            BrokerConnection.is_active,
         )
     )
     broker_conn = broker_result.scalar_one_or_none()
@@ -1263,10 +1283,8 @@ async def get_trade_history(
     )
 
     if portfolio_id:
-        try:
+        with contextlib.suppress(ValueError):
             query = query.where(Trade.portfolio_id == UUID(portfolio_id))
-        except ValueError:
-            pass
 
     # Get total count
     count_result = await db.execute(

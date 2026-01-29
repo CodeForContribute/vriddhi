@@ -202,9 +202,7 @@ async def get_current_user(
     # Fetch user from database
     from sqlalchemy import select
 
-    result = await db.execute(
-        select(User).where(User.id == token_data.user_id)
-    )
+    result = await db.execute(select(User).where(User.id == token_data.user_id))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -350,9 +348,7 @@ class RateLimiter:
 # Pre-configured rate limiters
 rate_limit_default = RateLimiter(requests_per_minute=100)
 rate_limit_auth = RateLimiter(requests_per_minute=20, key_prefix="rate_limit:auth")
-rate_limit_optimization = RateLimiter(
-    requests_per_minute=10, key_prefix="rate_limit:optimize"
-)
+rate_limit_optimization = RateLimiter(requests_per_minute=10, key_prefix="rate_limit:optimize")
 
 
 class Pagination:
@@ -523,14 +519,13 @@ async def get_broker_adapter(
 
         # Decrypt stored tokens
         access_token = decrypt_value(
-            connection.access_token_encrypted,
-            settings.security.encryption_key.get_secret_value()
+            connection.access_token_encrypted, settings.security.encryption_key.get_secret_value()
         )
         refresh_token = None
         if connection.refresh_token_encrypted:
             refresh_token = decrypt_value(
                 connection.refresh_token_encrypted,
-                settings.security.encryption_key.get_secret_value()
+                settings.security.encryption_key.get_secret_value(),
             )
 
         adapter.auth_token = AuthToken(

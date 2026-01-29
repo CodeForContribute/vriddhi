@@ -5,14 +5,11 @@ This module contains the Matrix Product State (MPS) and Matrix Product Operator 
 implementations for modeling joint return distributions and portfolio constraints.
 """
 
-from tensor_portfolio.core.mps import MatrixProductState
-from tensor_portfolio.core.mpo import MatrixProductOperator
-from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer, OptimizationResult
+from tensor_portfolio.core.contraction import compute_portfolio_distribution, contract_mps_mps
 from tensor_portfolio.core.discretization import ReturnDiscretizer
-from tensor_portfolio.core.contraction import (
-    compute_portfolio_distribution,
-    contract_mps_mps,
-)
+from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer, OptimizationResult
+from tensor_portfolio.core.mpo import MatrixProductOperator
+from tensor_portfolio.core.mps import MatrixProductState
 
 __all__ = [
     "MatrixProductState",

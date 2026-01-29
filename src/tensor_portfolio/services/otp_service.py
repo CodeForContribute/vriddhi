@@ -7,7 +7,6 @@ Uses Redis for production storage, with in-memory fallback for development.
 
 import secrets
 from datetime import datetime, timedelta
-from typing import Optional
 
 import structlog
 
@@ -82,7 +81,7 @@ class OTPService:
         identifier: str,
         purpose: str,
         code: str,
-    ) -> tuple[bool, Optional[str]]:
+    ) -> tuple[bool, str | None]:
         """
         Verify an OTP.
 
@@ -170,7 +169,7 @@ class OTPService:
 
 
 # Singleton instance
-_otp_service: Optional[OTPService] = None
+_otp_service: OTPService | None = None
 
 
 def get_otp_service(redis_client=None) -> OTPService:

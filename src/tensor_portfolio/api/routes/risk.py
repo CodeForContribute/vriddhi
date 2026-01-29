@@ -4,36 +4,31 @@ Risk analytics routes.
 Provides regime detection, factor exposures, VaR/CVaR, and stress testing.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
-import numpy as np
 
+import numpy as np
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tensor_portfolio.api.dependencies import get_db
 from tensor_portfolio.api.routes.auth import get_current_user
-from tensor_portfolio.api.dependencies import (
-    get_db,
-    get_regime_detector,
-    get_factor_model,
-    get_stress_tester,
-)
-from tensor_portfolio.data.models import (
-    Portfolio,
-    Holding,
-    Security,
-    Price,
-    MarketRegimeState,
-    FactorExposure as FactorExposureModel,
-    FIIDIIFlow,
-)
 from tensor_portfolio.api.schemas.mobile import (
-    MobileRiskMetricsResponse,
     MobileFactorExposuresResponse,
+    MobileRiskMetricsResponse,
+)
+from tensor_portfolio.data.models import FactorExposure as FactorExposureModel
+from tensor_portfolio.data.models import (
+    FIIDIIFlow,
+    Holding,
+    MarketRegimeState,
+    Portfolio,
+    Price,
+    Security,
 )
 
 logger = structlog.get_logger(__name__)
@@ -104,9 +99,9 @@ async def get_benchmark_returns(
 
     # Find the benchmark security (Nifty 50 index)
     benchmark_result = await db.execute(
-        select(Security).where(
-            Security.symbol.ilike(f"%{benchmark_symbol.replace(' ', '%')}%")
-        ).limit(1)
+        select(Security)
+        .where(Security.symbol.ilike(f"%{benchmark_symbol.replace(' ', '%')}%"))
+        .limit(1)
     )
     benchmark = benchmark_result.scalar_one_or_none()
 
@@ -176,17 +171,14 @@ def calculate_beta_and_rsquared(
     if cov_matrix.shape == (2, 2):
         covariance = cov_matrix[0, 1]
         bench_variance = cov_matrix[1, 1]
-        if bench_variance > 1e-10:
-            beta = covariance / bench_variance
-        else:
-            beta = 1.0
+        beta = covariance / bench_variance if bench_variance > 1e-10 else 1.0
     else:
         beta = 1.0
 
     # Calculate R-squared: correlation^2
     if len(port_ret) > 1 and np.std(port_ret) > 0 and np.std(bench_ret) > 0:
         correlation = np.corrcoef(port_ret, bench_ret)[0, 1]
-        r_squared = correlation ** 2
+        r_squared = correlation**2
     else:
         r_squared = 0.0
 
@@ -239,13 +231,12 @@ async def get_portfolio_returns(
         price_by_date_security[p.date][p.security_id] = float(p.close)
 
     # Calculate weights from holdings
-    total_value = sum(
-        float(h[0].quantity) * float(h[0].average_cost) for h in holdings
+    total_value = sum(float(h[0].quantity) * float(h[0].average_cost) for h in holdings)
+    weights = (
+        {h[1].id: float(h[0].quantity) * float(h[0].average_cost) / total_value for h in holdings}
+        if total_value > 0
+        else {}
     )
-    weights = {
-        h[1].id: float(h[0].quantity) * float(h[0].average_cost) / total_value
-        for h in holdings
-    } if total_value > 0 else {}
 
     # Calculate portfolio returns
     dates = sorted(price_by_date_security.keys())
@@ -380,9 +371,7 @@ async def get_current_regime(
     """
     # Fetch latest regime state from database
     result = await db.execute(
-        select(MarketRegimeState)
-        .order_by(MarketRegimeState.date.desc())
-        .limit(1)
+        select(MarketRegimeState).order_by(MarketRegimeState.date.desc()).limit(1)
     )
     regime_state = result.scalar_one_or_none()
 
@@ -586,13 +575,12 @@ async def get_factor_exposures(
         )
 
     # Calculate portfolio weights
-    total_value = sum(
-        float(h[0].quantity) * float(h[0].average_cost) for h in holdings
+    total_value = sum(float(h[0].quantity) * float(h[0].average_cost) for h in holdings)
+    weights = (
+        {h[1].id: float(h[0].quantity) * float(h[0].average_cost) / total_value for h in holdings}
+        if total_value > 0
+        else {}
     )
-    weights = {
-        h[1].id: float(h[0].quantity) * float(h[0].average_cost) / total_value
-        for h in holdings
-    } if total_value > 0 else {}
 
     # Query factor exposures for each security
     security_ids = list(weights.keys())
@@ -631,8 +619,17 @@ async def get_factor_exposures(
     # If no factor data, return default Indian factors
     if not exposures:
         default_factors = [
-            "Market", "Size", "Value", "Momentum", "Quality",
-            "Low Volatility", "Dividend Yield", "Growth", "Liquidity", "Beta", "Leverage"
+            "Market",
+            "Size",
+            "Value",
+            "Momentum",
+            "Quality",
+            "Low Volatility",
+            "Dividend Yield",
+            "Growth",
+            "Liquidity",
+            "Beta",
+            "Leverage",
         ]
         exposures = [
             FactorExposure(
@@ -677,11 +674,17 @@ CRISIS_SCENARIOS = [
         "date": date(2008, 10, 1),
         "nifty_return": -0.52,  # Nifty fell ~52% from peak
         "sector_impacts": {
-            "Banking": -0.60, "Financials": -0.60, "NBFC": -0.55,
-            "Information Technology": -0.45, "IT": -0.45,
-            "Auto": -0.50, "Automobile": -0.50,
-            "Real Estate": -0.55, "Realty": -0.55,
-            "Oil & Gas": -0.40, "Metals": -0.45,
+            "Banking": -0.60,
+            "Financials": -0.60,
+            "NBFC": -0.55,
+            "Information Technology": -0.45,
+            "IT": -0.45,
+            "Auto": -0.50,
+            "Automobile": -0.50,
+            "Real Estate": -0.55,
+            "Realty": -0.55,
+            "Oil & Gas": -0.40,
+            "Metals": -0.45,
         },
     },
     {
@@ -690,11 +693,17 @@ CRISIS_SCENARIOS = [
         "date": date(2020, 3, 23),
         "nifty_return": -0.38,
         "sector_impacts": {
-            "Travel": -0.55, "Tourism": -0.55, "Aviation": -0.60,
-            "Banking": -0.42, "Financials": -0.40,
-            "Pharma": 0.05, "Healthcare": 0.08,
-            "IT": -0.35, "Information Technology": -0.35,
-            "FMCG": -0.20, "Consumer Goods": -0.20,
+            "Travel": -0.55,
+            "Tourism": -0.55,
+            "Aviation": -0.60,
+            "Banking": -0.42,
+            "Financials": -0.40,
+            "Pharma": 0.05,
+            "Healthcare": 0.08,
+            "IT": -0.35,
+            "Information Technology": -0.35,
+            "FMCG": -0.20,
+            "Consumer Goods": -0.20,
         },
     },
     {
@@ -703,10 +712,14 @@ CRISIS_SCENARIOS = [
         "date": date(2016, 11, 8),
         "nifty_return": -0.06,
         "sector_impacts": {
-            "Real Estate": -0.15, "Realty": -0.15,
-            "Banking": -0.10, "Financials": -0.08,
-            "FMCG": -0.03, "Consumer Goods": -0.03,
-            "Auto": -0.08, "Automobile": -0.08,
+            "Real Estate": -0.15,
+            "Realty": -0.15,
+            "Banking": -0.10,
+            "Financials": -0.08,
+            "FMCG": -0.03,
+            "Consumer Goods": -0.03,
+            "Auto": -0.08,
+            "Automobile": -0.08,
         },
     },
     {
@@ -715,9 +728,12 @@ CRISIS_SCENARIOS = [
         "date": date(2018, 9, 1),
         "nifty_return": -0.15,
         "sector_impacts": {
-            "NBFC": -0.35, "Financials": -0.25,
-            "Banking": -0.20, "Infrastructure": -0.18,
-            "Real Estate": -0.22, "Realty": -0.22,
+            "NBFC": -0.35,
+            "Financials": -0.25,
+            "Banking": -0.20,
+            "Infrastructure": -0.18,
+            "Real Estate": -0.22,
+            "Realty": -0.22,
         },
     },
     {
@@ -726,10 +742,14 @@ CRISIS_SCENARIOS = [
         "date": date(2022, 2, 24),
         "nifty_return": -0.08,
         "sector_impacts": {
-            "Oil & Gas": 0.10, "Energy": 0.08,
-            "Metals": 0.05, "Mining": 0.05,
-            "IT": -0.12, "Information Technology": -0.12,
-            "Auto": -0.10, "Automobile": -0.10,
+            "Oil & Gas": 0.10,
+            "Energy": 0.08,
+            "Metals": 0.05,
+            "Mining": 0.05,
+            "IT": -0.12,
+            "Information Technology": -0.12,
+            "Auto": -0.10,
+            "Automobile": -0.10,
         },
     },
 ]
@@ -797,13 +817,15 @@ async def get_stress_test(
         value = float(holding.quantity) * price
         total_value += Decimal(str(value))
 
-        holdings_info.append({
-            "symbol": security.symbol,
-            "sector": security.sector or "Other",
-            "value": value,
-            "security_id": security.id,
-            "beta": betas.get(security.id, 1.0),  # Default beta = 1
-        })
+        holdings_info.append(
+            {
+                "symbol": security.symbol,
+                "sector": security.sector or "Other",
+                "value": value,
+                "security_id": security.id,
+                "beta": betas.get(security.id, 1.0),  # Default beta = 1
+            }
+        )
 
     # Calculate weights
     for h in holdings_info:
@@ -827,12 +849,14 @@ async def get_stress_test(
             holding_impact = security_return * h["weight"]
             portfolio_return += holding_impact
 
-            holding_impacts.append({
-                "symbol": h["symbol"],
-                "weight": h["weight"],
-                "return": security_return,
-                "impact": holding_impact,
-            })
+            holding_impacts.append(
+                {
+                    "symbol": h["symbol"],
+                    "weight": h["weight"],
+                    "return": security_return,
+                    "impact": holding_impact,
+                }
+            )
 
         # Sort by impact (worst first, i.e., most negative)
         holding_impacts.sort(key=lambda x: x["impact"])
@@ -867,7 +891,9 @@ async def get_stress_test(
 @router.get("/correlations", response_model=CorrelationMatrix)
 async def get_correlations(
     symbols: str | None = Query(None, description="Comma-separated symbols"),
-    regime: str | None = Query(None, pattern="^(bull_low_vol|bull_high_vol|bear_low_vol|bear_high_vol|crisis)$"),
+    regime: str | None = Query(
+        None, pattern="^(bull_low_vol|bull_high_vol|bear_low_vol|bear_high_vol|crisis)$"
+    ),
     lookback_days: int = Query(default=252, ge=20, le=1260),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -886,9 +912,7 @@ async def get_correlations(
         )
 
     # Get securities by symbol
-    securities_result = await db.execute(
-        select(Security).where(Security.symbol.in_(symbol_list))
-    )
+    securities_result = await db.execute(select(Security).where(Security.symbol.in_(symbol_list)))
     securities = securities_result.scalars().all()
 
     if len(securities) < 2:
@@ -989,9 +1013,7 @@ async def get_india_vix(
 
     # Try to fetch VIX security (symbol: INDIAVIX or ^INDIAVIX)
     vix_result = await db.execute(
-        select(Security).where(
-            Security.symbol.in_(["INDIAVIX", "^INDIAVIX", "INDIA VIX"])
-        )
+        select(Security).where(Security.symbol.in_(["INDIAVIX", "^INDIAVIX", "INDIA VIX"]))
     )
     vix_security = vix_result.scalar_one_or_none()
 
@@ -1029,9 +1051,7 @@ async def get_india_vix(
             )
             vix_1y = [float(p[0]) for p in prices_1y_result.fetchall()]
             if vix_1y:
-                percentile_1y = int(
-                    sum(1 for v in vix_1y if v <= current_vix) / len(vix_1y) * 100
-                )
+                percentile_1y = int(sum(1 for v in vix_1y if v <= current_vix) / len(vix_1y) * 100)
 
     return {
         "current": round(current_vix, 2),
@@ -1090,8 +1110,7 @@ async def get_fii_dii_flows(
         select(
             func.sum(FIIDIIFlow.fii_net).label("fii_ytd"),
             func.sum(FIIDIIFlow.dii_net).label("dii_ytd"),
-        )
-        .where(FIIDIIFlow.date >= year_start)
+        ).where(FIIDIIFlow.date >= year_start)
     )
     ytd_row = ytd_result.fetchone()
     fii_net_ytd = float(ytd_row.fii_ytd or 0) if ytd_row else 0
@@ -1188,10 +1207,7 @@ async def get_factor_exposures_mobile(
     factor_exposures = await get_factor_exposures(portfolio_id, db, current_user)
 
     # Convert list of FactorExposure objects to dict
-    exposures_dict = {
-        fe.factor_name: fe.beta
-        for fe in factor_exposures.exposures
-    }
+    exposures_dict = {fe.factor_name: fe.beta for fe in factor_exposures.exposures}
 
     return MobileFactorExposuresResponse(
         portfolio_id=portfolio_id,

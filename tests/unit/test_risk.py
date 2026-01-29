@@ -7,12 +7,10 @@ used for portfolio risk assessment.
 
 import numpy as np
 import pytest
-from datetime import date
-from unittest.mock import Mock, patch
 
-from tensor_portfolio.risk.tail_risk import TailRiskCalculator, RiskMetrics, VaRMethod
-from tensor_portfolio.risk.regime_detector import RegimeDetector, MarketRegime, RegimeFeatures
 from tensor_portfolio.risk.covariance import CovarianceEstimator, CovarianceResult, ShrinkageMethod
+from tensor_portfolio.risk.regime_detector import MarketRegime, RegimeDetector, RegimeFeatures
+from tensor_portfolio.risk.tail_risk import RiskMetrics, TailRiskCalculator, VaRMethod
 
 
 class TestTailRiskCalculator:
@@ -24,11 +22,13 @@ class TestTailRiskCalculator:
         np.random.seed(42)
         # Generate returns with some fat tails
         n_samples = 500
-        returns = np.concatenate([
-            np.random.normal(0.0005, 0.015, n_samples - 20),  # Normal returns
-            np.random.normal(-0.05, 0.03, 10),  # Crash returns
-            np.random.normal(0.04, 0.02, 10),  # Rally returns
-        ])
+        returns = np.concatenate(
+            [
+                np.random.normal(0.0005, 0.015, n_samples - 20),  # Normal returns
+                np.random.normal(-0.05, 0.03, 10),  # Crash returns
+                np.random.normal(0.04, 0.02, 10),  # Rally returns
+            ]
+        )
         return returns
 
     @pytest.fixture
@@ -38,21 +38,27 @@ class TestTailRiskCalculator:
 
     def test_var_historical(self, calculator, sample_returns):
         """Test Historical VaR calculation."""
-        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.HISTORICAL)
+        var_95 = calculator.calculate_var(
+            sample_returns, confidence=0.95, method=VaRMethod.HISTORICAL
+        )
 
         assert isinstance(var_95, float)
         assert var_95 > 0  # VaR is returned as positive (loss)
 
     def test_var_parametric(self, calculator, sample_returns):
         """Test Parametric (Gaussian) VaR calculation."""
-        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.PARAMETRIC_NORMAL)
+        var_95 = calculator.calculate_var(
+            sample_returns, confidence=0.95, method=VaRMethod.PARAMETRIC_NORMAL
+        )
 
         assert isinstance(var_95, float)
         assert var_95 > 0
 
     def test_var_cornish_fisher(self, calculator, sample_returns):
         """Test Cornish-Fisher VaR (accounts for skewness/kurtosis)."""
-        var_95 = calculator.calculate_var(sample_returns, confidence=0.95, method=VaRMethod.CORNISH_FISHER)
+        var_95 = calculator.calculate_var(
+            sample_returns, confidence=0.95, method=VaRMethod.CORNISH_FISHER
+        )
 
         assert isinstance(var_95, float)
         assert var_95 >= 0
@@ -109,13 +115,15 @@ class TestCovarianceEstimator:
         n_assets = 5
 
         # Create correlated returns
-        true_cov = np.array([
-            [0.04, 0.02, 0.01, 0.015, 0.01],
-            [0.02, 0.05, 0.015, 0.02, 0.012],
-            [0.01, 0.015, 0.03, 0.01, 0.008],
-            [0.015, 0.02, 0.01, 0.045, 0.015],
-            [0.01, 0.012, 0.008, 0.015, 0.035],
-        ])
+        true_cov = np.array(
+            [
+                [0.04, 0.02, 0.01, 0.015, 0.01],
+                [0.02, 0.05, 0.015, 0.02, 0.012],
+                [0.01, 0.015, 0.03, 0.01, 0.008],
+                [0.015, 0.02, 0.01, 0.045, 0.015],
+                [0.01, 0.012, 0.008, 0.015, 0.035],
+            ]
+        )
 
         returns = np.random.multivariate_normal(
             mean=np.zeros(n_assets),
@@ -159,7 +167,9 @@ class TestCovarianceEstimator:
 
     def test_exponential_weighting(self, estimator, multi_asset_returns):
         """Test exponentially weighted covariance."""
-        result = estimator.estimate(multi_asset_returns, method=ShrinkageMethod.EXPONENTIAL, halflife=60)
+        result = estimator.estimate(
+            multi_asset_returns, method=ShrinkageMethod.EXPONENTIAL, halflife=60
+        )
 
         assert result.covariance.shape == (5, 5)
 
@@ -186,7 +196,7 @@ class TestRegimeDetector:
 
         # Create feature data simulating different regimes
         features = []
-        for i in range(n_samples):
+        for _i in range(n_samples):
             feature = RegimeFeatures(
                 nifty_volatility_20d=0.15 + np.random.normal(0, 0.05),
                 india_vix=18.0 + np.random.normal(0, 5),
@@ -214,7 +224,7 @@ class TestRegimeDetector:
     def test_detector_initialization(self, detector):
         """Test detector initialization."""
         assert detector.n_regimes == 5
-        assert detector.is_fitted == False
+        assert not detector.is_fitted
 
     def test_rule_based_prediction(self, detector):
         """Test rule-based regime prediction (without HMM fitting)."""
@@ -376,10 +386,7 @@ class TestStressScenarios:
         portfolio = {"equity": 0.70, "bond": 0.30}
 
         for scenario_name, shocks in stress_scenarios.items():
-            impact = sum(
-                portfolio.get(asset, 0) * shock
-                for asset, shock in shocks.items()
-            )
+            impact = sum(portfolio.get(asset, 0) * shock for asset, shock in shocks.items())
             # All scenarios should have negative impact
             assert impact < 0, f"Scenario {scenario_name} should have negative impact"
 
@@ -390,8 +397,7 @@ class TestStressScenarios:
         impacts = {}
         for scenario_name, shocks in stress_scenarios.items():
             impacts[scenario_name] = sum(
-                portfolio.get(asset, 0) * shock
-                for asset, shock in shocks.items()
+                portfolio.get(asset, 0) * shock for asset, shock in shocks.items()
             )
 
         worst_case = min(impacts, key=impacts.get)

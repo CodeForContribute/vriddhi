@@ -10,15 +10,12 @@ Generates PDF and HTML reports for:
 Supports multiple output formats and template customization.
 """
 
+import json
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from io import BytesIO
-from pathlib import Path
-from typing import Any, Optional, Union
 from uuid import uuid4
-import json
 
 import structlog
 
@@ -27,6 +24,7 @@ logger = structlog.get_logger(__name__)
 
 class ReportType(str, Enum):
     """Types of reports that can be generated."""
+
     TAX_SCHEDULE_CG = "tax_schedule_cg"
     TAX_SUMMARY = "tax_summary"
     PERFORMANCE = "performance"
@@ -39,6 +37,7 @@ class ReportType(str, Enum):
 
 class OutputFormat(str, Enum):
     """Report output formats."""
+
     PDF = "pdf"
     HTML = "html"
     JSON = "json"
@@ -48,6 +47,7 @@ class OutputFormat(str, Enum):
 
 class ReportPeriod(str, Enum):
     """Report time periods."""
+
     DAILY = "daily"
     WEEKLY = "weekly"
     MONTHLY = "monthly"
@@ -60,19 +60,21 @@ class ReportPeriod(str, Enum):
 @dataclass
 class ReportMetadata:
     """Metadata for generated reports."""
+
     report_id: str
     report_type: ReportType
     generated_at: datetime
-    period_start: Optional[date]
-    period_end: Optional[date]
+    period_start: date | None
+    period_end: date | None
     user_id: str
-    portfolio_id: Optional[str]
+    portfolio_id: str | None
     parameters: dict = field(default_factory=dict)
 
 
 @dataclass
 class ReportResult:
     """Result of report generation."""
+
     metadata: ReportMetadata
     format: OutputFormat
     content: bytes
@@ -84,6 +86,7 @@ class ReportResult:
 @dataclass
 class PerformanceMetrics:
     """Portfolio performance metrics for reports."""
+
     total_return: Decimal
     total_return_pct: Decimal
     annualized_return: Decimal
@@ -95,14 +98,15 @@ class PerformanceMetrics:
     cvar_95: Decimal
     beta: Decimal
     alpha: Decimal
-    information_ratio: Optional[Decimal]
-    sortino_ratio: Optional[Decimal]
-    calmar_ratio: Optional[Decimal]
+    information_ratio: Decimal | None
+    sortino_ratio: Decimal | None
+    calmar_ratio: Decimal | None
 
 
 @dataclass
 class TaxSummary:
     """Tax summary for reports."""
+
     financial_year: str
     assessment_year: str
     total_stcg_111a: Decimal
@@ -595,7 +599,7 @@ class ReportService:
     async def generate_tax_report(
         self,
         user_id: str,
-        portfolio_id: Optional[str],
+        portfolio_id: str | None,
         financial_year: str,
         summary: dict,
         entries: list[dict],
@@ -760,6 +764,7 @@ class ReportService:
         """
         try:
             from weasyprint import HTML
+
             pdf_bytes = HTML(string=html_content).write_pdf()
             return pdf_bytes
         except ImportError:
@@ -778,7 +783,7 @@ class ReportService:
         self,
         user_id: str,
         report_type: ReportType,
-        portfolio_id: Optional[str],
+        portfolio_id: str | None,
         schedule: ReportPeriod,
         output_format: OutputFormat,
         delivery_method: str,
@@ -815,14 +820,14 @@ class ReportService:
 
         return schedule_id
 
-    async def get_report(self, report_id: str) -> Optional[ReportResult]:
+    async def get_report(self, report_id: str) -> ReportResult | None:
         """Get a previously generated report from cache."""
         return self._report_cache.get(report_id)
 
     async def list_reports(
         self,
         user_id: str,
-        report_type: Optional[ReportType] = None,
+        report_type: ReportType | None = None,
         limit: int = 10,
     ) -> list[ReportMetadata]:
         """List recent reports for a user."""
@@ -837,7 +842,7 @@ class ReportService:
 
 
 # Singleton instance
-_report_service: Optional[ReportService] = None
+_report_service: ReportService | None = None
 
 
 def get_report_service() -> ReportService:

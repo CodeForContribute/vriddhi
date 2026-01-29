@@ -5,18 +5,17 @@ Handles portfolio CRUD, holdings import, and performance tracking.
 """
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.dependencies import get_db
+from tensor_portfolio.api.routes.auth import get_current_user
 from tensor_portfolio.api.schemas.portfolio import (
     AddHoldingRequest,
     AddHoldingResponse,
@@ -24,14 +23,12 @@ from tensor_portfolio.api.schemas.portfolio import (
     CalculateChargesResponse,
     SecurityLookupResponse,
 )
-from tensor_portfolio.data.models import (
-    Portfolio as PortfolioModel,
-    Holding as HoldingModel,
-    TaxLot as TaxLotModel,
-    Security as SecurityModel,
-    Price as PriceModel,
-)
-from tensor_portfolio.tax.lot_tracker import TaxLot, TaxLotTracker, LotSource
+from tensor_portfolio.data.models import Holding as HoldingModel
+from tensor_portfolio.data.models import Portfolio as PortfolioModel
+from tensor_portfolio.data.models import Price as PriceModel
+from tensor_portfolio.data.models import Security as SecurityModel
+from tensor_portfolio.data.models import TaxLot as TaxLotModel
+from tensor_portfolio.tax.lot_tracker import LotSource, TaxLot, TaxLotTracker
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -146,9 +143,7 @@ async def list_portfolios(
     logger.info("listing_portfolios", user_id=current_user["user_id"])
 
     # Build query
-    query = select(PortfolioModel).where(
-        PortfolioModel.user_id == UUID(current_user["user_id"])
-    )
+    query = select(PortfolioModel).where(PortfolioModel.user_id == UUID(current_user["user_id"]))
 
     if not include_inactive:
         query = query.where(PortfolioModel.is_active.is_(True))
@@ -488,9 +483,7 @@ async def import_holdings(
 
     # Verify portfolio ownership
     portfolio_uuid = UUID(portfolio_id)
-    result = await db.execute(
-        select(PortfolioModel).where(PortfolioModel.id == portfolio_uuid)
-    )
+    result = await db.execute(select(PortfolioModel).where(PortfolioModel.id == portfolio_uuid))
     portfolio = result.scalar_one_or_none()
 
     if not portfolio:
@@ -517,6 +510,7 @@ async def import_holdings(
         if not security:
             # Create new security
             from tensor_portfolio.data.models import SecurityType
+
             security = SecurityModel(
                 id=uuid4(),
                 symbol=holding_data.symbol,
@@ -537,12 +531,13 @@ async def import_holdings(
 
         if existing:
             # Update existing holding (add quantities, recalculate average)
-            total_cost = (existing.average_cost * existing.quantity) + (holding_data.average_cost * holding_data.quantity)
+            total_cost = (existing.average_cost * existing.quantity) + (
+                holding_data.average_cost * holding_data.quantity
+            )
             total_qty = existing.quantity + holding_data.quantity
             existing.quantity = total_qty
             existing.average_cost = total_cost / total_qty if total_qty > 0 else Decimal("0")
             existing.total_cost_basis = total_cost
-            holding_id = existing.id
         else:
             # Create new holding
             new_holding = HoldingModel(
@@ -555,7 +550,6 @@ async def import_holdings(
             )
             db.add(new_holding)
             await db.flush()
-            holding_id = new_holding.id
 
         # Create tax lot
         purchase_dt = holding_data.purchase_date or date.today()
@@ -582,19 +576,21 @@ async def import_holdings(
         price = price_result.scalar_one_or_none()
         current_price = price.close if price else None
 
-        response.append(HoldingResponse(
-            security_id=str(security.id),
-            symbol=security.symbol,
-            name=security.name,
-            quantity=holding_data.quantity,
-            average_cost=holding_data.average_cost,
-            current_price=current_price,
-            current_value=holding_data.quantity * current_price if current_price else None,
-            unrealized_gain=None,
-            unrealized_gain_pct=None,
-            current_weight=None,
-            target_weight=None,
-        ))
+        response.append(
+            HoldingResponse(
+                security_id=str(security.id),
+                symbol=security.symbol,
+                name=security.name,
+                quantity=holding_data.quantity,
+                average_cost=holding_data.average_cost,
+                current_price=current_price,
+                current_value=holding_data.quantity * current_price if current_price else None,
+                unrealized_gain=None,
+                unrealized_gain_pct=None,
+                current_weight=None,
+                target_weight=None,
+            )
+        )
 
     await db.flush()
     return response
@@ -639,7 +635,7 @@ async def import_holdings_csv(
             content_str = content.decode("cp1252")
 
     # Parse CSV using import_service
-    from tensor_portfolio.services.import_service import import_service, BrokerFormat
+    from tensor_portfolio.services.import_service import BrokerFormat, import_service
 
     broker_format = BrokerFormat.AUTO_DETECT
     if broker:
@@ -766,7 +762,11 @@ async def get_portfolio_summary(
 
     total_gain = total_value - total_cost
     total_gain_pct = (total_gain / total_cost * 100) if total_cost > 0 else Decimal("0")
-    day_change_pct = (day_change / (total_value - day_change) * 100) if (total_value - day_change) > 0 else Decimal("0")
+    day_change_pct = (
+        (day_change / (total_value - day_change) * 100)
+        if (total_value - day_change) > 0
+        else Decimal("0")
+    )
 
     return PortfolioSummary(
         portfolio_id=portfolio_id,
@@ -826,9 +826,16 @@ async def get_portfolio_performance(
     if not holdings_with_securities:
         # No holdings, return None for all metrics
         return PerformanceResponse(
-            returns_1d=None, returns_1w=None, returns_1m=None,
-            returns_3m=None, returns_6m=None, returns_1y=None,
-            returns_ytd=None, sharpe_ratio=None, volatility=None, max_drawdown=None,
+            returns_1d=None,
+            returns_1w=None,
+            returns_1m=None,
+            returns_3m=None,
+            returns_6m=None,
+            returns_1y=None,
+            returns_ytd=None,
+            sharpe_ratio=None,
+            volatility=None,
+            max_drawdown=None,
         )
 
     # Define periods to calculate
@@ -865,9 +872,16 @@ async def get_portfolio_performance(
 
     if current_value == 0 or total_cost == 0:
         return PerformanceResponse(
-            returns_1d=None, returns_1w=None, returns_1m=None,
-            returns_3m=None, returns_6m=None, returns_1y=None,
-            returns_ytd=None, sharpe_ratio=None, volatility=None, max_drawdown=None,
+            returns_1d=None,
+            returns_1w=None,
+            returns_1m=None,
+            returns_3m=None,
+            returns_6m=None,
+            returns_1y=None,
+            returns_ytd=None,
+            sharpe_ratio=None,
+            volatility=None,
+            max_drawdown=None,
         )
 
     # Calculate returns for each period
@@ -880,10 +894,7 @@ async def get_portfolio_performance(
             # Get price at start of period
             price_result = await db.execute(
                 select(PriceModel.close)
-                .where(
-                    PriceModel.security_id == security.id,
-                    PriceModel.date <= start_date
-                )
+                .where(PriceModel.security_id == security.id, PriceModel.date <= start_date)
                 .order_by(PriceModel.date.desc())
                 .limit(1)
             )
@@ -896,7 +907,9 @@ async def get_portfolio_performance(
                 has_data = False
 
         if period_value > 0 and has_data:
-            period_return = ((current_value - period_value) / period_value * 100).quantize(Decimal("0.01"))
+            period_return = ((current_value - period_value) / period_value * 100).quantize(
+                Decimal("0.01")
+            )
             returns[period_name] = period_return
         else:
             returns[period_name] = None
@@ -905,7 +918,7 @@ async def get_portfolio_performance(
     daily_returns = []
     for i in range(365):
         day = today - timedelta(days=i)
-        prev_day = today - timedelta(days=i+1)
+        prev_day = today - timedelta(days=i + 1)
 
         day_value = Decimal("0")
         prev_value = Decimal("0")
@@ -913,15 +926,17 @@ async def get_portfolio_performance(
         for holding, security in holdings_with_securities:
             # Get price for day
             day_price_result = await db.execute(
-                select(PriceModel.close)
-                .where(PriceModel.security_id == security.id, PriceModel.date == day)
+                select(PriceModel.close).where(
+                    PriceModel.security_id == security.id, PriceModel.date == day
+                )
             )
             day_price = day_price_result.scalar_one_or_none()
 
             # Get price for prev day
             prev_price_result = await db.execute(
-                select(PriceModel.close)
-                .where(PriceModel.security_id == security.id, PriceModel.date == prev_day)
+                select(PriceModel.close).where(
+                    PriceModel.security_id == security.id, PriceModel.date == prev_day
+                )
             )
             prev_price = prev_price_result.scalar_one_or_none()
 
@@ -943,6 +958,7 @@ async def get_portfolio_performance(
 
     if len(daily_returns) >= 30:
         import math
+
         # Calculate annualized volatility
         mean_return = sum(daily_returns) / len(daily_returns)
         variance = sum((r - mean_return) ** 2 for r in daily_returns) / len(daily_returns)
@@ -953,7 +969,9 @@ async def get_portfolio_performance(
         risk_free_daily = 0.06 / 252
         excess_return = mean_return - risk_free_daily
         if std_dev > 0:
-            sharpe_ratio = Decimal(str(excess_return / std_dev * math.sqrt(252))).quantize(Decimal("0.01"))
+            sharpe_ratio = Decimal(str(excess_return / std_dev * math.sqrt(252))).quantize(
+                Decimal("0.01")
+            )
 
     return PerformanceResponse(
         returns_1d=returns.get("1d"),
@@ -1021,7 +1039,11 @@ _tax_lot_trackers: dict[str, TaxLotTracker] = {}
 # Sample securities for autocomplete
 KNOWN_SECURITIES = {
     "RELIANCE": {"name": "Reliance Industries Ltd", "sector": "Oil & Gas", "isin": "INE002A01018"},
-    "TCS": {"name": "Tata Consultancy Services Ltd", "sector": "Information Technology", "isin": "INE467B01029"},
+    "TCS": {
+        "name": "Tata Consultancy Services Ltd",
+        "sector": "Information Technology",
+        "isin": "INE467B01029",
+    },
     "HDFCBANK": {"name": "HDFC Bank Ltd", "sector": "Banking", "isin": "INE040A01034"},
     "INFY": {"name": "Infosys Ltd", "sector": "Information Technology", "isin": "INE009A01021"},
     "ICICIBANK": {"name": "ICICI Bank Ltd", "sector": "Banking", "isin": "INE090A01021"},
@@ -1032,24 +1054,56 @@ KNOWN_SECURITIES = {
     "KOTAKBANK": {"name": "Kotak Mahindra Bank Ltd", "sector": "Banking", "isin": "INE237A01028"},
     "LT": {"name": "Larsen & Toubro Ltd", "sector": "Infrastructure", "isin": "INE018A01030"},
     "AXISBANK": {"name": "Axis Bank Ltd", "sector": "Banking", "isin": "INE238A01034"},
-    "ASIANPAINT": {"name": "Asian Paints Ltd", "sector": "Consumer Durables", "isin": "INE021A01026"},
+    "ASIANPAINT": {
+        "name": "Asian Paints Ltd",
+        "sector": "Consumer Durables",
+        "isin": "INE021A01026",
+    },
     "MARUTI": {"name": "Maruti Suzuki India Ltd", "sector": "Automobile", "isin": "INE585B01010"},
     "WIPRO": {"name": "Wipro Ltd", "sector": "Information Technology", "isin": "INE075A01022"},
-    "HCLTECH": {"name": "HCL Technologies Ltd", "sector": "Information Technology", "isin": "INE860A01027"},
-    "SUNPHARMA": {"name": "Sun Pharmaceutical Industries Ltd", "sector": "Pharmaceuticals", "isin": "INE044A01036"},
+    "HCLTECH": {
+        "name": "HCL Technologies Ltd",
+        "sector": "Information Technology",
+        "isin": "INE860A01027",
+    },
+    "SUNPHARMA": {
+        "name": "Sun Pharmaceutical Industries Ltd",
+        "sector": "Pharmaceuticals",
+        "isin": "INE044A01036",
+    },
     "TITAN": {"name": "Titan Company Ltd", "sector": "Consumer Durables", "isin": "INE280A01028"},
-    "BAJFINANCE": {"name": "Bajaj Finance Ltd", "sector": "Financial Services", "isin": "INE296A01024"},
+    "BAJFINANCE": {
+        "name": "Bajaj Finance Ltd",
+        "sector": "Financial Services",
+        "isin": "INE296A01024",
+    },
     "TATAMOTORS": {"name": "Tata Motors Ltd", "sector": "Automobile", "isin": "INE155A01022"},
     "TATASTEEL": {"name": "Tata Steel Ltd", "sector": "Metals & Mining", "isin": "INE081A01020"},
-    "POWERGRID": {"name": "Power Grid Corporation of India Ltd", "sector": "Utilities", "isin": "INE752E01010"},
+    "POWERGRID": {
+        "name": "Power Grid Corporation of India Ltd",
+        "sector": "Utilities",
+        "isin": "INE752E01010",
+    },
     "NTPC": {"name": "NTPC Ltd", "sector": "Utilities", "isin": "INE733E01010"},
-    "ONGC": {"name": "Oil and Natural Gas Corporation Ltd", "sector": "Oil & Gas", "isin": "INE213A01029"},
+    "ONGC": {
+        "name": "Oil and Natural Gas Corporation Ltd",
+        "sector": "Oil & Gas",
+        "isin": "INE213A01029",
+    },
     "JSWSTEEL": {"name": "JSW Steel Ltd", "sector": "Metals & Mining", "isin": "INE019A01038"},
     "COALINDIA": {"name": "Coal India Ltd", "sector": "Mining", "isin": "INE522F01014"},
     "ADANIENT": {"name": "Adani Enterprises Ltd", "sector": "Conglomerate", "isin": "INE423A01024"},
-    "ADANIPORTS": {"name": "Adani Ports and Special Economic Zone Ltd", "sector": "Infrastructure", "isin": "INE742F01042"},
+    "ADANIPORTS": {
+        "name": "Adani Ports and Special Economic Zone Ltd",
+        "sector": "Infrastructure",
+        "isin": "INE742F01042",
+    },
     "ULTRACEMCO": {"name": "UltraTech Cement Ltd", "sector": "Cement", "isin": "INE481G01011"},
-    "TECHM": {"name": "Tech Mahindra Ltd", "sector": "Information Technology", "isin": "INE669C01036"},
+    "TECHM": {
+        "name": "Tech Mahindra Ltd",
+        "sector": "Information Technology",
+        "isin": "INE669C01036",
+    },
 }
 
 
@@ -1075,17 +1129,23 @@ def calculate_transaction_charges(
     stt = (trade_value * Decimal("0.001")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # Stamp Duty - 0.015%
-    stamp_duty = (trade_value * Decimal("0.00015")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    stamp_duty = (trade_value * Decimal("0.00015")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
 
     # Exchange Transaction Charges - 0.00345% for NSE
     exchange_rate = Decimal("0.0000345") if exchange == "NSE" else Decimal("0.0000345")
     exchange_fees = (trade_value * exchange_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # SEBI Turnover Fees - 0.0001%
-    sebi_fees = (trade_value * Decimal("0.000001")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    sebi_fees = (trade_value * Decimal("0.000001")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
 
     # Brokerage - min of Rs 20 or 0.03%
-    brokerage_pct = (trade_value * Decimal("0.0003")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    brokerage_pct = (trade_value * Decimal("0.0003")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     brokerage = min(brokerage_pct, Decimal("20"))
 
     # GST on brokerage + exchange charges - 18%
@@ -1127,15 +1187,17 @@ async def search_securities(
     for symbol, details in KNOWN_SECURITIES.items():
         # Match by symbol or name
         if query_upper in symbol or query_upper in details["name"].upper():
-            results.append(SecurityLookupResponse(
-                symbol=symbol,
-                name=details["name"],
-                isin=details.get("isin"),
-                exchange="NSE",
-                security_type="equity",
-                sector=details.get("sector"),
-                is_active=True,
-            ))
+            results.append(
+                SecurityLookupResponse(
+                    symbol=symbol,
+                    name=details["name"],
+                    isin=details.get("isin"),
+                    exchange="NSE",
+                    security_type="equity",
+                    sector=details.get("sector"),
+                    is_active=True,
+                )
+            )
 
             if len(results) >= limit:
                 break
@@ -1199,7 +1261,11 @@ async def calculate_charges(
     return CalculateChargesResponse(**charges)
 
 
-@router.post("/{portfolio_id}/holdings/add", response_model=AddHoldingResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{portfolio_id}/holdings/add",
+    response_model=AddHoldingResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def add_holding(
     portfolio_id: str,
     request: AddHoldingRequest,
@@ -1246,7 +1312,9 @@ async def add_holding(
         )
         brokerage = request.brokerage if request.brokerage is not None else calculated["brokerage"]
         stt = request.stt if request.stt is not None else calculated["stt"]
-        stamp_duty = request.stamp_duty if request.stamp_duty is not None else calculated["stamp_duty"]
+        stamp_duty = (
+            request.stamp_duty if request.stamp_duty is not None else calculated["stamp_duty"]
+        )
     else:
         brokerage = request.brokerage
         stt = request.stt
@@ -1258,11 +1326,15 @@ async def add_holding(
     trade_value = request.quantity * request.purchase_price
     total_charges = brokerage + stt + stamp_duty + other_charges
     cost_basis = trade_value + total_charges
-    cost_per_unit = (cost_basis / request.quantity).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    cost_per_unit = (cost_basis / request.quantity).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
 
     # Get or create tax lot tracker for portfolio
     if portfolio_id not in _tax_lot_trackers:
-        _tax_lot_trackers[portfolio_id] = TaxLotTracker(UUID(portfolio_id) if len(portfolio_id) == 36 else uuid4())
+        _tax_lot_trackers[portfolio_id] = TaxLotTracker(
+            UUID(portfolio_id) if len(portfolio_id) == 36 else uuid4()
+        )
 
     tracker = _tax_lot_trackers[portfolio_id]
 
@@ -1345,10 +1417,7 @@ async def get_portfolio_tax_lots(
 
     tracker = _tax_lot_trackers[portfolio_id]
 
-    if include_closed:
-        lots = tracker.lots
-    else:
-        lots = tracker.open_lots
+    lots = tracker.lots if include_closed else tracker.open_lots
 
     # Filter by symbol if provided
     if symbol:
@@ -1359,21 +1428,25 @@ async def get_portfolio_tax_lots(
     result = []
     for lot in lots:
         security = KNOWN_SECURITIES.get(lot.symbol, {"name": lot.symbol})
-        result.append({
-            "id": str(lot.id),
-            "symbol": lot.symbol,
-            "security_name": security["name"] if isinstance(security, dict) else lot.symbol,
-            "purchase_date": lot.purchase_date.isoformat(),
-            "quantity": str(lot.original_quantity),
-            "remaining_quantity": str(lot.remaining_quantity),
-            "purchase_price": str(lot.purchase_price),
-            "cost_per_unit": str(lot.cost_per_unit),
-            "cost_basis": str(lot.cost_basis),
-            "holding_days": lot.holding_period_days(),
-            "is_ltcg_eligible": lot.is_ltcg_eligible(),
-            "days_to_ltcg": lot.days_to_ltcg(),
-            "status": lot.status.value,
-            "fmv_grandfathering": str(lot.fmv_grandfathering) if lot.fmv_grandfathering else None,
-        })
+        result.append(
+            {
+                "id": str(lot.id),
+                "symbol": lot.symbol,
+                "security_name": security["name"] if isinstance(security, dict) else lot.symbol,
+                "purchase_date": lot.purchase_date.isoformat(),
+                "quantity": str(lot.original_quantity),
+                "remaining_quantity": str(lot.remaining_quantity),
+                "purchase_price": str(lot.purchase_price),
+                "cost_per_unit": str(lot.cost_per_unit),
+                "cost_basis": str(lot.cost_basis),
+                "holding_days": lot.holding_period_days(),
+                "is_ltcg_eligible": lot.is_ltcg_eligible(),
+                "days_to_ltcg": lot.days_to_ltcg(),
+                "status": lot.status.value,
+                "fmv_grandfathering": (
+                    str(lot.fmv_grandfathering) if lot.fmv_grandfathering else None
+                ),
+            }
+        )
 
     return result

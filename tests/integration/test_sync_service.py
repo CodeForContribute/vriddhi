@@ -4,12 +4,11 @@ Integration tests for the sync service.
 Tests the portfolio synchronization service with mocked external dependencies.
 """
 
-import pytest
-import pytest_asyncio
 from datetime import datetime, timedelta
-from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
+
+import pytest
 
 
 class TestSyncServiceUnit:
@@ -19,6 +18,7 @@ class TestSyncServiceUnit:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     def test_sync_service_initialization(self, sync_service):
@@ -32,12 +32,14 @@ class TestSyncServiceUnit:
         user_id = str(uuid4())
 
         # Mock the database session
-        mock_session = AsyncMock()
+        AsyncMock()
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=[])), \
-             patch.object(sync_service, '_sync_prices', AsyncMock()), \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()), \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()):
+        with (
+            patch.object(sync_service, "_get_portfolio_holdings", AsyncMock(return_value=[])),
+            patch.object(sync_service, "_sync_prices", AsyncMock()),
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()),
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()),
+        ):
 
             sync_id = await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
@@ -55,10 +57,12 @@ class TestSyncServiceUnit:
         portfolio_id = str(uuid4())
         user_id = str(uuid4())
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=[])), \
-             patch.object(sync_service, '_sync_prices', AsyncMock()), \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()), \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()):
+        with (
+            patch.object(sync_service, "_get_portfolio_holdings", AsyncMock(return_value=[])),
+            patch.object(sync_service, "_sync_prices", AsyncMock()),
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()),
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()),
+        ):
 
             sync_id = await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
@@ -69,7 +73,7 @@ class TestSyncServiceUnit:
             status = await sync_service.get_sync_status(sync_id)
 
             assert status is not None
-            assert "status" in status or hasattr(status, 'status')
+            assert "status" in status or hasattr(status, "status")
 
     @pytest.mark.asyncio
     async def test_get_sync_progress(self, sync_service):
@@ -77,10 +81,12 @@ class TestSyncServiceUnit:
         portfolio_id = str(uuid4())
         user_id = str(uuid4())
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=[])), \
-             patch.object(sync_service, '_sync_prices', AsyncMock()), \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()), \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()):
+        with (
+            patch.object(sync_service, "_get_portfolio_holdings", AsyncMock(return_value=[])),
+            patch.object(sync_service, "_sync_prices", AsyncMock()),
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()),
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()),
+        ):
 
             sync_id = await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
@@ -92,7 +98,9 @@ class TestSyncServiceUnit:
 
             # Progress should be returned (might be None if sync completed)
             # or a progress object
-            assert progress is None or hasattr(progress, 'current_step') or isinstance(progress, dict)
+            assert (
+                progress is None or hasattr(progress, "current_step") or isinstance(progress, dict)
+            )
 
     @pytest.mark.asyncio
     async def test_get_sync_result(self, sync_service):
@@ -108,10 +116,16 @@ class TestSyncServiceUnit:
             },
         ]
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=mock_holdings)), \
-             patch.object(sync_service, '_sync_prices', AsyncMock(return_value={"RELIANCE": 2850.0})), \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()), \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()):
+        with (
+            patch.object(
+                sync_service, "_get_portfolio_holdings", AsyncMock(return_value=mock_holdings)
+            ),
+            patch.object(
+                sync_service, "_sync_prices", AsyncMock(return_value={"RELIANCE": 2850.0})
+            ),
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()),
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()),
+        ):
 
             sync_id = await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
@@ -142,6 +156,7 @@ class TestSyncServicePriceSync:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     @pytest.mark.asyncio
@@ -155,7 +170,9 @@ class TestSyncServicePriceSync:
             "HDFCBANK": 1725.00,
         }
 
-        with patch.object(sync_service, '_fetch_market_prices', AsyncMock(return_value=mock_prices)):
+        with patch.object(
+            sync_service, "_fetch_market_prices", AsyncMock(return_value=mock_prices)
+        ):
             prices = await sync_service._sync_prices(symbols)
 
             assert "RELIANCE" in prices
@@ -173,7 +190,9 @@ class TestSyncServicePriceSync:
             # UNKNOWN_SYMBOL not returned
         }
 
-        with patch.object(sync_service, '_fetch_market_prices', AsyncMock(return_value=mock_prices)):
+        with patch.object(
+            sync_service, "_fetch_market_prices", AsyncMock(return_value=mock_prices)
+        ):
             prices = await sync_service._sync_prices(symbols)
 
             assert "RELIANCE" in prices
@@ -187,7 +206,7 @@ class TestSyncServicePriceSync:
         mock_session.execute = AsyncMock()
         mock_session.commit = AsyncMock()
 
-        with patch.object(sync_service, '_get_db_session', AsyncMock(return_value=mock_session)):
+        with patch.object(sync_service, "_get_db_session", AsyncMock(return_value=mock_session)):
             await sync_service._persist_price(
                 security_id=str(uuid4()),
                 price=2850.50,
@@ -205,6 +224,7 @@ class TestSyncServiceValuations:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     @pytest.mark.asyncio
@@ -257,6 +277,7 @@ class TestSyncServiceCorporateActions:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     @pytest.mark.asyncio
@@ -274,7 +295,9 @@ class TestSyncServiceCorporateActions:
             },
         ]
 
-        with patch.object(sync_service, '_fetch_corporate_actions', AsyncMock(return_value=mock_actions)):
+        with patch.object(
+            sync_service, "_fetch_corporate_actions", AsyncMock(return_value=mock_actions)
+        ):
             actions = await sync_service._sync_corporate_actions(symbols)
 
             assert isinstance(actions, list)
@@ -290,6 +313,7 @@ class TestSyncServiceFallback:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     @pytest.mark.asyncio
@@ -298,7 +322,9 @@ class TestSyncServiceFallback:
         symbols = ["RELIANCE", "TCS"]
 
         # Simulate API failure
-        with patch.object(sync_service, '_fetch_market_prices', AsyncMock(side_effect=Exception("API Error"))):
+        with patch.object(
+            sync_service, "_fetch_market_prices", AsyncMock(side_effect=Exception("API Error"))
+        ):
             # Service should fallback gracefully
             try:
                 prices = await sync_service._sync_prices(symbols)
@@ -315,7 +341,9 @@ class TestSyncServiceFallback:
         user_id = str(uuid4())
 
         # Simulate database unavailability
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(side_effect=Exception("DB Error"))):
+        with patch.object(
+            sync_service, "_get_portfolio_holdings", AsyncMock(side_effect=Exception("DB Error"))
+        ):
             try:
                 sync_id = await sync_service.trigger_sync(
                     portfolio_id=portfolio_id,
@@ -336,6 +364,7 @@ class TestSyncTypes:
     def sync_service(self):
         """Create a sync service instance."""
         from tensor_portfolio.services.sync_service import SyncService
+
         return SyncService()
 
     @pytest.mark.asyncio
@@ -344,12 +373,14 @@ class TestSyncTypes:
         portfolio_id = str(uuid4())
         user_id = str(uuid4())
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=[])), \
-             patch.object(sync_service, '_sync_prices', AsyncMock()) as mock_prices, \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()) as mock_vals, \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()) as mock_actions:
+        with (
+            patch.object(sync_service, "_get_portfolio_holdings", AsyncMock(return_value=[])),
+            patch.object(sync_service, "_sync_prices", AsyncMock()) as mock_prices,
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()),
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()),
+        ):
 
-            sync_id = await sync_service.trigger_sync(
+            await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
                 user_id=user_id,
                 sync_type="prices",
@@ -365,12 +396,14 @@ class TestSyncTypes:
         portfolio_id = str(uuid4())
         user_id = str(uuid4())
 
-        with patch.object(sync_service, '_get_portfolio_holdings', AsyncMock(return_value=[])), \
-             patch.object(sync_service, '_sync_prices', AsyncMock()) as mock_prices, \
-             patch.object(sync_service, '_calculate_valuations', AsyncMock()) as mock_vals, \
-             patch.object(sync_service, '_sync_corporate_actions', AsyncMock()) as mock_actions:
+        with (
+            patch.object(sync_service, "_get_portfolio_holdings", AsyncMock(return_value=[])),
+            patch.object(sync_service, "_sync_prices", AsyncMock()) as mock_prices,
+            patch.object(sync_service, "_calculate_valuations", AsyncMock()) as mock_vals,
+            patch.object(sync_service, "_sync_corporate_actions", AsyncMock()) as mock_actions,
+        ):
 
-            sync_id = await sync_service.trigger_sync(
+            await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
                 user_id=user_id,
                 sync_type="full",

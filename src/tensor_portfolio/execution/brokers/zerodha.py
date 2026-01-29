@@ -10,29 +10,28 @@ Requirements:
 API Documentation: https://kite.trade/docs/connect/v3/
 """
 
+import hashlib
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
-import hashlib
 
 import httpx
 import structlog
 
 from tensor_portfolio.execution.brokers.base import (
+    AuthToken,
     BrokerAdapter,
     BrokerType,
-    AuthToken,
+    Exchange,
     Holding,
-    Position,
+    MarketQuote,
     Order,
-    OrderType,
+    OrderResponse,
     OrderSide,
     OrderStatus,
-    OrderResponse,
-    MarketQuote,
-    Exchange,
-    ProductType,
+    OrderType,
     OrderValidity,
+    Position,
+    ProductType,
 )
 
 logger = structlog.get_logger(__name__)
@@ -104,8 +103,8 @@ class ZerodhaAdapter(BrokerAdapter):
         self,
         method: str,
         endpoint: str,
-        params: Optional[dict] = None,
-        data: Optional[dict] = None,
+        params: dict | None = None,
+        data: dict | None = None,
     ) -> dict:
         """Make authenticated API request."""
         if not self.is_authenticated:
@@ -217,25 +216,30 @@ class ZerodhaAdapter(BrokerAdapter):
 
         holdings = []
         for item in data:
-            holdings.append(Holding(
-                symbol=item["tradingsymbol"],
-                isin=item["isin"],
-                exchange=Exchange[item["exchange"]],
-                quantity=item["quantity"],
-                average_price=Decimal(str(item["average_price"])),
-                last_price=Decimal(str(item["last_price"])),
-                pnl=Decimal(str(item["pnl"])),
-                pnl_percent=Decimal(str(
-                    item["pnl"] / (item["average_price"] * item["quantity"]) * 100
-                    if item["average_price"] * item["quantity"] > 0 else 0
-                )),
-                day_change=Decimal(str(item.get("day_change", 0))),
-                day_change_percent=Decimal(str(item.get("day_change_percentage", 0))),
-                invested_value=Decimal(str(item["average_price"] * item["quantity"])),
-                current_value=Decimal(str(item["last_price"] * item["quantity"])),
-                collateral_quantity=item.get("collateral_quantity", 0),
-                t1_quantity=item.get("t1_quantity", 0),
-            ))
+            holdings.append(
+                Holding(
+                    symbol=item["tradingsymbol"],
+                    isin=item["isin"],
+                    exchange=Exchange[item["exchange"]],
+                    quantity=item["quantity"],
+                    average_price=Decimal(str(item["average_price"])),
+                    last_price=Decimal(str(item["last_price"])),
+                    pnl=Decimal(str(item["pnl"])),
+                    pnl_percent=Decimal(
+                        str(
+                            item["pnl"] / (item["average_price"] * item["quantity"]) * 100
+                            if item["average_price"] * item["quantity"] > 0
+                            else 0
+                        )
+                    ),
+                    day_change=Decimal(str(item.get("day_change", 0))),
+                    day_change_percent=Decimal(str(item.get("day_change_percentage", 0))),
+                    invested_value=Decimal(str(item["average_price"] * item["quantity"])),
+                    current_value=Decimal(str(item["last_price"] * item["quantity"])),
+                    collateral_quantity=item.get("collateral_quantity", 0),
+                    t1_quantity=item.get("t1_quantity", 0),
+                )
+            )
 
         return holdings
 
@@ -248,21 +252,23 @@ class ZerodhaAdapter(BrokerAdapter):
             if item["quantity"] == 0:
                 continue
 
-            positions.append(Position(
-                symbol=item["tradingsymbol"],
-                exchange=Exchange[item["exchange"]],
-                product=ProductType[item["product"]],
-                quantity=item["quantity"],
-                average_price=Decimal(str(item["average_price"])),
-                last_price=Decimal(str(item["last_price"])),
-                pnl=Decimal(str(item["pnl"])),
-                buy_quantity=item["buy_quantity"],
-                sell_quantity=item["sell_quantity"],
-                buy_value=Decimal(str(item["buy_value"])),
-                sell_value=Decimal(str(item["sell_value"])),
-                multiplier=item.get("multiplier", 1),
-                overnight_quantity=item.get("overnight_quantity", 0),
-            ))
+            positions.append(
+                Position(
+                    symbol=item["tradingsymbol"],
+                    exchange=Exchange[item["exchange"]],
+                    product=ProductType[item["product"]],
+                    quantity=item["quantity"],
+                    average_price=Decimal(str(item["average_price"])),
+                    last_price=Decimal(str(item["last_price"])),
+                    pnl=Decimal(str(item["pnl"])),
+                    buy_quantity=item["buy_quantity"],
+                    sell_quantity=item["sell_quantity"],
+                    buy_value=Decimal(str(item["buy_value"])),
+                    sell_value=Decimal(str(item["sell_value"])),
+                    multiplier=item.get("multiplier", 1),
+                    overnight_quantity=item.get("overnight_quantity", 0),
+                )
+            )
 
         return positions
 
@@ -292,12 +298,17 @@ class ZerodhaAdapter(BrokerAdapter):
             bid_quantity=buy_depth.get("quantity", 0),
             ask_price=Decimal(str(sell_depth.get("price", 0))),
             ask_quantity=sell_depth.get("quantity", 0),
-            timestamp=datetime.fromisoformat(quote_data.get("timestamp", datetime.now().isoformat())),
+            timestamp=datetime.fromisoformat(
+                quote_data.get("timestamp", datetime.now().isoformat())
+            ),
             change=Decimal(str(quote_data.get("net_change", 0))),
-            change_percent=Decimal(str(
-                (quote_data.get("net_change", 0) / ohlc.get("close", 1)) * 100
-                if ohlc.get("close", 0) > 0 else 0
-            )),
+            change_percent=Decimal(
+                str(
+                    (quote_data.get("net_change", 0) / ohlc.get("close", 1)) * 100
+                    if ohlc.get("close", 0) > 0
+                    else 0
+                )
+            ),
             upper_circuit=Decimal(str(quote_data.get("upper_circuit_limit", 0))) or None,
             lower_circuit=Decimal(str(quote_data.get("lower_circuit_limit", 0))) or None,
             oi=quote_data.get("oi"),
@@ -305,15 +316,12 @@ class ZerodhaAdapter(BrokerAdapter):
 
     async def get_quotes(self, symbols: list[tuple[str, Exchange]]) -> list[MarketQuote]:
         """Get quotes for multiple symbols."""
-        instruments = [
-            f"{self.EXCHANGE_MAP[exchange]}:{symbol}"
-            for symbol, exchange in symbols
-        ]
+        instruments = [f"{self.EXCHANGE_MAP[exchange]}:{symbol}" for symbol, exchange in symbols]
 
         data = await self._request("GET", "/quote", params={"i": instruments})
 
         quotes = []
-        for (symbol, exchange) in symbols:
+        for symbol, exchange in symbols:
             instrument = f"{self.EXCHANGE_MAP[exchange]}:{symbol}"
             quote_data = data.get(instrument, {})
 
@@ -323,23 +331,25 @@ class ZerodhaAdapter(BrokerAdapter):
                 buy_depth = depth.get("buy", [{}])[0] if depth.get("buy") else {}
                 sell_depth = depth.get("sell", [{}])[0] if depth.get("sell") else {}
 
-                quotes.append(MarketQuote(
-                    symbol=symbol,
-                    exchange=exchange,
-                    last_price=Decimal(str(quote_data.get("last_price", 0))),
-                    open_price=Decimal(str(ohlc.get("open", 0))),
-                    high_price=Decimal(str(ohlc.get("high", 0))),
-                    low_price=Decimal(str(ohlc.get("low", 0))),
-                    close_price=Decimal(str(ohlc.get("close", 0))),
-                    volume=quote_data.get("volume", 0),
-                    bid_price=Decimal(str(buy_depth.get("price", 0))),
-                    bid_quantity=buy_depth.get("quantity", 0),
-                    ask_price=Decimal(str(sell_depth.get("price", 0))),
-                    ask_quantity=sell_depth.get("quantity", 0),
-                    timestamp=datetime.now(),
-                    change=Decimal(str(quote_data.get("net_change", 0))),
-                    change_percent=Decimal("0"),
-                ))
+                quotes.append(
+                    MarketQuote(
+                        symbol=symbol,
+                        exchange=exchange,
+                        last_price=Decimal(str(quote_data.get("last_price", 0))),
+                        open_price=Decimal(str(ohlc.get("open", 0))),
+                        high_price=Decimal(str(ohlc.get("high", 0))),
+                        low_price=Decimal(str(ohlc.get("low", 0))),
+                        close_price=Decimal(str(ohlc.get("close", 0))),
+                        volume=quote_data.get("volume", 0),
+                        bid_price=Decimal(str(buy_depth.get("price", 0))),
+                        bid_quantity=buy_depth.get("quantity", 0),
+                        ask_price=Decimal(str(sell_depth.get("price", 0))),
+                        ask_quantity=sell_depth.get("quantity", 0),
+                        timestamp=datetime.now(),
+                        change=Decimal(str(quote_data.get("net_change", 0))),
+                        change_percent=Decimal("0"),
+                    )
+                )
 
         return quotes
 
@@ -392,10 +402,10 @@ class ZerodhaAdapter(BrokerAdapter):
     async def modify_order(
         self,
         order_id: str,
-        quantity: Optional[int] = None,
-        price: Optional[Decimal] = None,
-        trigger_price: Optional[Decimal] = None,
-        order_type: Optional[OrderType] = None,
+        quantity: int | None = None,
+        price: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+        order_type: OrderType | None = None,
     ) -> OrderResponse:
         """Modify an open order."""
         data = {}
@@ -452,9 +462,19 @@ class ZerodhaAdapter(BrokerAdapter):
             quantity=data["quantity"],
             filled_quantity=data.get("filled_quantity", 0),
             pending_quantity=data.get("pending_quantity", data["quantity"]),
-            average_price=Decimal(str(data["average_price"])) if data.get("average_price") else None,
-            placed_at=datetime.fromisoformat(data["order_timestamp"]) if data.get("order_timestamp") else datetime.now(),
-            updated_at=datetime.fromisoformat(data["exchange_timestamp"]) if data.get("exchange_timestamp") else datetime.now(),
+            average_price=(
+                Decimal(str(data["average_price"])) if data.get("average_price") else None
+            ),
+            placed_at=(
+                datetime.fromisoformat(data["order_timestamp"])
+                if data.get("order_timestamp")
+                else datetime.now()
+            ),
+            updated_at=(
+                datetime.fromisoformat(data["exchange_timestamp"])
+                if data.get("exchange_timestamp")
+                else datetime.now()
+            ),
             rejection_reason=data.get("status_message"),
             tag=data.get("tag"),
         )
@@ -464,7 +484,7 @@ class ZerodhaAdapter(BrokerAdapter):
         data = await self._request("GET", f"/orders/{order_id}")
         return data
 
-    async def get_trades(self, order_id: Optional[str] = None) -> list[dict]:
+    async def get_trades(self, order_id: str | None = None) -> list[dict]:
         """Get executed trades."""
         if order_id:
             data = await self._request("GET", f"/orders/{order_id}/trades")
@@ -507,8 +527,8 @@ class ZerodhaAdapter(BrokerAdapter):
             - market_close: Regular trading end time
             - next_open: Next market open time (if currently closed)
         """
-        from zoneinfo import ZoneInfo
         from datetime import time as dt_time
+        from zoneinfo import ZoneInfo
 
         ist = ZoneInfo("Asia/Kolkata")
         now = datetime.now(ist)
@@ -600,7 +620,9 @@ class ZerodhaAdapter(BrokerAdapter):
             "is_pre_open": is_pre_open,
             "is_post_close": is_post_close,
             "is_weekend": is_weekend,
-            "pre_open_start": hours["pre_open_start"].isoformat() if hours["pre_open_start"] else None,
+            "pre_open_start": (
+                hours["pre_open_start"].isoformat() if hours["pre_open_start"] else None
+            ),
             "pre_open_end": hours["pre_open_end"].isoformat() if hours["pre_open_end"] else None,
             "market_open": hours["market_open"].isoformat(),
             "market_close": hours["market_close"].isoformat(),

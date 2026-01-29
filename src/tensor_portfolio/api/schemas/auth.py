@@ -2,11 +2,10 @@
 Authentication Schema Definitions.
 """
 
+import re
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
-import re
 
 
 class UserCreate(BaseModel):
@@ -14,8 +13,8 @@ class UserCreate(BaseModel):
 
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
-    name: Optional[str] = Field(None, max_length=100)
-    phone: Optional[str] = Field(None, max_length=15)
+    name: str | None = Field(None, max_length=100)
+    phone: str | None = Field(None, max_length=15)
 
     @field_validator("password")
     @classmethod
@@ -33,7 +32,7 @@ class UserCreate(BaseModel):
 
     @field_validator("phone")
     @classmethod
-    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+    def validate_phone(cls, v: str | None) -> str | None:
         """Validate Indian phone number."""
         if v is None:
             return v
@@ -57,12 +56,12 @@ class UserResponse(BaseModel):
 
     id: str
     email: str
-    name: Optional[str] = None
-    phone: Optional[str] = None
+    name: str | None = None
+    phone: str | None = None
     is_active: bool
     is_verified: bool
     created_at: datetime
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
 
     class Config:
         from_attributes = True
@@ -139,7 +138,7 @@ class BrokerConnectionResponse(BaseModel):
 
     broker_type: str
     is_connected: bool
-    broker_user_id: Optional[str] = None
-    broker_user_name: Optional[str] = None
-    connected_at: Optional[datetime] = None
-    expires_at: Optional[datetime] = None
+    broker_user_id: str | None = None
+    broker_user_name: str | None = None
+    connected_at: datetime | None = None
+    expires_at: datetime | None = None

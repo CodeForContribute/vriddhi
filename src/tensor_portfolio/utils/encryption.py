@@ -7,7 +7,6 @@ like PAN numbers, phone numbers, and broker tokens.
 
 import base64
 import hashlib
-from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -50,7 +49,7 @@ def encrypt_value(plaintext: str, secret_key: str) -> str:
     return encrypted.decode()
 
 
-def decrypt_value(ciphertext: str, secret_key: str) -> Optional[str]:
+def decrypt_value(ciphertext: str, secret_key: str) -> str | None:
     """
     Decrypt an encrypted string value.
 
