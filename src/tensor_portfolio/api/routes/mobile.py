@@ -12,7 +12,6 @@ Endpoints specifically designed for mobile app features including:
 import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID, uuid4
 
 import structlog
@@ -1244,7 +1243,7 @@ async def execute_trades(
 
 @router.get("/trade/history", response_model=TradeHistoryResponse)
 async def get_trade_history(
-    portfolio_id: Optional[str] = Query(None, description="Filter by portfolio"),
+    portfolio_id: str | None = Query(None, description="Filter by portfolio"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),

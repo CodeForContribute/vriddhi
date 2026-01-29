@@ -7,7 +7,6 @@ Endpoints for syncing portfolio data with external sources:
 - Get sync results and history
 """
 
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -190,7 +189,7 @@ async def get_sync_status(
 
 @router.get(
     "/progress/{portfolio_id}",
-    response_model=Optional[SyncProgressResponse],
+    response_model=SyncProgressResponse | None,
     summary="Get sync progress",
     description="Get the progress of an ongoing sync operation.",
 )

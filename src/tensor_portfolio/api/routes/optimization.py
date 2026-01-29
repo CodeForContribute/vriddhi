@@ -6,7 +6,6 @@ Handles optimization job submission, status tracking, and results retrieval.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID, uuid4
 import json
 
@@ -32,11 +31,11 @@ class OptimizationConstraints(BaseModel):
     max_single_stock: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
     max_sector: Decimal = Field(default=Decimal("0.30"), ge=0, le=1)
     min_stocks: int = Field(default=10, ge=1)
-    max_stocks: Optional[int] = None
+    max_stocks: int | None = None
     excluded_symbols: list[str] = Field(default_factory=list)
     excluded_sectors: list[str] = Field(default_factory=list)
     long_only: bool = True
-    turnover_limit: Optional[Decimal] = None
+    turnover_limit: Decimal | None = None
 
 
 class OptimizationRequest(BaseModel):
@@ -45,7 +44,7 @@ class OptimizationRequest(BaseModel):
     portfolio_id: str
     risk_aversion: Decimal = Field(default=Decimal("2.0"), ge=0, le=10)
     tax_aware: bool = True
-    constraints: Optional[OptimizationConstraints] = None
+    constraints: OptimizationConstraints | None = None
     bond_dimension: int = Field(default=32, ge=4, le=64)
     regime_aware: bool = True
 
@@ -57,8 +56,8 @@ class OptimizationResponse(BaseModel):
     portfolio_id: str
     status: str  # pending, running, completed, failed
     created_at: datetime
-    started_at: Optional[datetime]
-    completed_at: Optional[datetime]
+    started_at: datetime | None
+    completed_at: datetime | None
 
 
 class OptimizationStatusResponse(BaseModel):
@@ -66,7 +65,7 @@ class OptimizationStatusResponse(BaseModel):
 
     job_id: str
     status: str  # pending, running, completed, failed
-    progress: Optional[int] = None  # Progress percentage 0-100
+    progress: int | None = None  # Progress percentage 0-100
 
 
 class RecommendedWeight(BaseModel):
@@ -90,24 +89,24 @@ class OptimizationResult(BaseModel):
     expected_return: Decimal
     expected_volatility: Decimal
     sharpe_ratio: Decimal
-    cvar_95: Optional[Decimal]
+    cvar_95: Decimal | None
 
     # Tax impact
-    estimated_tax_cost: Optional[Decimal]
-    tax_savings_vs_naive: Optional[Decimal]
+    estimated_tax_cost: Decimal | None
+    tax_savings_vs_naive: Decimal | None
 
     # Tensor network info
     bond_dimension: int
     num_sweeps: int
     convergence_achieved: bool
-    truncation_error: Optional[Decimal]
+    truncation_error: Decimal | None
 
     # Recommended weights
     recommended_weights: list[RecommendedWeight]
 
     # Execution details
-    duration_seconds: Optional[Decimal]
-    completed_at: Optional[datetime]
+    duration_seconds: Decimal | None
+    completed_at: datetime | None
 
 
 class BacktestRequest(BaseModel):
@@ -139,9 +138,9 @@ class BacktestResult(BaseModel):
     calmar_ratio: Decimal
 
     # Comparison
-    benchmark_return: Optional[Decimal]
-    alpha: Optional[Decimal]
-    beta: Optional[Decimal]
+    benchmark_return: Decimal | None
+    alpha: Decimal | None
+    beta: Decimal | None
 
     # Tax metrics
     total_tax_paid: Decimal
@@ -154,16 +153,16 @@ class BacktestResult(BaseModel):
     # Time series (dates and values)
     dates: list[str]
     portfolio_values: list[Decimal]
-    benchmark_values: Optional[list[Decimal]]
+    benchmark_values: list[Decimal] | None
 
 
 # Routes
 @router.post("/", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def start_optimization(
-    request: Optional[OptimizationRequest] = None,
-    portfolio_id: Optional[str] = Query(None, description="Portfolio ID (query param for mobile)"),
-    risk_aversion: Optional[float] = Query(None, ge=0, le=10, description="Risk aversion (query param for mobile)"),
-    tax_awareness: Optional[bool] = Query(None, description="Tax awareness (query param for mobile)"),
+    request: OptimizationRequest | None = None,
+    portfolio_id: str | None = Query(None, description="Portfolio ID (query param for mobile)"),
+    risk_aversion: float | None = Query(None, ge=0, le=10, description="Risk aversion (query param for mobile)"),
+    tax_awareness: bool | None = Query(None, description="Tax awareness (query param for mobile)"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):

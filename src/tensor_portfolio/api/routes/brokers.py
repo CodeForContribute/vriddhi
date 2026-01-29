@@ -6,7 +6,6 @@ Handles broker OAuth connections, holdings sync, and order execution.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Body
@@ -810,8 +809,8 @@ async def place_order(
     side: str,  # buy or sell
     quantity: int,
     order_type: str = "market",  # market, limit, sl, sl-m
-    price: Optional[Decimal] = None,
-    trigger_price: Optional[Decimal] = None,
+    price: Decimal | None = None,
+    trigger_price: Decimal | None = None,
     exchange: str = "NSE",
     product: str = "CNC",  # CNC, MIS, NRML
     current_user: CurrentUser = Depends(get_current_user),

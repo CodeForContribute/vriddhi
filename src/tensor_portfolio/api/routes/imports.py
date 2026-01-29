@@ -6,7 +6,6 @@ Handles file upload, parsing, preview, and import confirmation.
 
 from datetime import date
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID, uuid4
 
 import structlog

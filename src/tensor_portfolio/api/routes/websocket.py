@@ -9,7 +9,6 @@ Provides WebSocket endpoints for:
 """
 
 import json
-from typing import Optional
 
 import structlog
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException, status
@@ -33,7 +32,7 @@ logger = structlog.get_logger(__name__)
 router = APIRouter()
 
 
-async def get_user_from_token(token: str) -> Optional[dict]:
+async def get_user_from_token(token: str) -> dict | None:
     """
     Validate WebSocket token and extract user info.
 
@@ -353,9 +352,9 @@ async def publish_order_update(
     status: str,
     symbol: str,
     quantity: int,
-    price: Optional[float],
+    price: float | None,
     filled_quantity: int,
-    message: Optional[str],
+    message: str | None,
 ):
     """Publish an order status update to WebSocket clients."""
     manager = get_connection_manager()
@@ -379,7 +378,7 @@ async def publish_notification(
     title: str,
     message: str,
     priority: str = "medium",
-    action_url: Optional[str] = None,
+    action_url: str | None = None,
 ):
     """Publish a notification to WebSocket clients."""
     manager = get_connection_manager()

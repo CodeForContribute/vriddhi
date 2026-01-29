@@ -5,7 +5,6 @@ Provides endpoints for generating and downloading portfolio reports.
 """
 
 from datetime import date
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -36,9 +35,9 @@ class GenerateReportRequest(BaseModel):
     """Request to generate a report."""
     report_type: str = Field(..., description="Type of report: performance, tax, factor_exposure")
     output_format: str = Field(default="html", description="Output format: html, pdf, json")
-    period_start: Optional[date] = Field(None, description="Report period start")
-    period_end: Optional[date] = Field(None, description="Report period end")
-    financial_year: Optional[str] = Field(None, description="Financial year for tax reports (e.g., 2024-25)")
+    period_start: date | None = Field(None, description="Report period start")
+    period_end: date | None = Field(None, description="Report period end")
+    financial_year: str | None = Field(None, description="Financial year for tax reports (e.g., 2024-25)")
 
 
 class ScheduleReportRequest(BaseModel):
@@ -55,8 +54,8 @@ class ReportMetadataResponse(BaseModel):
     report_id: str
     report_type: str
     generated_at: str
-    period_start: Optional[str]
-    period_end: Optional[str]
+    period_start: str | None
+    period_end: str | None
     format: str
     filename: str
     size_bytes: int
@@ -299,9 +298,9 @@ async def download_report(
     portfolio_id: str,
     report_type: str,
     output_format: str = Query(default="html", description="Output format: html, pdf, json"),
-    period_start: Optional[date] = None,
-    period_end: Optional[date] = None,
-    financial_year: Optional[str] = None,
+    period_start: date | None = None,
+    period_end: date | None = None,
+    financial_year: str | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
     report_service: ReportService = Depends(get_report_service),
@@ -427,7 +426,7 @@ async def download_report(
 @router.post("/schedule", response_model=ScheduleResponse)
 async def schedule_report(
     request: ScheduleReportRequest,
-    portfolio_id: Optional[str] = Query(None, description="Portfolio ID"),
+    portfolio_id: str | None = Query(None, description="Portfolio ID"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
     report_service: ReportService = Depends(get_report_service),

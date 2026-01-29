@@ -6,7 +6,6 @@ Provides regime detection, factor exposures, VaR/CVaR, and stress testing.
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID
 import numpy as np
 
@@ -296,7 +295,7 @@ class FactorExposure(BaseModel):
     factor_name: str
     beta: Decimal
     contribution_to_risk: Decimal
-    factor_return_1m: Optional[Decimal]
+    factor_return_1m: Decimal | None
 
 
 class PortfolioFactorExposures(BaseModel):
@@ -337,7 +336,7 @@ class RiskMetrics(BaseModel):
     beta_nifty: Decimal
 
     # Tracking
-    tracking_error: Optional[Decimal]
+    tracking_error: Decimal | None
 
 
 class StressScenario(BaseModel):
@@ -345,9 +344,9 @@ class StressScenario(BaseModel):
 
     scenario_name: str
     description: str
-    historical_date: Optional[date]
+    historical_date: date | None
     portfolio_return: Decimal
-    benchmark_return: Optional[Decimal]
+    benchmark_return: Decimal | None
     worst_holdings: list[dict]
 
 
@@ -364,7 +363,7 @@ class CorrelationMatrix(BaseModel):
 
     symbols: list[str]
     matrix: list[list[Decimal]]
-    regime: Optional[str]
+    regime: str | None
     as_of_date: date
 
 
@@ -421,8 +420,8 @@ async def get_current_regime(
 
 @router.get("/regime/history", response_model=RegimeHistory)
 async def get_regime_history(
-    start_date: Optional[date] = Query(None),
-    end_date: Optional[date] = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -867,8 +866,8 @@ async def get_stress_test(
 
 @router.get("/correlations", response_model=CorrelationMatrix)
 async def get_correlations(
-    symbols: Optional[str] = Query(None, description="Comma-separated symbols"),
-    regime: Optional[str] = Query(None, pattern="^(bull_low_vol|bull_high_vol|bear_low_vol|bear_high_vol|crisis)$"),
+    symbols: str | None = Query(None, description="Comma-separated symbols"),
+    regime: str | None = Query(None, pattern="^(bull_low_vol|bull_high_vol|bear_low_vol|bear_high_vol|crisis)$"),
     lookback_days: int = Query(default=252, ge=20, le=1260),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -974,8 +973,8 @@ async def get_correlations(
 
 @router.get("/vix")
 async def get_india_vix(
-    start_date: Optional[date] = Query(None),
-    end_date: Optional[date] = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -1045,8 +1044,8 @@ async def get_india_vix(
 
 @router.get("/fii-dii")
 async def get_fii_dii_flows(
-    start_date: Optional[date] = Query(None),
-    end_date: Optional[date] = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):

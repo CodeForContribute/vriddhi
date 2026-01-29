@@ -7,7 +7,6 @@ and Schedule CG report generation.
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -38,7 +37,7 @@ LTCG_HOLDING_DAYS = 365  # 12 months for equity
 GRANDFATHERING_DATE = date(2018, 1, 31)
 
 
-async def get_latest_price(security_id: UUID, db: AsyncSession) -> Optional[Decimal]:
+async def get_latest_price(security_id: UUID, db: AsyncSession) -> Decimal | None:
     """Get the latest price for a security."""
     result = await db.execute(
         select(Price.close)
@@ -98,8 +97,8 @@ class TaxLotResponse(BaseModel):
     unrealized_gain_pct: Decimal
     holding_days: int
     is_ltcg_eligible: bool
-    days_to_ltcg: Optional[int]
-    fmv_grandfathering: Optional[Decimal]
+    days_to_ltcg: int | None
+    fmv_grandfathering: Decimal | None
     effective_cost: Decimal  # After grandfathering
 
 
@@ -161,7 +160,7 @@ class RealizedGain(BaseModel):
 async def get_tax_lots(
     portfolio_id: str,
     include_closed: bool = Query(False),
-    symbol: Optional[str] = Query(None),
+    symbol: str | None = Query(None),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -436,7 +435,7 @@ async def get_harvest_opportunities(
 @router.get("/portfolio/{portfolio_id}/liability", response_model=TaxLiability)
 async def get_tax_liability(
     portfolio_id: str,
-    financial_year: Optional[str] = Query(
+    financial_year: str | None = Query(
         None,
         pattern=r"^\d{4}-\d{2}$",
         description="Financial year (e.g., 2023-24)",
@@ -523,7 +522,7 @@ async def get_tax_liability(
 @router.get("/portfolio/{portfolio_id}/realized", response_model=list[RealizedGain])
 async def get_realized_gains(
     portfolio_id: str,
-    financial_year: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"),
+    financial_year: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -693,7 +692,7 @@ async def download_schedule_cg(
 
 class HarvestRequest(BaseModel):
     """Request to harvest a specific lot."""
-    replacement_symbol: Optional[str] = None
+    replacement_symbol: str | None = None
 
 
 class HarvestResult(BaseModel):
@@ -704,14 +703,14 @@ class HarvestResult(BaseModel):
     sell_price: Decimal
     realized_loss: Decimal
     tax_savings: Decimal
-    replacement_symbol: Optional[str] = None
-    replacement_quantity: Optional[Decimal] = None
+    replacement_symbol: str | None = None
+    replacement_quantity: Decimal | None = None
     status: str = "completed"
 
 
 class HarvestAllRequest(BaseModel):
     """Request to harvest all opportunities."""
-    lot_ids: Optional[list[str]] = None  # If None, harvest all
+    lot_ids: list[str] | None = None  # If None, harvest all
     include_replacements: bool = True
 
 
@@ -728,7 +727,7 @@ class HarvestAllResult(BaseModel):
 async def execute_harvest(
     portfolio_id: str,
     lot_id: str,
-    request: Optional[HarvestRequest] = None,
+    request: HarvestRequest | None = None,
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -851,7 +850,7 @@ async def execute_harvest(
 @router.post("/portfolio/{portfolio_id}/harvest-all", response_model=HarvestAllResult)
 async def execute_harvest_all(
     portfolio_id: str,
-    request: Optional[HarvestAllRequest] = None,
+    request: HarvestAllRequest | None = None,
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
