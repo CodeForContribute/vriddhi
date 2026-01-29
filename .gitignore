@@ -103,3 +103,6 @@ out/
 
 # MacOS
 .DS_Store
+
+# Android
+android/.gradle/
