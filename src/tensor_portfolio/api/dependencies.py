@@ -8,9 +8,9 @@ Provides reusable dependencies for:
 - Service instances
 """
 
-from datetime import datetime, timedelta
+from collections.abc import AsyncGenerator
+from datetime import datetime
 from functools import lru_cache
-from typing import AsyncGenerator, Optional
 
 import redis.asyncio as redis
 from fastapi import Depends, HTTPException, Request, status
@@ -40,10 +40,10 @@ class CurrentUser(BaseModel):
 
     id: str
     email: str
-    name: Optional[str] = None
+    name: str | None = None
     is_active: bool = True
     is_verified: bool = False
-    created_at: Optional[datetime] = None
+    created_at: datetime | None = None
 
 
 # Database engine and session factory (lazily initialized)
@@ -162,9 +162,9 @@ def decode_token(token: str, settings: Settings) -> TokenData:
     except JWTError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Could not validate credentials: {str(e)}",
+            detail=f"Could not validate credentials: {e!s}",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from None
 
 
 async def get_current_user(
@@ -289,7 +289,7 @@ class RateLimiter:
         self,
         request: Request,
         redis_client: redis.Redis = Depends(get_redis),
-        current_user: Optional[CurrentUser] = None,
+        current_user: CurrentUser | None = None,
     ) -> bool:
         """
         Check rate limit.
@@ -306,10 +306,7 @@ class RateLimiter:
             HTTPException: If rate limit exceeded
         """
         # Determine rate limit key (user ID or IP address)
-        if current_user:
-            identifier = f"user:{current_user.id}"
-        else:
-            identifier = f"ip:{request.client.host}"
+        identifier = f"user:{current_user.id}" if current_user else f"ip:{request.client.host}"
 
         key = f"{self.key_prefix}:{identifier}"
         now = datetime.now().timestamp()
@@ -409,7 +406,7 @@ def get_pagination(
 # Service dependencies (lazy initialization)
 
 
-@lru_cache()
+@lru_cache
 def get_regime_detector():
     """Get regime detector instance."""
     from tensor_portfolio.risk.regime_detector import RegimeDetector
@@ -417,7 +414,7 @@ def get_regime_detector():
     return RegimeDetector()
 
 
-@lru_cache()
+@lru_cache
 def get_factor_model():
     """Get factor model instance."""
     from tensor_portfolio.risk.factor_model import IndianFactorModel
@@ -425,7 +422,7 @@ def get_factor_model():
     return IndianFactorModel()
 
 
-@lru_cache()
+@lru_cache
 def get_stress_tester():
     """Get stress tester instance."""
     from tensor_portfolio.risk.stress_test import StressTester
@@ -433,7 +430,7 @@ def get_stress_tester():
     return StressTester()
 
 
-@lru_cache()
+@lru_cache
 def get_tax_lot_tracker():
     """Get tax lot tracker instance."""
     from tensor_portfolio.tax.lot_tracker import TaxLotTracker
@@ -441,7 +438,7 @@ def get_tax_lot_tracker():
     return TaxLotTracker()
 
 
-@lru_cache()
+@lru_cache
 def get_tax_optimizer():
     """Get tax optimizer instance."""
     from tensor_portfolio.tax.optimizer import TaxOptimizer
@@ -470,19 +467,21 @@ async def get_broker_adapter(
     Raises:
         HTTPException: If broker not connected or credentials invalid
     """
+    from uuid import UUID as PyUUID
+
     from sqlalchemy import select
+
     from tensor_portfolio.data.models import BrokerConnection
-    from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
-    from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
     from tensor_portfolio.execution.brokers.groww import GrowwAdapter
+    from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+    from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
 
     # Fetch broker connection
-    from uuid import UUID as PyUUID
     result = await db.execute(
         select(BrokerConnection).where(
             BrokerConnection.user_id == PyUUID(current_user.id),
             BrokerConnection.broker == broker_type,
-            BrokerConnection.is_active == True,
+            BrokerConnection.is_active.is_(True),
         )
     )
     connection = result.scalar_one_or_none()

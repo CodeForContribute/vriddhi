@@ -6,8 +6,8 @@ routes, and exception handlers.
 """
 
 import time
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 from uuid import uuid4
 
 import structlog
@@ -19,16 +19,31 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from tensor_portfolio import __version__
-from tensor_portfolio.config import settings
-from tensor_portfolio.api.routes import auth, portfolio, optimization, risk, tax, sync, imports, notifications, mobile, brokers, reports, websocket, alerts, markets
-from tensor_portfolio.api.middleware.rate_limit import RateLimitMiddleware
 from tensor_portfolio.api.dependencies import get_engine, get_redis
+from tensor_portfolio.api.middleware.rate_limit import RateLimitMiddleware
+from tensor_portfolio.api.routes import (
+    alerts,
+    auth,
+    brokers,
+    imports,
+    markets,
+    mobile,
+    notifications,
+    optimization,
+    portfolio,
+    reports,
+    risk,
+    sync,
+    tax,
+    websocket,
+)
+from tensor_portfolio.config import settings
 
 logger = structlog.get_logger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """
     Application lifespan handler.
 
