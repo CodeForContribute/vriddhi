@@ -162,7 +162,7 @@ class GoogleOAuthSettings(BaseSettings):
 class SecuritySettings(BaseSettings):
     """Security-related settings."""
 
-    model_config = SettingsConfigDict(env_prefix="SECURITY_")
+    model_config = SettingsConfigDict(env_prefix="SECURITY_", env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # Encryption key for sensitive data (PAN, bank details)
     encryption_key: SecretStr = SecretStr("your-32-byte-encryption-key-here!")

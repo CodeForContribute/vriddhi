@@ -22,7 +22,7 @@ import redis.asyncio as redis
 from tensor_portfolio.config import settings
 from tensor_portfolio.api.dependencies import get_db, get_redis
 from tensor_portfolio.data.models import User, BrokerConnection
-from tensor_portfolio.utils.encryption import encrypt_value
+from tensor_portfolio.utils.encryption import encrypt_value, decrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -174,29 +174,6 @@ async def get_current_user(
             raise credentials_exception
 
     except JWTError as e:
-        # In development mode, allow mock tokens from frontend
-        if settings.is_development:
-            try:
-                # Try to decode without verification for mock tokens
-                import base64
-                parts = token.split('.')
-                if len(parts) == 3:
-                    # Decode payload (add padding if needed)
-                    payload_b64 = parts[1] + '=' * (4 - len(parts[1]) % 4)
-                    payload_str = base64.b64decode(payload_b64).decode('utf-8')
-                    payload = json.loads(payload_str)
-                    user_id = payload.get("sub")
-                    email = payload.get("email")
-                    if user_id:
-                        logger.info("dev_mode_mock_token_accepted", user_id=user_id)
-                        return {
-                            "user_id": user_id,
-                            "sub": user_id,
-                            "email": email or f"{user_id}@demo.tensorportfolio.com",
-                            "name": "Demo User",
-                        }
-            except Exception:
-                pass
         logger.warning("jwt_validation_failed", error=str(e))
         raise credentials_exception
 
@@ -228,9 +205,6 @@ async def get_current_user(
         raise
     except Exception as e:
         logger.error("user_fetch_failed", user_id=user_id, error=str(e))
-        # In development, return basic info if DB lookup fails
-        if settings.is_development:
-            return {"user_id": user_id, "email": email}
         raise credentials_exception
 
 
@@ -569,6 +543,32 @@ async def _exchange_broker_code(broker: str, code: str, redirect_url: Optional[s
         raise ValueError(f"Unsupported broker: {broker}")
 
 
+class UserProfileResponse(BaseModel):
+    """User profile response with sensitive fields."""
+
+    id: str
+    email: str
+    full_name: str
+    phone: Optional[str] = None
+    pan: Optional[str] = None
+    tax_slab: str = "30%"
+    is_active: bool
+    is_verified: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class UserProfileUpdate(BaseModel):
+    """User profile update request."""
+
+    full_name: Optional[str] = Field(None, min_length=2, max_length=255)
+    phone: Optional[str] = Field(None, max_length=20)
+    pan: Optional[str] = Field(None, pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+    tax_slab: Optional[str] = Field(None, pattern=r"^(5%|20%|30%)$")
+
+
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_info(
     current_user: dict = Depends(get_current_user),
@@ -593,6 +593,135 @@ async def get_current_user_info(
         id=str(user.id),
         email=user.email,
         full_name=user.full_name,
+        is_active=user.is_active,
+        is_verified=user.is_verified,
+        created_at=user.created_at,
+    )
+
+
+@router.get("/profile", response_model=UserProfileResponse)
+async def get_user_profile(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get current user's full profile including phone and PAN.
+    """
+    # Fetch full user from database
+    result = await db.execute(
+        select(User).where(User.id == UUID(current_user["user_id"]))
+    )
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    # Decrypt sensitive fields
+    phone = None
+    pan = None
+    encryption_key = settings.security.encryption_key.get_secret_value()
+
+    if user.phone_encrypted:
+        try:
+            phone = decrypt_value(user.phone_encrypted, encryption_key)
+        except Exception:
+            phone = None
+
+    if user.pan_encrypted:
+        try:
+            pan = decrypt_value(user.pan_encrypted, encryption_key)
+        except Exception:
+            pan = None
+
+    return UserProfileResponse(
+        id=str(user.id),
+        email=user.email,
+        full_name=user.full_name,
+        phone=phone,
+        pan=pan,
+        tax_slab=user.tax_slab,
+        is_active=user.is_active,
+        is_verified=user.is_verified,
+        created_at=user.created_at,
+    )
+
+
+@router.put("/profile", response_model=UserProfileResponse)
+async def update_user_profile(
+    profile_update: UserProfileUpdate,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update current user's profile.
+    """
+    # Fetch user from database
+    result = await db.execute(
+        select(User).where(User.id == UUID(current_user["user_id"]))
+    )
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    encryption_key = settings.security.encryption_key.get_secret_value()
+
+    # Update fields that were provided
+    if profile_update.full_name is not None:
+        user.full_name = profile_update.full_name
+
+    if profile_update.phone is not None:
+        # Encrypt phone before storage
+        if profile_update.phone:
+            user.phone_encrypted = encrypt_value(profile_update.phone, encryption_key)
+        else:
+            user.phone_encrypted = None
+
+    if profile_update.pan is not None:
+        # Encrypt PAN before storage
+        if profile_update.pan:
+            user.pan_encrypted = encrypt_value(profile_update.pan.upper(), encryption_key)
+        else:
+            user.pan_encrypted = None
+
+    if profile_update.tax_slab is not None:
+        user.tax_slab = profile_update.tax_slab
+
+    user.updated_at = datetime.utcnow()
+    await db.flush()
+    await db.refresh(user)
+
+    # Decrypt for response
+    phone = None
+    pan = None
+
+    if user.phone_encrypted:
+        try:
+            phone = decrypt_value(user.phone_encrypted, encryption_key)
+        except Exception:
+            phone = None
+
+    if user.pan_encrypted:
+        try:
+            pan = decrypt_value(user.pan_encrypted, encryption_key)
+        except Exception:
+            pan = None
+
+    logger.info("user_profile_updated", user_id=str(user.id))
+
+    return UserProfileResponse(
+        id=str(user.id),
+        email=user.email,
+        full_name=user.full_name,
+        phone=phone,
+        pan=pan,
+        tax_slab=user.tax_slab,
         is_active=user.is_active,
         is_verified=user.is_verified,
         created_at=user.created_at,
@@ -891,7 +1020,12 @@ async def google_callback(
     # Redirect to frontend with tokens
     from fastapi.responses import RedirectResponse
 
-    frontend_url = settings.security.allowed_origins[0] if settings.security.allowed_origins else "http://localhost:3000"
+    if not settings.security.allowed_origins:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Server misconfigured: no allowed origins set",
+        )
+    frontend_url = settings.security.allowed_origins[0]
     redirect_url = f"{frontend_url}/auth/callback?access_token={access_token}&refresh_token={refresh_token}&expires_in={settings.jwt.access_token_expire_minutes * 60}"
 
     return RedirectResponse(url=redirect_url)

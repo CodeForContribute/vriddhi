@@ -6,6 +6,7 @@ import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTri
 import { Button } from './button';
 import { useUIStore } from '@/lib/store';
 import { SyncPanel } from '@/components/portfolio/sync-panel';
+import { api } from '@/lib/api';
 
 interface Notification {
   id: string;
@@ -16,46 +17,12 @@ interface Notification {
   read: boolean;
 }
 
-const mockNotifications: Notification[] = [
-  {
-    id: '1',
-    type: 'alert',
-    title: 'Portfolio Rebalance Recommended',
-    message: 'Your portfolio has drifted 5% from target allocation',
-    time: '2 hours ago',
-    read: false,
-  },
-  {
-    id: '2',
-    type: 'success',
-    title: 'Tax Loss Harvesting Opportunity',
-    message: 'Potential savings of Rs 15,000 identified',
-    time: '5 hours ago',
-    read: false,
-  },
-  {
-    id: '3',
-    type: 'info',
-    title: 'Market Regime Change',
-    message: 'Detected shift to Bull-HighVol regime',
-    time: '1 day ago',
-    read: true,
-  },
-  {
-    id: '4',
-    type: 'risk',
-    title: 'Portfolio Risk Elevated',
-    message: 'VaR increased by 15% due to market volatility',
-    time: '3 days ago',
-    read: false,
-  },
-];
-
 export function Header() {
   const { theme, setTheme } = useUIStore();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const [notifications, setNotifications] = useState(mockNotifications);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
   const router = useRouter();
 
   const notificationRef = useRef<HTMLDivElement>(null);
@@ -71,6 +38,32 @@ export function Header() {
         setUser(JSON.parse(storedUser));
       }
     }
+  }, []);
+
+  // Fetch notifications from API
+  useEffect(() => {
+    const fetchNotifications = async () => {
+      setNotificationsLoading(true);
+      try {
+        const data = await api.getNotifications(1, 10);
+        const mapped = (data.notifications || []).map((n: any) => ({
+          id: n.id,
+          type: n.notification_type || 'info',
+          title: n.title,
+          message: n.message,
+          time: n.created_at ? new Date(n.created_at).toLocaleDateString() : '',
+          read: n.is_read || false,
+        }));
+        setNotifications(mapped);
+      } catch {
+        // API failed - show empty state, don't use mock data
+        setNotifications([]);
+      } finally {
+        setNotificationsLoading(false);
+      }
+    };
+
+    fetchNotifications();
   }, []);
 
   // Close dropdowns when clicking outside

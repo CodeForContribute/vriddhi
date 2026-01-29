@@ -111,6 +111,86 @@ class DeleteNotificationResponse(BaseModel):
     deleted: bool
 
 
+class ChannelPreferences(BaseModel):
+    """Preferences for a notification category."""
+    email: bool = True
+    sms: bool = False
+    push: bool = True
+
+
+class NotificationPreferencesRequest(BaseModel):
+    """Request model for updating notification preferences."""
+    email_enabled: Optional[bool] = None
+    sms_enabled: Optional[bool] = None
+    push_enabled: Optional[bool] = None
+
+    portfolio_alerts: Optional[ChannelPreferences] = None
+    tax_notifications: Optional[ChannelPreferences] = None
+    market_updates: Optional[ChannelPreferences] = None
+    price_alerts: Optional[ChannelPreferences] = None
+    risk_alerts: Optional[ChannelPreferences] = None
+    security: Optional[ChannelPreferences] = None
+    system: Optional[ChannelPreferences] = None
+
+    quiet_hours_enabled: Optional[bool] = None
+    quiet_hours_start: Optional[str] = None
+    quiet_hours_end: Optional[str] = None
+    timezone: Optional[str] = None
+
+    email_digest: Optional[bool] = None
+    digest_frequency: Optional[str] = None
+
+
+class NotificationPreferencesResponse(BaseModel):
+    """Response model for notification preferences."""
+    user_id: str
+    email_enabled: bool
+    sms_enabled: bool
+    push_enabled: bool
+
+    portfolio_alerts: dict
+    tax_notifications: dict
+    market_updates: dict
+    price_alerts: dict
+    risk_alerts: dict
+    security: dict
+    system: dict
+
+    quiet_hours_enabled: bool
+    quiet_hours_start: str
+    quiet_hours_end: str
+    timezone: str
+
+    email_digest: bool
+    digest_frequency: str
+
+
+class TestNotificationRequest(BaseModel):
+    """Request to send a test notification."""
+    channel: str = Field(..., description="Channel: email, sms, or push")
+    recipient: Optional[str] = Field(None, description="Override recipient (email or phone)")
+
+
+class NotificationHistoryResponse(BaseModel):
+    """Response for notification history."""
+    id: str
+    channel: str
+    category: str
+    subject: Optional[str]
+    message: str
+    status: str
+    created_at: datetime
+    sent_at: Optional[datetime]
+    error_message: Optional[str]
+
+
+class NotificationHealthResponse(BaseModel):
+    """Response for notification service health."""
+    email: bool
+    sms: bool
+    push: bool
+
+
 # =============================================================================
 # Helper functions for database operations
 # =============================================================================
@@ -235,6 +315,96 @@ async def get_unread_count(
     unread_count = result.scalar() or 0
 
     return {"unread_count": unread_count}
+
+
+# =============================================================================
+# Preferences Routes (MUST be before /{notification_id} to avoid route conflict)
+# =============================================================================
+
+
+@router.get("/preferences", response_model=NotificationPreferencesResponse)
+async def get_notification_preferences(
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get the current user's notification preferences.
+
+    Returns settings for all notification channels and categories.
+    """
+    user_id = current_user["user_id"]
+    service = get_notification_service()
+    prefs = service.get_preferences(user_id)
+
+    return NotificationPreferencesResponse(
+        user_id=prefs.user_id,
+        email_enabled=prefs.email_enabled,
+        sms_enabled=prefs.sms_enabled,
+        push_enabled=prefs.push_enabled,
+        portfolio_alerts=prefs.portfolio_alerts,
+        tax_notifications=prefs.tax_notifications,
+        market_updates=prefs.market_updates,
+        price_alerts=prefs.price_alerts,
+        risk_alerts=prefs.risk_alerts,
+        security=prefs.security,
+        system=prefs.system,
+        quiet_hours_enabled=prefs.quiet_hours_enabled,
+        quiet_hours_start=prefs.quiet_hours_start,
+        quiet_hours_end=prefs.quiet_hours_end,
+        timezone=prefs.timezone,
+        email_digest=prefs.email_digest,
+        digest_frequency=prefs.digest_frequency,
+    )
+
+
+@router.put("/preferences", response_model=NotificationPreferencesResponse)
+async def update_notification_preferences(
+    request: NotificationPreferencesRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Update the current user's notification preferences.
+
+    Only provided fields will be updated.
+    """
+    user_id = current_user["user_id"]
+    service = get_notification_service()
+
+    # Build update dict from non-None fields
+    updates = {}
+    for field, value in request.model_dump().items():
+        if value is not None:
+            if isinstance(value, ChannelPreferences):
+                updates[field] = value.model_dump()
+            else:
+                updates[field] = value
+
+    prefs = service.update_preferences(user_id, updates)
+
+    logger.info(
+        "notification_preferences_updated",
+        user_id=user_id,
+        updated_fields=list(updates.keys()),
+    )
+
+    return NotificationPreferencesResponse(
+        user_id=prefs.user_id,
+        email_enabled=prefs.email_enabled,
+        sms_enabled=prefs.sms_enabled,
+        push_enabled=prefs.push_enabled,
+        portfolio_alerts=prefs.portfolio_alerts,
+        tax_notifications=prefs.tax_notifications,
+        market_updates=prefs.market_updates,
+        price_alerts=prefs.price_alerts,
+        risk_alerts=prefs.risk_alerts,
+        security=prefs.security,
+        system=prefs.system,
+        quiet_hours_enabled=prefs.quiet_hours_enabled,
+        quiet_hours_start=prefs.quiet_hours_start,
+        quiet_hours_end=prefs.quiet_hours_end,
+        timezone=prefs.timezone,
+        email_digest=prefs.email_digest,
+        digest_frequency=prefs.digest_frequency,
+    )
 
 
 @router.get("/{notification_id}", response_model=NotificationResponse)
@@ -496,181 +666,6 @@ async def list_notification_types(
             for t in NotificationType
         ]
     }
-
-
-# =============================================================================
-# Preference Models
-# =============================================================================
-
-
-class ChannelPreferences(BaseModel):
-    """Preferences for a notification category."""
-    email: bool = True
-    sms: bool = False
-    push: bool = True
-
-
-class NotificationPreferencesRequest(BaseModel):
-    """Request model for updating notification preferences."""
-    email_enabled: Optional[bool] = None
-    sms_enabled: Optional[bool] = None
-    push_enabled: Optional[bool] = None
-
-    portfolio_alerts: Optional[ChannelPreferences] = None
-    tax_notifications: Optional[ChannelPreferences] = None
-    market_updates: Optional[ChannelPreferences] = None
-    price_alerts: Optional[ChannelPreferences] = None
-    risk_alerts: Optional[ChannelPreferences] = None
-    security: Optional[ChannelPreferences] = None
-    system: Optional[ChannelPreferences] = None
-
-    quiet_hours_enabled: Optional[bool] = None
-    quiet_hours_start: Optional[str] = None
-    quiet_hours_end: Optional[str] = None
-    timezone: Optional[str] = None
-
-    email_digest: Optional[bool] = None
-    digest_frequency: Optional[str] = None
-
-
-class NotificationPreferencesResponse(BaseModel):
-    """Response model for notification preferences."""
-    user_id: str
-    email_enabled: bool
-    sms_enabled: bool
-    push_enabled: bool
-
-    portfolio_alerts: dict
-    tax_notifications: dict
-    market_updates: dict
-    price_alerts: dict
-    risk_alerts: dict
-    security: dict
-    system: dict
-
-    quiet_hours_enabled: bool
-    quiet_hours_start: str
-    quiet_hours_end: str
-    timezone: str
-
-    email_digest: bool
-    digest_frequency: str
-
-
-class TestNotificationRequest(BaseModel):
-    """Request to send a test notification."""
-    channel: str = Field(..., description="Channel: email, sms, or push")
-    recipient: Optional[str] = Field(None, description="Override recipient (email or phone)")
-
-
-class NotificationHistoryResponse(BaseModel):
-    """Response for notification history."""
-    id: str
-    channel: str
-    category: str
-    subject: Optional[str]
-    message: str
-    status: str
-    created_at: datetime
-    sent_at: Optional[datetime]
-    error_message: Optional[str]
-
-
-class NotificationHealthResponse(BaseModel):
-    """Response for notification service health."""
-    email: bool
-    sms: bool
-    push: bool
-
-
-# =============================================================================
-# Preference Routes
-# =============================================================================
-
-
-@router.get("/preferences", response_model=NotificationPreferencesResponse)
-async def get_notification_preferences(
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Get the current user's notification preferences.
-
-    Returns settings for all notification channels and categories.
-    """
-    user_id = current_user["user_id"]
-    service = get_notification_service()
-    prefs = service.get_preferences(user_id)
-
-    return NotificationPreferencesResponse(
-        user_id=prefs.user_id,
-        email_enabled=prefs.email_enabled,
-        sms_enabled=prefs.sms_enabled,
-        push_enabled=prefs.push_enabled,
-        portfolio_alerts=prefs.portfolio_alerts,
-        tax_notifications=prefs.tax_notifications,
-        market_updates=prefs.market_updates,
-        price_alerts=prefs.price_alerts,
-        risk_alerts=prefs.risk_alerts,
-        security=prefs.security,
-        system=prefs.system,
-        quiet_hours_enabled=prefs.quiet_hours_enabled,
-        quiet_hours_start=prefs.quiet_hours_start,
-        quiet_hours_end=prefs.quiet_hours_end,
-        timezone=prefs.timezone,
-        email_digest=prefs.email_digest,
-        digest_frequency=prefs.digest_frequency,
-    )
-
-
-@router.put("/preferences", response_model=NotificationPreferencesResponse)
-async def update_notification_preferences(
-    request: NotificationPreferencesRequest,
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Update the current user's notification preferences.
-
-    Only provided fields will be updated.
-    """
-    user_id = current_user["user_id"]
-    service = get_notification_service()
-
-    # Build update dict from non-None fields
-    updates = {}
-    for field, value in request.model_dump().items():
-        if value is not None:
-            if isinstance(value, ChannelPreferences):
-                updates[field] = value.model_dump()
-            else:
-                updates[field] = value
-
-    prefs = service.update_preferences(user_id, updates)
-
-    logger.info(
-        "notification_preferences_updated",
-        user_id=user_id,
-        updated_fields=list(updates.keys()),
-    )
-
-    return NotificationPreferencesResponse(
-        user_id=prefs.user_id,
-        email_enabled=prefs.email_enabled,
-        sms_enabled=prefs.sms_enabled,
-        push_enabled=prefs.push_enabled,
-        portfolio_alerts=prefs.portfolio_alerts,
-        tax_notifications=prefs.tax_notifications,
-        market_updates=prefs.market_updates,
-        price_alerts=prefs.price_alerts,
-        risk_alerts=prefs.risk_alerts,
-        security=prefs.security,
-        system=prefs.system,
-        quiet_hours_enabled=prefs.quiet_hours_enabled,
-        quiet_hours_start=prefs.quiet_hours_start,
-        quiet_hours_end=prefs.quiet_hours_end,
-        timezone=prefs.timezone,
-        email_digest=prefs.email_digest,
-        digest_frequency=prefs.digest_frequency,
-    )
 
 
 @router.post("/test")

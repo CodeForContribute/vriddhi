@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { api } from '@/lib/api';
 
 // Simple toast utility
 const toast = {
@@ -44,11 +45,12 @@ interface Session {
 export default function SettingsPage() {
   // Profile state
   const [profile, setProfile] = useState<UserProfile>({
-    fullName: 'Demo User',
-    email: 'demo@tensorportfolio.com',
-    phone: '+91 98765 43210',
-    panNumber: 'ABCDE1234F',
+    fullName: '',
+    email: '',
+    phone: '',
+    panNumber: '',
   });
+  const [loadingProfile, setLoadingProfile] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
@@ -63,6 +65,7 @@ export default function SettingsPage() {
     rebalanceReminders: true,
     taxDeadlines: true,
   });
+  const [loadingNotifications, setLoadingNotifications] = useState(true);
   const [savingNotifications, setSavingNotifications] = useState(false);
 
   // Security modals
@@ -99,14 +102,57 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
-  // Load theme from localStorage on mount
+  // Load profile and theme on mount
   useEffect(() => {
     const savedTheme = localStorage.getItem('theme') as 'light' | 'dark' | 'system' | null;
     if (savedTheme) {
       setTheme(savedTheme);
       applyTheme(savedTheme);
     }
+
+    // Load user profile and notification preferences
+    loadProfile();
+    loadNotificationPreferences();
   }, []);
+
+  const loadProfile = async () => {
+    try {
+      setLoadingProfile(true);
+      const response = await api.auth.getProfile();
+      const data = response.data;
+      setProfile({
+        fullName: data.full_name || '',
+        email: data.email || '',
+        phone: data.phone || '',
+        panNumber: data.pan || '',
+      });
+    } catch (error) {
+      console.error('Failed to load profile:', error);
+      // Keep default values on error
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
+
+  const loadNotificationPreferences = async () => {
+    try {
+      setLoadingNotifications(true);
+      const response = await api.notifications.getPreferences();
+      const prefs = response.data;
+      setNotifications({
+        email: prefs.email_enabled ?? true,
+        push: prefs.push_enabled ?? false,
+        priceAlerts: prefs.price_alerts?.email ?? true,
+        rebalanceReminders: prefs.portfolio_alerts?.email ?? true,
+        taxDeadlines: prefs.tax_notifications?.email ?? true,
+      });
+    } catch (error) {
+      console.error('Failed to load notification preferences:', error);
+      // Keep default values on error
+    } finally {
+      setLoadingNotifications(false);
+    }
+  };
 
   // Apply theme to document
   const applyTheme = (newTheme: 'light' | 'dark' | 'system') => {
@@ -132,22 +178,19 @@ export default function SettingsPage() {
   const handleSaveProfile = async () => {
     setSavingProfile(true);
     try {
-      const response = await fetch('/api/proxy/auth/profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(profile),
+      await api.auth.updateProfile({
+        full_name: profile.fullName,
+        phone: profile.phone || undefined,
+        pan: profile.panNumber || undefined,
       });
-
-      if (!response.ok) {
-        throw new Error('Failed to save profile');
-      }
 
       setProfileSaved(true);
       setTimeout(() => setProfileSaved(false), 2000);
       toast.success('Profile Saved', { description: 'Your profile has been updated' });
-    } catch (error) {
+    } catch (error: any) {
       console.error('Save profile error:', error);
-      toast.error('Save Failed', { description: 'Could not save profile changes' });
+      const message = error?.response?.data?.detail || 'Could not save profile changes';
+      toast.error('Save Failed', { description: message });
     } finally {
       setSavingProfile(false);
     }
@@ -163,16 +206,28 @@ export default function SettingsPage() {
     setSavingNotifications(true);
 
     try {
-      await fetch('/api/proxy/auth/notifications', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newNotifications),
-      });
+      // Map frontend keys to backend API format
+      const updatePayload: any = {};
+
+      if (key === 'email') {
+        updatePayload.email_enabled = newNotifications.email;
+      } else if (key === 'push') {
+        updatePayload.push_enabled = newNotifications.push;
+      } else if (key === 'priceAlerts') {
+        updatePayload.price_alerts = { email: newNotifications.priceAlerts, push: newNotifications.push };
+      } else if (key === 'rebalanceReminders') {
+        updatePayload.portfolio_alerts = { email: newNotifications.rebalanceReminders, push: newNotifications.push };
+      } else if (key === 'taxDeadlines') {
+        updatePayload.tax_notifications = { email: newNotifications.taxDeadlines, push: newNotifications.push };
+      }
+
+      await api.notifications.updatePreferences(updatePayload);
       toast.success('Preferences Saved');
     } catch (error) {
       console.error('Save notifications error:', error);
       // Revert on error
       setNotifications(notifications);
+      toast.error('Failed to save', { description: 'Could not save notification preferences' });
     } finally {
       setSavingNotifications(false);
     }
@@ -412,61 +467,70 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Full Name</label>
-              <input
-                type="text"
-                value={profile.fullName}
-                onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-              />
+          {loadingProfile ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Email</label>
-              <input
-                type="email"
-                value={profile.email}
-                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone</label>
-              <input
-                type="tel"
-                value={profile.phone}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                placeholder="+91 98765 43210"
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">PAN Number</label>
-              <input
-                type="text"
-                value={profile.panNumber}
-                onChange={(e) => setProfile({ ...profile, panNumber: e.target.value.toUpperCase() })}
-                placeholder="ABCDE1234F"
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm uppercase"
-              />
-            </div>
-          </div>
-          <Button onClick={handleSaveProfile} disabled={savingProfile}>
-            {savingProfile ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Saving...
-              </>
-            ) : profileSaved ? (
-              <>
-                <Check className="h-4 w-4 mr-2" />
-                Saved!
-              </>
-            ) : (
-              'Save Changes'
-            )}
-          </Button>
+          ) : (
+            <>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Full Name</label>
+                  <input
+                    type="text"
+                    value={profile.fullName}
+                    onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
+                    className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Email</label>
+                  <input
+                    type="email"
+                    value={profile.email}
+                    disabled
+                    className="h-10 w-full rounded-md border bg-muted px-3 text-sm cursor-not-allowed"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Phone</label>
+                  <input
+                    type="tel"
+                    value={profile.phone}
+                    onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                    placeholder="+91 98765 43210"
+                    className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">PAN Number</label>
+                  <input
+                    type="text"
+                    value={profile.panNumber}
+                    onChange={(e) => setProfile({ ...profile, panNumber: e.target.value.toUpperCase() })}
+                    placeholder="ABCDE1234F"
+                    maxLength={10}
+                    className="h-10 w-full rounded-md border bg-background px-3 text-sm uppercase"
+                  />
+                </div>
+              </div>
+              <Button onClick={handleSaveProfile} disabled={savingProfile}>
+                {savingProfile ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Saving...
+                  </>
+                ) : profileSaved ? (
+                  <>
+                    <Check className="h-4 w-4 mr-2" />
+                    Saved!
+                  </>
+                ) : (
+                  'Save Changes'
+                )}
+              </Button>
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -525,34 +589,40 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {Object.entries({
-            email: 'Email Notifications',
-            push: 'Push Notifications',
-            priceAlerts: 'Price Alerts',
-            rebalanceReminders: 'Rebalance Reminders',
-            taxDeadlines: 'Tax Deadline Alerts',
-          }).map(([key, label]) => (
-            <div key={key} className="flex items-center justify-between">
-              <span className="text-sm">{label}</span>
-              <button
-                onClick={() => handleNotificationChange(key as keyof typeof notifications)}
-                disabled={savingNotifications}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                  notifications[key as keyof typeof notifications]
-                    ? 'bg-primary'
-                    : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    notifications[key as keyof typeof notifications]
-                      ? 'translate-x-6'
-                      : 'translate-x-1'
-                  }`}
-                />
-              </button>
+          {loadingNotifications ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
-          ))}
+          ) : (
+            Object.entries({
+              email: 'Email Notifications',
+              push: 'Push Notifications',
+              priceAlerts: 'Price Alerts',
+              rebalanceReminders: 'Rebalance Reminders',
+              taxDeadlines: 'Tax Deadline Alerts',
+            }).map(([key, label]) => (
+              <div key={key} className="flex items-center justify-between">
+                <span className="text-sm">{label}</span>
+                <button
+                  onClick={() => handleNotificationChange(key as keyof typeof notifications)}
+                  disabled={savingNotifications}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    notifications[key as keyof typeof notifications]
+                      ? 'bg-primary'
+                      : 'bg-muted'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      notifications[key as keyof typeof notifications]
+                        ? 'translate-x-6'
+                        : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            ))
+          )}
         </CardContent>
       </Card>
 

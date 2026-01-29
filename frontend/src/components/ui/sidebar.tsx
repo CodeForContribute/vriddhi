@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
+  LineChart,
   Briefcase,
   TrendingUp,
   Activity,
@@ -18,6 +19,7 @@ import { Button } from './button';
 
 const navigation = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
+  { name: 'Markets', href: '/markets', icon: LineChart },
   { name: 'Portfolio', href: '/portfolio', icon: Briefcase },
   { name: 'Optimize', href: '/optimize', icon: TrendingUp },
   { name: 'Risk Analytics', href: '/risk', icon: Activity },

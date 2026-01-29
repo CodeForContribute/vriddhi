@@ -17,6 +17,7 @@ from typing import Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -53,10 +54,10 @@ class SecurityType(str, enum.Enum):
 
 class Exchange(str, enum.Enum):
     """Stock exchanges."""
-    NSE = "NSE"
-    BSE = "BSE"
-    MCX = "MCX"
-    NCDEX = "NCDEX"
+    NSE = "nse"
+    BSE = "bse"
+    MCX = "mcx"
+    NCDEX = "ncdex"
 
 
 class CorporateActionType(str, enum.Enum):
@@ -162,6 +163,7 @@ class User(Base):
     broker_connections: Mapped[list["BrokerConnection"]] = relationship("BrokerConnection", back_populates="user", cascade="all, delete-orphan")
     device_tokens: Mapped[list["DeviceToken"]] = relationship("DeviceToken", back_populates="user", cascade="all, delete-orphan")
     notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
+    watchlists: Mapped[list["Watchlist"]] = relationship("Watchlist", back_populates="user", cascade="all, delete-orphan")
 
 
 class BrokerConnection(Base):
@@ -249,8 +251,15 @@ class Security(Base):
     symbol: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     isin: Mapped[Optional[str]] = mapped_column(String(12), nullable=True, unique=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType), nullable=False, default=SecurityType.EQUITY)
-    exchange: Mapped[Optional[Exchange]] = mapped_column(Enum(Exchange), nullable=True)
+    security_type: Mapped[SecurityType] = mapped_column(
+        Enum(SecurityType, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        default=SecurityType.EQUITY
+    )
+    exchange: Mapped[Optional[Exchange]] = mapped_column(
+        Enum(Exchange, values_callable=lambda x: [e.value for e in x]),
+        nullable=True
+    )
     amfi_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     fund_house: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     fund_category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -284,23 +293,22 @@ class Price(Base):
     """Historical price data model."""
     __tablename__ = "prices"
 
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False)
-    date: Mapped[date] = mapped_column(Date, nullable=False)
-    open: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    high: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    low: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    close: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    adj_close: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    volume: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    source: Mapped[str] = mapped_column(String(50), default="yahoo")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    security_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    open: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    volume: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    adj_close: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    nav: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 4), nullable=True)
+    is_trading_day: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_circuit_breaker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Relationships
     security: Mapped["Security"] = relationship("Security", back_populates="prices")
 
     __table_args__ = (
-        UniqueConstraint("security_id", "date", "source", name="uq_security_date_source"),
         Index("ix_prices_security_date", "security_id", "date"),
         Index("ix_prices_date", "date"),
     )
@@ -358,7 +366,10 @@ class Trade(Base):
     settlement_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     broker: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     broker_order_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    exchange: Mapped[Optional[Exchange]] = mapped_column(Enum(Exchange), nullable=True)
+    exchange: Mapped[Optional[Exchange]] = mapped_column(
+        Enum(Exchange, values_callable=lambda x: [e.value for e in x]),
+        nullable=True
+    )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -434,20 +445,16 @@ class FIIDIIFlow(Base):
     """FII/DII market flow data."""
     __tablename__ = "fii_dii_flows"
 
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    date: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
-    fii_buy: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    fii_sell: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    fii_net: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    dii_buy: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    dii_sell: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    dii_net: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
-    source: Mapped[str] = mapped_column(String(50), default="nsdl")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-
-    __table_args__ = (
-        Index("ix_fii_dii_flows_date", "date"),
-    )
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    fii_buy_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    fii_sell_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    fii_net_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    dii_buy_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    dii_sell_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    dii_net_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    fii_cash_net: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
+    fii_derivatives_net: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CorporateAction(Base):
@@ -576,4 +583,59 @@ class FactorExposure(Base):
     __table_args__ = (
         UniqueConstraint("security_id", "date", "model_version", name="uq_factor_exposure"),
         Index("ix_factor_exposures_security_date", "security_id", "date"),
+    )
+
+
+# Watchlist Enums and Models
+class WatchlistItemType(str, enum.Enum):
+    """Types of watchlist items."""
+    STOCK = "stock"
+    MUTUAL_FUND = "mutual_fund"
+    ETF = "etf"
+    INDEX = "index"
+
+
+class Watchlist(Base):
+    """User watchlist for tracking securities."""
+    __tablename__ = "watchlists"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="watchlists")
+    items: Mapped[list["WatchlistItem"]] = relationship("WatchlistItem", back_populates="watchlist", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("ix_watchlists_user_id", "user_id"),
+        UniqueConstraint("user_id", "name", name="uq_user_watchlist_name"),
+    )
+
+
+class WatchlistItem(Base):
+    """Individual item in a watchlist."""
+    __tablename__ = "watchlist_items"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    watchlist_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("watchlists.id", ondelete="CASCADE"), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(50), nullable=False)
+    item_type: Mapped[WatchlistItemType] = mapped_column(Enum(WatchlistItemType, name="watchlistitemtype", create_constraint=False), nullable=False, default=WatchlistItemType.STOCK)
+    scheme_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    alert_price_above: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    alert_price_below: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    # Relationships
+    watchlist: Mapped["Watchlist"] = relationship("Watchlist", back_populates="items")
+
+    __table_args__ = (
+        Index("ix_watchlist_items_watchlist_id", "watchlist_id"),
+        Index("ix_watchlist_items_symbol", "symbol"),
+        UniqueConstraint("watchlist_id", "symbol", name="uq_watchlist_item_symbol"),
     )

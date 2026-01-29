@@ -169,3 +169,87 @@ export const useSyncStore = create<SyncState>()((set) => ({
   setSyncProgress: (progress) => set({ syncProgress: progress }),
   setSyncError: (error) => set({ syncError: error }),
 }));
+
+// Watchlist types
+interface Watchlist {
+  id: string;
+  name: string;
+  description?: string;
+  is_default: boolean;
+  item_count: number;
+}
+
+interface WatchlistItem {
+  id: string;
+  symbol: string;
+  item_type: string;
+  name?: string;
+  last_price?: number;
+  change?: number;
+  change_percent?: number;
+}
+
+// Markets store
+interface MarketsState {
+  // Watchlist state
+  watchlists: Watchlist[];
+  activeWatchlistId: string | null;
+  // View state
+  selectedIndex: string;
+  chartTimeframe: '1D' | '1W' | '1M' | '3M' | '6M' | '1Y' | '5Y' | 'MAX';
+  activeTab: 'stocks' | 'mutual-funds' | 'watchlists';
+  // Loading state
+  isLoading: boolean;
+  // Actions
+  setWatchlists: (watchlists: Watchlist[]) => void;
+  addWatchlist: (watchlist: Watchlist) => void;
+  updateWatchlist: (id: string, updates: Partial<Watchlist>) => void;
+  removeWatchlist: (id: string) => void;
+  setActiveWatchlistId: (id: string | null) => void;
+  setSelectedIndex: (index: string) => void;
+  setChartTimeframe: (timeframe: '1D' | '1W' | '1M' | '3M' | '6M' | '1Y' | '5Y' | 'MAX') => void;
+  setActiveTab: (tab: 'stocks' | 'mutual-funds' | 'watchlists') => void;
+  setLoading: (loading: boolean) => void;
+}
+
+export const useMarketsStore = create<MarketsState>()(
+  persist(
+    (set) => ({
+      watchlists: [],
+      activeWatchlistId: null,
+      selectedIndex: 'NIFTY50',
+      chartTimeframe: '1M',
+      activeTab: 'stocks',
+      isLoading: false,
+      setWatchlists: (watchlists) => set({ watchlists }),
+      addWatchlist: (watchlist) =>
+        set((state) => ({ watchlists: [...state.watchlists, watchlist] })),
+      updateWatchlist: (id, updates) =>
+        set((state) => ({
+          watchlists: state.watchlists.map((w) =>
+            w.id === id ? { ...w, ...updates } : w
+          ),
+        })),
+      removeWatchlist: (id) =>
+        set((state) => ({
+          watchlists: state.watchlists.filter((w) => w.id !== id),
+          activeWatchlistId:
+            state.activeWatchlistId === id ? null : state.activeWatchlistId,
+        })),
+      setActiveWatchlistId: (id) => set({ activeWatchlistId: id }),
+      setSelectedIndex: (index) => set({ selectedIndex: index }),
+      setChartTimeframe: (timeframe) => set({ chartTimeframe: timeframe }),
+      setActiveTab: (tab) => set({ activeTab: tab }),
+      setLoading: (loading) => set({ isLoading: loading }),
+    }),
+    {
+      name: 'markets-storage',
+      partialize: (state) => ({
+        activeWatchlistId: state.activeWatchlistId,
+        selectedIndex: state.selectedIndex,
+        chartTimeframe: state.chartTimeframe,
+        activeTab: state.activeTab,
+      }),
+    }
+  )
+);

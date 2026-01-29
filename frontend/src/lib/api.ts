@@ -1,6 +1,18 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
+const getApiBaseUrl = (): string => {
+  const url = process.env.NEXT_PUBLIC_API_URL;
+  if (url) return url;
+
+  // Only allow fallback in development
+  if (process.env.NODE_ENV === 'development') {
+    return 'http://127.0.0.1:8000/api/v1';
+  }
+
+  throw new Error('NEXT_PUBLIC_API_URL environment variable is required in production');
+};
+
+const API_BASE_URL = getApiBaseUrl();
 
 /**
  * Create axios instance with default configuration
@@ -60,13 +72,22 @@ axiosInstance.interceptors.response.use(
 export const api = {
   // Auth
   auth: {
-    login: (email: string, password: string) =>
-      axiosInstance.post('/auth/login', { email, password }),
+    login: (email: string, password: string) => {
+      const formData = new URLSearchParams();
+      formData.append('username', email);
+      formData.append('password', password);
+      return axiosInstance.post('/auth/login', formData, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
+    },
     register: (data: { email: string; password: string; full_name: string }) =>
       axiosInstance.post('/auth/register', data),
     refresh: (refreshToken: string) =>
       axiosInstance.post('/auth/refresh', { refresh_token: refreshToken }),
     me: () => axiosInstance.get('/auth/me'),
+    getProfile: () => axiosInstance.get('/auth/profile'),
+    updateProfile: (data: { full_name?: string; phone?: string; pan?: string; tax_slab?: string }) =>
+      axiosInstance.put('/auth/profile', data),
   },
 
   // Portfolios
@@ -204,6 +225,52 @@ export const api = {
         params: { report_type: type, format },
         responseType: 'blob',
       }),
+  },
+
+  // Markets
+  markets: {
+    // Market status & overview
+    getStatus: () => axiosInstance.get('/markets/status'),
+    getIndices: () => axiosInstance.get('/markets/indices'),
+    getTopMovers: (type: 'gainers' | 'losers' = 'gainers', index?: string, limit?: number) =>
+      axiosInstance.get('/markets/top-movers', { params: { mover_type: type, index, limit } }),
+    getFIIDII: (days?: number) =>
+      axiosInstance.get('/markets/fii-dii', { params: { days } }),
+
+    // Stocks
+    listStocks: (params: { index?: string; sector?: string; market_cap?: string; page?: number; page_size?: number }) =>
+      axiosInstance.get('/markets/stocks', { params }),
+    searchStocks: (q: string, limit?: number) =>
+      axiosInstance.get('/markets/stocks/search', { params: { q, limit } }),
+    getStock: (symbol: string) =>
+      axiosInstance.get(`/markets/stocks/${symbol}`),
+    getStockQuote: (symbol: string) =>
+      axiosInstance.get(`/markets/stocks/${symbol}/quote`),
+    getStockHistorical: (symbol: string, params?: { from?: string; to?: string; period?: string }) =>
+      axiosInstance.get(`/markets/stocks/${symbol}/historical`, { params }),
+
+    // Mutual Funds
+    listMutualFunds: (params: { category?: string; fund_house?: string; page?: number; page_size?: number }) =>
+      axiosInstance.get('/markets/mutual-funds', { params }),
+    searchMutualFunds: (q: string, limit?: number) =>
+      axiosInstance.get('/markets/mutual-funds/search', { params: { q, limit } }),
+    getMutualFund: (schemeCode: string) =>
+      axiosInstance.get(`/markets/mutual-funds/${schemeCode}`),
+    getMutualFundHistorical: (schemeCode: string, params?: { from?: string; to?: string; period?: string }) =>
+      axiosInstance.get(`/markets/mutual-funds/${schemeCode}/historical`, { params }),
+
+    // Watchlists
+    listWatchlists: () => axiosInstance.get('/markets/watchlists'),
+    createWatchlist: (data: { name: string; description?: string; is_default?: boolean }) =>
+      axiosInstance.post('/markets/watchlists', data),
+    getWatchlist: (id: string) => axiosInstance.get(`/markets/watchlists/${id}`),
+    updateWatchlist: (id: string, data: { name?: string; description?: string; is_default?: boolean }) =>
+      axiosInstance.put(`/markets/watchlists/${id}`, data),
+    deleteWatchlist: (id: string) => axiosInstance.delete(`/markets/watchlists/${id}`),
+    addWatchlistItem: (watchlistId: string, data: { symbol: string; item_type?: string; scheme_code?: string; notes?: string; alert_price_above?: number; alert_price_below?: number }) =>
+      axiosInstance.post(`/markets/watchlists/${watchlistId}/items`, data),
+    removeWatchlistItem: (watchlistId: string, itemId: string) =>
+      axiosInstance.delete(`/markets/watchlists/${watchlistId}/items/${itemId}`),
   },
 
   // Health check
