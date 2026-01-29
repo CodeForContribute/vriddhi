@@ -171,14 +171,6 @@ export const useSyncStore = create<SyncState>()((set) => ({
 }));
 
 // Watchlist types
-interface Watchlist {
-  id: string;
-  name: string;
-  description?: string;
-  is_default: boolean;
-  item_count: number;
-}
-
 interface WatchlistItem {
   id: string;
   symbol: string;
@@ -188,6 +180,17 @@ interface WatchlistItem {
   change?: number;
   change_percent?: number;
 }
+
+export interface Watchlist {
+  id: string;
+  name: string;
+  description?: string;
+  is_default: boolean;
+  item_count: number;
+  created_at?: string;
+  items?: WatchlistItem[];
+}
+
 
 // Markets store
 interface MarketsState {

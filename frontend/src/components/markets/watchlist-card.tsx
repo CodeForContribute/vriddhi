@@ -25,7 +25,7 @@ interface Watchlist {
   description?: string;
   is_default: boolean;
   item_count: number;
-  items: WatchlistItem[];
+  items?: WatchlistItem[];
 }
 
 interface WatchlistCardProps {
@@ -113,7 +113,7 @@ export function WatchlistCard({ watchlist, onDelete, onRefresh }: WatchlistCardP
       </div>
 
       {/* Watchlist items */}
-      {watchlist.items.length === 0 ? (
+      {!watchlist.items || watchlist.items.length === 0 ? (
         <div className="text-center py-6 text-muted-foreground border rounded-lg border-dashed">
           <p>No items in this watchlist.</p>
           <p className="text-sm mt-1">
@@ -122,7 +122,7 @@ export function WatchlistCard({ watchlist, onDelete, onRefresh }: WatchlistCardP
         </div>
       ) : (
         <div className="space-y-1">
-          {watchlist.items.map((item) => (
+          {(watchlist.items || []).map((item) => (
             <div
               key={item.id}
               className="flex items-center justify-between p-3 rounded-lg hover:bg-muted cursor-pointer transition-colors group"

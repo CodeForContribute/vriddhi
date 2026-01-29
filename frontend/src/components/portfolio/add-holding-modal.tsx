@@ -83,7 +83,7 @@ export function AddHoldingModal({ isOpen, onClose, portfolioId }: AddHoldingModa
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const { data } = await apiClient.get<Security[]>(
+        const data = await apiClient.get<Security[]>(
           `portfolio/securities/search?query=${encodeURIComponent(searchQuery)}&limit=10`
         );
         setSearchResults(data || []);
@@ -108,7 +108,7 @@ export function AddHoldingModal({ isOpen, onClose, portfolioId }: AddHoldingModa
 
     setIsCalculating(true);
     try {
-      const { data } = await apiClient.post<TransactionCharges>('portfolio/calculate-charges', {
+      const data = await apiClient.post<TransactionCharges>('portfolio/calculate-charges', {
         quantity: quantity,
         price: purchasePrice,
         exchange: exchange,
@@ -160,12 +160,11 @@ export function AddHoldingModal({ isOpen, onClose, portfolioId }: AddHoldingModa
 
   // Add holding mutation
   const addHoldingMutation = useMutation({
-    mutationFn: async (data: any) => {
-      const { data: result, error } = await apiClient.post(
+    mutationFn: async (data: unknown) => {
+      const result = await apiClient.post(
         `portfolio/${portfolioId}/holdings/add`,
         data
       );
-      if (error) throw new Error(error.message);
       return result;
     },
     onSuccess: () => {

@@ -21,7 +21,7 @@ interface Watchlist {
   description?: string;
   is_default: boolean;
   item_count: number;
-  items: { symbol: string }[];
+  items?: { symbol: string }[];
 }
 
 export function AddToWatchlistModal({

@@ -393,7 +393,7 @@ function NearLTCGTable() {
         </tr>
       </thead>
       <tbody>
-        {nearLTCG.map((item) => (
+        {nearLTCG.map((item: { symbol: string; quantity: number; daysRemaining: number; unrealizedGain: number; potentialSaving: number }) => (
           <tr key={item.symbol} className="border-b last:border-0">
             <td className="py-3 font-medium">{item.symbol}</td>
             <td className="py-3 text-right tabular-nums">{item.quantity}</td>

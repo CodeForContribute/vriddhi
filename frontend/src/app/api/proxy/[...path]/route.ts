@@ -77,12 +77,12 @@ async function proxyRequest(
 
     // Get response body
     const contentType = response.headers.get('content-type') || '';
-    let body: string | Buffer;
+    let body: BodyInit;
 
     if (contentType.includes('application/json')) {
       body = JSON.stringify(await response.json());
     } else if (contentType.includes('application/octet-stream')) {
-      body = Buffer.from(await response.arrayBuffer());
+      body = new Uint8Array(await response.arrayBuffer());
     } else {
       body = await response.text();
     }

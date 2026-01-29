@@ -81,6 +81,7 @@ export function formatDate(
   options: {
     includeTime?: boolean;
     relative?: boolean;
+    format?: 'short' | 'long' | 'full';
   } = {}
 ): string {
   if (!date) return '—';
@@ -88,7 +89,7 @@ export function formatDate(
   const dateObj = typeof date === 'string' ? new Date(date) : date;
   if (isNaN(dateObj.getTime())) return '—';
 
-  const { includeTime = false, relative = false } = options;
+  const { includeTime = false, relative = false, format = 'long' } = options;
 
   if (relative) {
     const now = new Date();
@@ -104,10 +105,19 @@ export function formatDate(
   }
 
   const dateOptions: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: 'short',
     day: 'numeric',
   };
+
+  if (format === 'short') {
+    dateOptions.month = 'short';
+  } else if (format === 'full') {
+    dateOptions.month = 'long';
+    dateOptions.year = 'numeric';
+    dateOptions.weekday = 'long';
+  } else {
+    dateOptions.month = 'short';
+    dateOptions.year = 'numeric';
+  }
 
   if (includeTime) {
     dateOptions.hour = '2-digit';

@@ -154,7 +154,7 @@ export function ImportModal({ isOpen, onClose, portfolioId, onImportComplete }: 
     onSuccess: (data) => {
       setPreviewData(data);
       // Select all valid holdings by default
-      const validKeys = new Set(
+      const validKeys = new Set<string>(
         data.holdings
           .filter((h: ImportedHolding) => h.status === 'valid' || h.status === 'warning')
           .map((h: ImportedHolding) => h.hash_key)

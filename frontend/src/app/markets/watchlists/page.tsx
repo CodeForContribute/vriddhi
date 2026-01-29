@@ -320,10 +320,12 @@ export default function WatchlistsPage() {
                           {watchlist.description}
                         </p>
                       )}
-                      <p className="text-xs text-muted-foreground mt-2">
-                        Created{' '}
-                        {new Date(watchlist.created_at).toLocaleDateString('en-IN')}
-                      </p>
+                      {watchlist.created_at && (
+                        <p className="text-xs text-muted-foreground mt-2">
+                          Created{' '}
+                          {new Date(watchlist.created_at).toLocaleDateString('en-IN')}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       {!watchlist.is_default && (

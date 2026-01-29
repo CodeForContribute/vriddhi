@@ -46,7 +46,7 @@ export function TaxLotsTable({ lots }: TaxLotsTableProps) {
         </thead>
         <tbody>
           {data.map((lot) => {
-            const taxType = getTaxType(lot.holding_days);
+            const taxType = getTaxType(lot.purchase_date);
             const pnlPercent = ((lot.current_value - lot.cost_basis) / lot.cost_basis) * 100;
 
             return (

@@ -240,7 +240,7 @@ export default function PortfolioPage() {
 
     const csvContent = [
       headers.join(','),
-      ...rows.map(row => row.map((cell: any) =>
+      ...rows.map((row: (string | number | boolean)[]) => row.map((cell) =>
         typeof cell === 'string' && cell.includes(',') ? `"${cell}"` : cell
       ).join(','))
     ].join('\n');
