@@ -9,15 +9,15 @@ Provides reusable dependencies for:
 """
 
 from datetime import datetime, timedelta
-from typing import Optional, AsyncGenerator
 from functools import lru_cache
+from typing import AsyncGenerator, Optional
 
-from fastapi import Depends, HTTPException, status, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from jose import jwt, JWTError
-from pydantic import BaseModel
 import redis.asyncio as redis
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose import JWTError, jwt
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tensor_portfolio.config import Settings, get_settings
 from tensor_portfolio.data.models import User
