@@ -6,7 +6,6 @@ maintenance windows, and important announcements.
 """
 
 from datetime import datetime, date
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -36,8 +35,8 @@ class Alert(BaseModel):
     title: str
     message: str
     is_active: bool
-    starts_at: Optional[datetime] = None
-    ends_at: Optional[datetime] = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
     created_at: datetime
 
 
@@ -53,7 +52,7 @@ class AlertsResponse(BaseModel):
 # =============================================================================
 
 
-def _get_market_status_alert() -> Optional[Alert]:
+def _get_market_status_alert() -> Alert | None:
     """
     Generate market status alert based on current time.
 
@@ -113,7 +112,7 @@ def _get_market_status_alert() -> Optional[Alert]:
 @router.get("/", response_model=AlertsResponse)
 async def list_alerts(
     include_inactive: bool = Query(False, description="Include inactive/expired alerts"),
-    alert_type: Optional[str] = Query(None, description="Filter by alert type"),
+    alert_type: str | None = Query(None, description="Filter by alert type"),
     current_user: dict = Depends(get_current_user),
 ):
     """

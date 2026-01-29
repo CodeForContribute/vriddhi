@@ -5,7 +5,6 @@ Handles user registration, login, token refresh, and broker OAuth.
 """
 
 from datetime import datetime, timedelta
-from typing import Optional
 from uuid import UUID, uuid4
 import json
 
@@ -86,7 +85,7 @@ class BrokerConnectRequest(BaseModel):
     """Broker OAuth connection request."""
 
     broker: str = Field(..., pattern="^(zerodha|groww|upstox)$")
-    redirect_url: Optional[str] = None
+    redirect_url: str | None = None
 
 
 class BrokerConnectResponse(BaseModel):
@@ -107,7 +106,7 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
 
@@ -416,7 +415,7 @@ async def connect_broker(
 async def broker_callback(
     code: str,
     state: str,
-    broker: Optional[str] = None,
+    broker: str | None = None,
     db: AsyncSession = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis),
 ):
@@ -507,7 +506,7 @@ async def broker_callback(
     return {"status": "connected", "broker": broker_name, "broker_user_id": auth_token.user_id}
 
 
-async def _exchange_broker_code(broker: str, code: str, redirect_url: Optional[str] = None):
+async def _exchange_broker_code(broker: str, code: str, redirect_url: str | None = None):
     """
     Exchange authorization code for access tokens.
 
@@ -549,8 +548,8 @@ class UserProfileResponse(BaseModel):
     id: str
     email: str
     full_name: str
-    phone: Optional[str] = None
-    pan: Optional[str] = None
+    phone: str | None = None
+    pan: str | None = None
     tax_slab: str = "30%"
     is_active: bool
     is_verified: bool
@@ -563,10 +562,10 @@ class UserProfileResponse(BaseModel):
 class UserProfileUpdate(BaseModel):
     """User profile update request."""
 
-    full_name: Optional[str] = Field(None, min_length=2, max_length=255)
-    phone: Optional[str] = Field(None, max_length=20)
-    pan: Optional[str] = Field(None, pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$")
-    tax_slab: Optional[str] = Field(None, pattern=r"^(5%|20%|30%)$")
+    full_name: str | None = Field(None, min_length=2, max_length=255)
+    phone: str | None = Field(None, max_length=20)
+    pan: str | None = Field(None, pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+    tax_slab: str | None = Field(None, pattern=r"^(5%|20%|30%)$")
 
 
 @router.get("/me", response_model=UserResponse)
@@ -853,12 +852,12 @@ class GoogleAuthResponse(BaseModel):
 class GoogleCallbackRequest(BaseModel):
     """Request for Google OAuth callback (for frontend-initiated flow)."""
     code: str
-    state: Optional[str] = None
+    state: str | None = None
 
 
 @router.get("/google/login", response_model=GoogleAuthResponse)
 async def google_login(
-    redirect_uri: Optional[str] = None,
+    redirect_uri: str | None = None,
     redis_client: redis.Redis = Depends(get_redis),
 ):
     """

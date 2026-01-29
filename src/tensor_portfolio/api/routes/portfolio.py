@@ -6,7 +6,6 @@ Handles portfolio CRUD, holdings import, and performance tracking.
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional
 from uuid import UUID, uuid4
 
 import structlog
@@ -43,18 +42,18 @@ class PortfolioCreate(BaseModel):
     """Create portfolio request."""
 
     name: str = Field(..., min_length=1, max_length=100)
-    description: Optional[str] = None
+    description: str | None = None
     risk_tolerance: str = Field(default="moderate", pattern="^(conservative|moderate|aggressive)$")
-    constraints: Optional[dict] = None
+    constraints: dict | None = None
 
 
 class PortfolioUpdate(BaseModel):
     """Update portfolio request."""
 
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
-    description: Optional[str] = None
-    risk_tolerance: Optional[str] = Field(None, pattern="^(conservative|moderate|aggressive)$")
-    constraints: Optional[dict] = None
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = None
+    risk_tolerance: str | None = Field(None, pattern="^(conservative|moderate|aggressive)$")
+    constraints: dict | None = None
 
 
 class PortfolioResponse(BaseModel):
@@ -62,7 +61,7 @@ class PortfolioResponse(BaseModel):
 
     id: str
     name: str
-    description: Optional[str]
+    description: str | None
     risk_tolerance: str
     constraints: dict
     is_active: bool
@@ -81,12 +80,12 @@ class HoldingResponse(BaseModel):
     name: str
     quantity: Decimal
     average_cost: Decimal
-    current_price: Optional[Decimal]
-    current_value: Optional[Decimal]
-    unrealized_gain: Optional[Decimal]
-    unrealized_gain_pct: Optional[Decimal]
-    current_weight: Optional[Decimal]
-    target_weight: Optional[Decimal]
+    current_price: Decimal | None
+    current_value: Decimal | None
+    unrealized_gain: Decimal | None
+    unrealized_gain_pct: Decimal | None
+    current_weight: Decimal | None
+    target_weight: Decimal | None
 
 
 class PortfolioSummary(BaseModel):
@@ -109,29 +108,29 @@ class HoldingImport(BaseModel):
     symbol: str
     quantity: Decimal
     average_cost: Decimal
-    purchase_date: Optional[date] = None
+    purchase_date: date | None = None
 
 
 class HoldingsImportRequest(BaseModel):
     """Bulk holdings import."""
 
     holdings: list[HoldingImport]
-    broker: Optional[str] = None
+    broker: str | None = None
 
 
 class PerformanceResponse(BaseModel):
     """Portfolio performance metrics."""
 
-    returns_1d: Optional[Decimal]
-    returns_1w: Optional[Decimal]
-    returns_1m: Optional[Decimal]
-    returns_3m: Optional[Decimal]
-    returns_6m: Optional[Decimal]
-    returns_1y: Optional[Decimal]
-    returns_ytd: Optional[Decimal]
-    sharpe_ratio: Optional[Decimal]
-    volatility: Optional[Decimal]
-    max_drawdown: Optional[Decimal]
+    returns_1d: Decimal | None
+    returns_1w: Decimal | None
+    returns_1m: Decimal | None
+    returns_3m: Decimal | None
+    returns_6m: Decimal | None
+    returns_1y: Decimal | None
+    returns_ytd: Decimal | None
+    sharpe_ratio: Decimal | None
+    volatility: Decimal | None
+    max_drawdown: Decimal | None
 
 
 # Routes
@@ -152,7 +151,7 @@ async def list_portfolios(
     )
 
     if not include_inactive:
-        query = query.where(PortfolioModel.is_active == True)
+        query = query.where(PortfolioModel.is_active.is_(True))
 
     query = query.order_by(PortfolioModel.created_at.desc())
 
@@ -605,7 +604,7 @@ async def import_holdings(
 async def import_holdings_csv(
     portfolio_id: str,
     file: UploadFile = File(...),
-    broker: Optional[str] = Query(None),
+    broker: str | None = Query(None),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -973,8 +972,8 @@ async def get_portfolio_performance(
 @router.get("/{portfolio_id}/history")
 async def get_portfolio_history(
     portfolio_id: str,
-    start_date: Optional[date] = Query(None),
-    end_date: Optional[date] = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1333,7 +1332,7 @@ async def add_holding(
 async def get_portfolio_tax_lots(
     portfolio_id: str,
     include_closed: bool = Query(False, description="Include closed (fully sold) lots"),
-    symbol: Optional[str] = Query(None, description="Filter by symbol"),
+    symbol: str | None = Query(None, description="Filter by symbol"),
     current_user: dict = Depends(get_current_user),
 ):
     """

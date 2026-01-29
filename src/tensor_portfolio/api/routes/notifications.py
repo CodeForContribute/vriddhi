@@ -6,7 +6,6 @@ Handles notification CRUD, marking as read, and filtering.
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
 from uuid import UUID, uuid4
 
 import structlog
@@ -71,8 +70,8 @@ class NotificationResponse(BaseModel):
     message: str
     read: bool
     created_at: datetime
-    read_at: Optional[datetime] = None
-    metadata: Optional[dict] = None
+    read_at: datetime | None = None
+    metadata: dict | None = None
 
     class Config:
         from_attributes = True
@@ -120,25 +119,25 @@ class ChannelPreferences(BaseModel):
 
 class NotificationPreferencesRequest(BaseModel):
     """Request model for updating notification preferences."""
-    email_enabled: Optional[bool] = None
-    sms_enabled: Optional[bool] = None
-    push_enabled: Optional[bool] = None
+    email_enabled: bool | None = None
+    sms_enabled: bool | None = None
+    push_enabled: bool | None = None
 
-    portfolio_alerts: Optional[ChannelPreferences] = None
-    tax_notifications: Optional[ChannelPreferences] = None
-    market_updates: Optional[ChannelPreferences] = None
-    price_alerts: Optional[ChannelPreferences] = None
-    risk_alerts: Optional[ChannelPreferences] = None
-    security: Optional[ChannelPreferences] = None
-    system: Optional[ChannelPreferences] = None
+    portfolio_alerts: ChannelPreferences | None = None
+    tax_notifications: ChannelPreferences | None = None
+    market_updates: ChannelPreferences | None = None
+    price_alerts: ChannelPreferences | None = None
+    risk_alerts: ChannelPreferences | None = None
+    security: ChannelPreferences | None = None
+    system: ChannelPreferences | None = None
 
-    quiet_hours_enabled: Optional[bool] = None
-    quiet_hours_start: Optional[str] = None
-    quiet_hours_end: Optional[str] = None
-    timezone: Optional[str] = None
+    quiet_hours_enabled: bool | None = None
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    timezone: str | None = None
 
-    email_digest: Optional[bool] = None
-    digest_frequency: Optional[str] = None
+    email_digest: bool | None = None
+    digest_frequency: str | None = None
 
 
 class NotificationPreferencesResponse(BaseModel):
@@ -168,7 +167,7 @@ class NotificationPreferencesResponse(BaseModel):
 class TestNotificationRequest(BaseModel):
     """Request to send a test notification."""
     channel: str = Field(..., description="Channel: email, sms, or push")
-    recipient: Optional[str] = Field(None, description="Override recipient (email or phone)")
+    recipient: str | None = Field(None, description="Override recipient (email or phone)")
 
 
 class NotificationHistoryResponse(BaseModel):
@@ -176,12 +175,12 @@ class NotificationHistoryResponse(BaseModel):
     id: str
     channel: str
     category: str
-    subject: Optional[str]
+    subject: str | None
     message: str
     status: str
     created_at: datetime
-    sent_at: Optional[datetime]
-    error_message: Optional[str]
+    sent_at: datetime | None
+    error_message: str | None
 
 
 class NotificationHealthResponse(BaseModel):
@@ -210,7 +209,7 @@ def _map_notification_type(api_type: NotificationType) -> NotificationCategoryEn
 async def list_notifications(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(10, ge=1, le=50, description="Items per page"),
-    notification_type: Optional[NotificationType] = Query(None, description="Filter by notification type"),
+    notification_type: NotificationType | None = Query(None, description="Filter by notification type"),
     unread_only: bool = Query(False, description="Show only unread notifications"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -232,7 +231,7 @@ async def list_notifications(
         query = query.where(NotificationModel.category == db_type)
 
     if unread_only:
-        query = query.where(NotificationModel.is_read == False)
+        query = query.where(NotificationModel.is_read.is_(False))
 
     # Get total count
     count_query = select(func.count(NotificationModel.id)).where(NotificationModel.user_id == user_uuid)
@@ -240,7 +239,7 @@ async def list_notifications(
         db_type = _map_notification_type(notification_type)
         count_query = count_query.where(NotificationModel.category == db_type)
     if unread_only:
-        count_query = count_query.where(NotificationModel.is_read == False)
+        count_query = count_query.where(NotificationModel.is_read.is_(False))
 
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
@@ -248,7 +247,7 @@ async def list_notifications(
     # Get unread count (from all notifications, not filtered)
     unread_query = select(func.count(NotificationModel.id)).where(
         NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read == False
+        NotificationModel.is_read.is_(False)
     )
     unread_result = await db.execute(unread_query)
     unread_count = unread_result.scalar() or 0
@@ -309,7 +308,7 @@ async def get_unread_count(
 
     unread_query = select(func.count(NotificationModel.id)).where(
         NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read == False
+        NotificationModel.is_read.is_(False)
     )
     result = await db.execute(unread_query)
     unread_count = result.scalar() or 0
@@ -556,7 +555,7 @@ async def mark_notification_unread(
 
 @router.put("/read-all", response_model=MarkAllReadResponse)
 async def mark_all_notifications_read(
-    notification_type: Optional[NotificationType] = Query(None, description="Only mark specific type as read"),
+    notification_type: NotificationType | None = Query(None, description="Only mark specific type as read"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -573,7 +572,7 @@ async def mark_all_notifications_read(
     # Build query for unread notifications
     query = select(NotificationModel).where(
         NotificationModel.user_id == user_uuid,
-        NotificationModel.is_read == False
+        NotificationModel.is_read.is_(False)
     )
 
     if notification_type:
@@ -729,8 +728,8 @@ async def send_test_notification(
 @router.get("/history", response_model=list[NotificationHistoryResponse])
 async def get_notification_history(
     limit: int = Query(50, ge=1, le=200, description="Maximum notifications to return"),
-    channel: Optional[str] = Query(None, description="Filter by channel"),
-    notification_status: Optional[str] = Query(None, alias="status", description="Filter by status"),
+    channel: str | None = Query(None, description="Filter by channel"),
+    notification_status: str | None = Query(None, alias="status", description="Filter by status"),
     current_user: dict = Depends(get_current_user),
 ):
     """

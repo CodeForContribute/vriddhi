@@ -7,7 +7,7 @@ and market overview functionality.
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional, Literal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import structlog
@@ -44,7 +44,7 @@ class MarketStatusResponse(BaseModel):
     market: str
     status: Literal["open", "closed", "pre_open", "post_close"]
     timestamp: datetime
-    message: Optional[str] = None
+    message: str | None = None
 
 
 class IndexQuote(BaseModel):
@@ -54,67 +54,67 @@ class IndexQuote(BaseModel):
     last_price: Decimal
     change: Decimal
     change_percent: Decimal
-    open: Optional[Decimal] = None
-    high: Optional[Decimal] = None
-    low: Optional[Decimal] = None
-    prev_close: Optional[Decimal] = None
-    timestamp: Optional[datetime] = None
+    open: Decimal | None = None
+    high: Decimal | None = None
+    low: Decimal | None = None
+    prev_close: Decimal | None = None
+    timestamp: datetime | None = None
 
 
 class StockQuote(BaseModel):
     """Stock quote data."""
     symbol: str
     name: str
-    exchange: Optional[str] = None
+    exchange: str | None = None
     last_price: Decimal
     change: Decimal
     change_percent: Decimal
-    open: Optional[Decimal] = None
-    high: Optional[Decimal] = None
-    low: Optional[Decimal] = None
-    close: Optional[Decimal] = None
-    prev_close: Optional[Decimal] = None
-    volume: Optional[int] = None
-    market_cap: Optional[Decimal] = None
-    pe_ratio: Optional[Decimal] = None
-    sector: Optional[str] = None
-    industry: Optional[str] = None
-    timestamp: Optional[datetime] = None
+    open: Decimal | None = None
+    high: Decimal | None = None
+    low: Decimal | None = None
+    close: Decimal | None = None
+    prev_close: Decimal | None = None
+    volume: int | None = None
+    market_cap: Decimal | None = None
+    pe_ratio: Decimal | None = None
+    sector: str | None = None
+    industry: str | None = None
+    timestamp: datetime | None = None
 
 
 class StockSearchResult(BaseModel):
     """Stock search result."""
     symbol: str
     name: str
-    exchange: Optional[str] = None
+    exchange: str | None = None
     security_type: str
-    sector: Optional[str] = None
-    market_cap_category: Optional[str] = None
+    sector: str | None = None
+    market_cap_category: str | None = None
 
 
 class StockDetail(BaseModel):
     """Detailed stock information."""
     symbol: str
     name: str
-    isin: Optional[str] = None
-    exchange: Optional[str] = None
+    isin: str | None = None
+    exchange: str | None = None
     security_type: str
-    sector: Optional[str] = None
-    industry: Optional[str] = None
-    market_cap_category: Optional[str] = None
+    sector: str | None = None
+    industry: str | None = None
+    market_cap_category: str | None = None
     lot_size: int
     is_fo_enabled: bool
-    listing_date: Optional[date] = None
+    listing_date: date | None = None
     # Quote data
-    last_price: Optional[Decimal] = None
-    change: Optional[Decimal] = None
-    change_percent: Optional[Decimal] = None
-    open: Optional[Decimal] = None
-    high: Optional[Decimal] = None
-    low: Optional[Decimal] = None
-    volume: Optional[int] = None
-    week_52_high: Optional[Decimal] = None
-    week_52_low: Optional[Decimal] = None
+    last_price: Decimal | None = None
+    change: Decimal | None = None
+    change_percent: Decimal | None = None
+    open: Decimal | None = None
+    high: Decimal | None = None
+    low: Decimal | None = None
+    volume: int | None = None
+    week_52_high: Decimal | None = None
+    week_52_low: Decimal | None = None
 
 
 class HistoricalPrice(BaseModel):
@@ -124,7 +124,7 @@ class HistoricalPrice(BaseModel):
     high: Decimal
     low: Decimal
     close: Decimal
-    adj_close: Optional[Decimal] = None
+    adj_close: Decimal | None = None
     volume: int
 
 
@@ -133,8 +133,8 @@ class MutualFundSearchResult(BaseModel):
     scheme_code: str
     symbol: str
     name: str
-    fund_house: Optional[str] = None
-    category: Optional[str] = None
+    fund_house: str | None = None
+    category: str | None = None
 
 
 class MutualFundDetail(BaseModel):
@@ -142,29 +142,29 @@ class MutualFundDetail(BaseModel):
     scheme_code: str
     symbol: str
     name: str
-    isin: Optional[str] = None
-    fund_house: Optional[str] = None
-    category: Optional[str] = None
+    isin: str | None = None
+    fund_house: str | None = None
+    category: str | None = None
     # NAV data
-    nav: Optional[Decimal] = None
-    nav_date: Optional[date] = None
-    nav_change: Optional[Decimal] = None
-    nav_change_percent: Optional[Decimal] = None
+    nav: Decimal | None = None
+    nav_date: date | None = None
+    nav_change: Decimal | None = None
+    nav_change_percent: Decimal | None = None
     # Performance
-    returns_1m: Optional[Decimal] = None
-    returns_3m: Optional[Decimal] = None
-    returns_6m: Optional[Decimal] = None
-    returns_1y: Optional[Decimal] = None
-    returns_3y: Optional[Decimal] = None
-    returns_5y: Optional[Decimal] = None
+    returns_1m: Decimal | None = None
+    returns_3m: Decimal | None = None
+    returns_6m: Decimal | None = None
+    returns_1y: Decimal | None = None
+    returns_3y: Decimal | None = None
+    returns_5y: Decimal | None = None
 
 
 class HistoricalNAV(BaseModel):
     """Historical NAV data point."""
     date: date
     nav: Decimal
-    repurchase_price: Optional[Decimal] = None
-    sale_price: Optional[Decimal] = None
+    repurchase_price: Decimal | None = None
+    sale_price: Decimal | None = None
 
 
 class TopMover(BaseModel):
@@ -174,7 +174,7 @@ class TopMover(BaseModel):
     last_price: Decimal
     change: Decimal
     change_percent: Decimal
-    volume: Optional[int] = None
+    volume: int | None = None
 
 
 class FIIDIIActivity(BaseModel):
@@ -191,25 +191,25 @@ class FIIDIIActivity(BaseModel):
 class WatchlistCreate(BaseModel):
     """Create watchlist request."""
     name: str = Field(..., min_length=1, max_length=100)
-    description: Optional[str] = None
+    description: str | None = None
     is_default: bool = False
 
 
 class WatchlistUpdate(BaseModel):
     """Update watchlist request."""
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
-    description: Optional[str] = None
-    is_default: Optional[bool] = None
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = None
+    is_default: bool | None = None
 
 
 class WatchlistItemCreate(BaseModel):
     """Add item to watchlist request."""
     symbol: str = Field(..., min_length=1, max_length=50)
     item_type: str = Field(default="stock")
-    scheme_code: Optional[str] = None
-    notes: Optional[str] = None
-    alert_price_above: Optional[Decimal] = None
-    alert_price_below: Optional[Decimal] = None
+    scheme_code: str | None = None
+    notes: str | None = None
+    alert_price_above: Decimal | None = None
+    alert_price_below: Decimal | None = None
 
 
 class WatchlistItemResponse(BaseModel):
@@ -217,16 +217,16 @@ class WatchlistItemResponse(BaseModel):
     id: str
     symbol: str
     item_type: str
-    scheme_code: Optional[str] = None
-    notes: Optional[str] = None
-    alert_price_above: Optional[Decimal] = None
-    alert_price_below: Optional[Decimal] = None
+    scheme_code: str | None = None
+    notes: str | None = None
+    alert_price_above: Decimal | None = None
+    alert_price_below: Decimal | None = None
     added_at: datetime
     # Current price data (populated from live quotes)
-    name: Optional[str] = None
-    last_price: Optional[Decimal] = None
-    change: Optional[Decimal] = None
-    change_percent: Optional[Decimal] = None
+    name: str | None = None
+    last_price: Decimal | None = None
+    change: Decimal | None = None
+    change_percent: Decimal | None = None
 
     class Config:
         from_attributes = True
@@ -236,7 +236,7 @@ class WatchlistResponse(BaseModel):
     """Watchlist response."""
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     is_default: bool
     created_at: datetime
     updated_at: datetime
@@ -437,7 +437,7 @@ async def get_top_movers(
         .join(subquery, SecurityModel.id == subquery.c.security_id)
         .where(subquery.c.rn == 1)
         .where(SecurityModel.security_type == SecurityType.EQUITY)
-        .where(SecurityModel.is_active == True)
+        .where(SecurityModel.is_active.is_(True))
         .limit(100)
     )
     stocks = result.all()
@@ -536,9 +536,9 @@ async def get_fii_dii_activity(
 
 @router.get("/stocks", response_model=PaginatedResponse)
 async def list_stocks(
-    index: Optional[str] = Query(None, description="Filter by index (NIFTY50, NIFTY100, etc.)"),
-    sector: Optional[str] = Query(None),
-    market_cap: Optional[str] = Query(None, description="large, mid, small"),
+    index: str | None = Query(None, description="Filter by index (NIFTY50, NIFTY100, etc.)"),
+    sector: str | None = Query(None),
+    market_cap: str | None = Query(None, description="large, mid, small"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -548,7 +548,7 @@ async def list_stocks(
     """
     query = select(SecurityModel).where(
         SecurityModel.security_type == SecurityType.EQUITY,
-        SecurityModel.is_active == True
+        SecurityModel.is_active.is_(True)
     )
 
     if sector:
@@ -629,7 +629,7 @@ async def search_stocks(
         select(SecurityModel)
         .where(
             SecurityModel.security_type == SecurityType.EQUITY,
-            SecurityModel.is_active == True,
+            SecurityModel.is_active.is_(True),
             or_(
                 SecurityModel.symbol.ilike(search_term),
                 SecurityModel.name.ilike(search_term)
@@ -792,8 +792,8 @@ async def get_stock_quote(
 @router.get("/stocks/{symbol}/historical", response_model=list[HistoricalPrice])
 async def get_stock_historical(
     symbol: str,
-    from_date: Optional[date] = Query(None, alias="from"),
-    to_date: Optional[date] = Query(None, alias="to"),
+    from_date: date | None = Query(None, alias="from"),
+    to_date: date | None = Query(None, alias="to"),
     period: str = Query("1M", description="1W, 1M, 3M, 6M, 1Y, 5Y, MAX"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -863,8 +863,8 @@ async def get_stock_historical(
 
 @router.get("/mutual-funds", response_model=PaginatedResponse)
 async def list_mutual_funds(
-    category: Optional[str] = Query(None, description="Fund category"),
-    fund_house: Optional[str] = Query(None),
+    category: str | None = Query(None, description="Fund category"),
+    fund_house: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -874,7 +874,7 @@ async def list_mutual_funds(
     """
     query = select(SecurityModel).where(
         SecurityModel.security_type == SecurityType.MUTUAL_FUND,
-        SecurityModel.is_active == True
+        SecurityModel.is_active.is_(True)
     )
 
     if category:
@@ -941,7 +941,7 @@ async def search_mutual_funds(
         select(SecurityModel)
         .where(
             SecurityModel.security_type == SecurityType.MUTUAL_FUND,
-            SecurityModel.is_active == True,
+            SecurityModel.is_active.is_(True),
             or_(
                 SecurityModel.name.ilike(search_term),
                 SecurityModel.amfi_code.ilike(search_term),
@@ -1043,8 +1043,8 @@ async def get_mutual_fund_detail(
 @router.get("/mutual-funds/{scheme_code}/historical", response_model=list[HistoricalNAV])
 async def get_mutual_fund_historical(
     scheme_code: str,
-    from_date: Optional[date] = Query(None, alias="from"),
-    to_date: Optional[date] = Query(None, alias="to"),
+    from_date: date | None = Query(None, alias="from"),
+    to_date: date | None = Query(None, alias="to"),
     period: str = Query("1Y", description="1M, 3M, 6M, 1Y, 3Y, 5Y, MAX"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1188,7 +1188,7 @@ async def create_watchlist(
         )
         result = await db.execute(
             select(WatchlistModel)
-            .where(WatchlistModel.user_id == user_id, WatchlistModel.is_default == True)
+            .where(WatchlistModel.user_id == user_id, WatchlistModel.is_default.is_(True))
         )
         for w in result.scalars().all():
             w.is_default = False
@@ -1371,7 +1371,7 @@ async def update_watchlist(
                 select(WatchlistModel)
                 .where(
                     WatchlistModel.user_id == user_id,
-                    WatchlistModel.is_default == True,
+                    WatchlistModel.is_default.is_(True),
                     WatchlistModel.id != UUID(watchlist_id)
                 )
             )
