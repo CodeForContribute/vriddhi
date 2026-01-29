@@ -23,9 +23,10 @@ from tensor_portfolio.data.models import FIIDIIFlow as FIIDIIFlowModel
 from tensor_portfolio.data.models import MutualFundNAV as MutualFundNAVModel
 from tensor_portfolio.data.models import Price as PriceModel
 from tensor_portfolio.data.models import Security as SecurityModel
-from tensor_portfolio.data.models import SecurityType, WatchlistItemType
+from tensor_portfolio.data.models import SecurityType
 from tensor_portfolio.data.models import Watchlist as WatchlistModel
 from tensor_portfolio.data.models import WatchlistItem as WatchlistItemModel
+from tensor_portfolio.data.models import WatchlistItemType
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()

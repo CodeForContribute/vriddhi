@@ -57,16 +57,20 @@ from tensor_portfolio.api.schemas.mobile import (
 from tensor_portfolio.config import get_settings
 from tensor_portfolio.data.models import (
     BrokerConnection,
+)
+from tensor_portfolio.data.models import DeviceToken as DeviceTokenModel
+from tensor_portfolio.data.models import (
     Holding,
     MarketRegimeState,
     Portfolio,
     Price,
     Security,
+)
+from tensor_portfolio.data.models import TaxLot as TaxLotModel
+from tensor_portfolio.data.models import (
     Trade,
     User,
 )
-from tensor_portfolio.data.models import DeviceToken as DeviceTokenModel
-from tensor_portfolio.data.models import TaxLot as TaxLotModel
 from tensor_portfolio.execution.brokers.base import Exchange as BrokerExchange
 from tensor_portfolio.services.email_service import get_email_service
 from tensor_portfolio.services.otp_service import get_otp_service
