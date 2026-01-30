@@ -189,15 +189,20 @@ class TestMPSFitting:
         assert isinstance(error, float)
         assert mps._compute_norm() > 0
 
-    def test_fit_dmrg(self, sample_returns):
+    def test_fit_dmrg(self):
         """Test MPS fitting using DMRG method."""
+        # Use minimal parameters to avoid timeout in CI
+        # DMRG has O(n²) numerical gradient computation
+        np.random.seed(42)
+        small_returns = np.random.randn(50, 3) * 0.02  # Fewer samples and assets
+
         mps = MatrixProductState(
-            num_assets=sample_returns.shape[1],
-            physical_dim=30,
-            bond_dim=16,
+            num_assets=3,
+            physical_dim=10,  # Reduced from 30
+            bond_dim=4,  # Reduced from 16
         )
 
-        error = mps.fit(sample_returns, method="dmrg", max_sweeps=3)
+        error = mps.fit(small_returns, method="dmrg", max_sweeps=1)
         assert isinstance(error, float)
 
 
