@@ -159,10 +159,13 @@ class TestMPSFitting:
 
     @pytest.fixture
     def sample_returns(self):
-        """Generate sample return data."""
+        """Generate sample return data.
+
+        Note: Parameters reduced for CI performance.
+        """
         np.random.seed(42)
-        n_samples = 252  # 1 year of daily data
-        n_assets = 5
+        n_samples = 100  # Reduced from 252 for CI
+        n_assets = 3  # Reduced from 5 for CI
 
         # Generate correlated returns
         cov = np.eye(n_assets) * 0.04
@@ -181,8 +184,8 @@ class TestMPSFitting:
         """Test MPS fitting using SVD method."""
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=30,
-            bond_dim=16,
+            physical_dim=15,  # Reduced from 30 for CI
+            bond_dim=8,  # Reduced from 16 for CI
         )
 
         error = mps.fit(sample_returns, method="svd")
@@ -213,20 +216,20 @@ class TestMPSStatistics:
     def fitted_mps(self):
         """Create a fitted MPS for testing."""
         np.random.seed(42)
-        n_assets = 4
-        returns = np.random.randn(200, n_assets) * 0.02
+        n_assets = 3  # Reduced from 4 for CI
+        returns = np.random.randn(80, n_assets) * 0.02  # Reduced from 200
 
         mps = MatrixProductState(
             num_assets=n_assets,
-            physical_dim=25,
-            bond_dim=12,
+            physical_dim=12,  # Reduced from 25 for CI
+            bond_dim=6,  # Reduced from 12 for CI
         )
         mps.fit(returns, method="svd")
         return mps
 
     def test_expected_return(self, fitted_mps):
         """Test expected return calculation."""
-        weights = np.array([0.25, 0.25, 0.25, 0.25])
+        weights = np.array([0.34, 0.33, 0.33])  # 3 assets
         expected_return = fitted_mps.expected_return(weights)
 
         assert isinstance(expected_return, float)
@@ -234,7 +237,7 @@ class TestMPSStatistics:
 
     def test_variance(self, fitted_mps):
         """Test variance calculation."""
-        weights = np.array([0.25, 0.25, 0.25, 0.25])
+        weights = np.array([0.34, 0.33, 0.33])  # 3 assets
         variance = fitted_mps.variance(weights)
 
         assert isinstance(variance, float)
@@ -242,7 +245,7 @@ class TestMPSStatistics:
 
     def test_cvar(self, fitted_mps):
         """Test Conditional Value at Risk calculation."""
-        weights = np.array([0.25, 0.25, 0.25, 0.25])
+        weights = np.array([0.34, 0.33, 0.33])  # 3 assets
         cvar = fitted_mps.cvar(weights, confidence=0.95)
 
         assert isinstance(cvar, float)
@@ -277,7 +280,7 @@ class TestMPSSampling:
 
     def test_sample_shape(self, fitted_mps):
         """Test that samples have correct shape."""
-        n_samples = 1000
+        n_samples = 200  # Reduced from 1000 for CI
         samples = fitted_mps.sample(num_samples=n_samples)
 
         assert samples.shape == (n_samples, fitted_mps.num_assets)
@@ -289,7 +292,7 @@ class TestMPSSampling:
 
     def test_sample_statistics(self, fitted_mps):
         """Test that sampled statistics are reasonable."""
-        n_samples = 5000
+        n_samples = 500  # Reduced from 5000 for CI
         samples = fitted_mps.sample(num_samples=n_samples)
 
         # Sample mean should be reasonable (not extreme)

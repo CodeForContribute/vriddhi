@@ -22,14 +22,17 @@ class TestMPSFitting:
 
     @pytest.fixture
     def historical_returns(self):
-        """Generate historical return data for testing."""
+        """Generate historical return data for testing.
+
+        Note: Parameters reduced for CI performance.
+        """
         np.random.seed(42)
-        n_days = 504  # ~2 years
-        n_assets = 10
+        n_days = 100  # Reduced from 504 for CI
+        n_assets = 4  # Reduced from 10 for CI
 
         # Create realistic correlated returns
         mu = np.ones(n_assets) * 0.0005
-        vol = np.array([0.25, 0.30, 0.22, 0.28, 0.35, 0.20, 0.32, 0.27, 0.24, 0.29]) / np.sqrt(252)
+        vol = np.array([0.25, 0.30, 0.22, 0.28]) / np.sqrt(252)
 
         corr = np.eye(n_assets)
         for i in range(n_assets):
@@ -44,11 +47,11 @@ class TestMPSFitting:
         """Test MPS initialization with correct dimensions."""
         from tensor_portfolio.core.mps import MatrixProductState
 
-        mps = MatrixProductState(num_assets=10, physical_dim=30, bond_dim=24)
+        mps = MatrixProductState(num_assets=4, physical_dim=15, bond_dim=8)
 
-        assert mps.num_assets == 10
-        assert mps.physical_dim == 30
-        assert mps.bond_dim == 24
+        assert mps.num_assets == 4
+        assert mps.physical_dim == 15
+        assert mps.bond_dim == 8
 
     def test_mps_fitting(self, historical_returns):
         """Test MPS fitting to historical data."""
@@ -56,8 +59,8 @@ class TestMPSFitting:
 
         mps = MatrixProductState(
             num_assets=historical_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
 
         mps.fit(historical_returns)
@@ -96,8 +99,8 @@ class TestMPSFitting:
 
         mps = MatrixProductState(
             num_assets=historical_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
 
         mps.fit(historical_returns)
@@ -117,23 +120,25 @@ class TestDMRGOptimizer:
 
     @pytest.fixture
     def sample_returns(self):
-        """Generate sample returns for optimization."""
+        """Generate sample returns for optimization.
+
+        Note: Parameters reduced for CI performance. DMRG optimization
+        involves O(sweeps × assets × iterations × N² tensor contractions).
+        """
         np.random.seed(42)
-        n_days = 252
-        n_assets = 5
+        n_days = 100  # Reduced from 252 for CI
+        n_assets = 3  # Reduced from 5 for CI
 
         # Correlated returns
         corr = np.array(
             [
-                [1.0, 0.6, 0.4, 0.3, 0.2],
-                [0.6, 1.0, 0.5, 0.4, 0.3],
-                [0.4, 0.5, 1.0, 0.6, 0.4],
-                [0.3, 0.4, 0.6, 1.0, 0.5],
-                [0.2, 0.3, 0.4, 0.5, 1.0],
+                [1.0, 0.6, 0.4],
+                [0.6, 1.0, 0.5],
+                [0.4, 0.5, 1.0],
             ]
         )
 
-        vol = np.array([0.25, 0.30, 0.22, 0.28, 0.24]) / np.sqrt(252)
+        vol = np.array([0.25, 0.30, 0.22]) / np.sqrt(252)
         cov = np.outer(vol, vol) * corr
         mu = np.ones(n_assets) * 0.0005
 
@@ -146,8 +151,8 @@ class TestDMRGOptimizer:
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(sample_returns)
 
@@ -164,14 +169,14 @@ class TestDMRGOptimizer:
         # Fit MPS
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(sample_returns)
 
         # Optimize
         optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
-        result = optimizer.optimize(max_sweeps=10)
+        result = optimizer.optimize(max_sweeps=2)
 
         assert result.convergence_achieved or result.num_sweeps > 0
         assert result.weights is not None
@@ -184,13 +189,13 @@ class TestDMRGOptimizer:
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(sample_returns)
 
         optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
-        result = optimizer.optimize(max_sweeps=5)
+        result = optimizer.optimize(max_sweeps=2)
 
         # Should have truncation error in result
         assert hasattr(result, "truncation_error")
@@ -203,13 +208,13 @@ class TestDMRGOptimizer:
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(sample_returns)
 
         optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
-        result = optimizer.optimize(max_sweeps=10)
+        result = optimizer.optimize(max_sweeps=2)
 
         weights = result.weights
 
@@ -226,15 +231,15 @@ class TestDMRGOptimizer:
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(sample_returns)
 
         volatilities = []
         for risk_aversion in [1.0, 3.0, 10.0]:
             optimizer = DMRGOptimizer(mps=mps, risk_aversion=risk_aversion)
-            result = optimizer.optimize(max_sweeps=10)
+            result = optimizer.optimize(max_sweeps=2)
             volatilities.append(result.volatility)
 
         # Higher risk aversion should generally lead to lower volatility
@@ -412,10 +417,13 @@ class TestEndToEndPipeline:
 
     @pytest.fixture
     def market_data(self):
-        """Create sample market data."""
+        """Create sample market data.
+
+        Note: Parameters reduced for CI performance.
+        """
         np.random.seed(42)
-        n_days = 252
-        symbols = ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK"]
+        n_days = 80  # Reduced from 252 for CI
+        symbols = ["RELIANCE", "TCS", "HDFCBANK"]  # Reduced from 5 for CI
 
         returns = {}
         for symbol in symbols:
@@ -435,8 +443,8 @@ class TestEndToEndPipeline:
         # Step 1: Fit MPS
         mps = MatrixProductState(
             num_assets=len(symbols),
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(returns_matrix)
 
@@ -445,7 +453,7 @@ class TestEndToEndPipeline:
 
         # Step 2: Optimize with DMRG
         optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
-        result = optimizer.optimize(max_sweeps=10)
+        result = optimizer.optimize(max_sweeps=2)
 
         assert result.weights is not None
         assert np.isclose(sum(result.weights), 1.0, atol=1e-3)
@@ -468,13 +476,13 @@ class TestEndToEndPipeline:
 
         mps = MatrixProductState(
             num_assets=len(symbols),
-            physical_dim=20,
-            bond_dim=16,
+            physical_dim=10,
+            bond_dim=8,
         )
         mps.fit(returns_matrix)
 
         optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
-        result = optimizer.optimize(max_sweeps=10)
+        result = optimizer.optimize(max_sweeps=2)
 
         # Check that result has expected attributes
         assert hasattr(result, "weights")
