@@ -63,9 +63,9 @@ class MatrixProductState:
         self.bond_dim = bond_dim
         self.dtype = np.float64
 
-        # Create discretizer
+        # Create discretizer with matching physical dimension
         if discretizer is None:
-            self.discretizer = create_discretizer()
+            self.discretizer = ReturnDiscretizer(num_bins=physical_dim)
         else:
             self.discretizer = discretizer
 
@@ -157,6 +157,9 @@ class MatrixProductState:
 
         if returns.ndim == 1:
             returns = returns.reshape(-1, 1)
+
+        if returns.shape[0] == 0:
+            raise ValueError("Returns array is empty (0 samples)")
 
         if returns.shape[1] != self.num_assets:
             raise ValueError(f"Returns have {returns.shape[1]} assets, expected {self.num_assets}")
@@ -364,10 +367,8 @@ class MatrixProductState:
                 site_indices = self.discretizer.discretize(returns[:, i])
                 new_right = np.zeros((num_samples, self.tensors[i].shape[0]), dtype=self.dtype)
                 for s in range(num_samples):
-                    new_right[s] = self.tensors[i][:, site_indices[s], :] @ right_envs[s].reshape(
-                        -1, 1
-                    )
-                    new_right[s] = new_right[s].flatten()
+                    result = self.tensors[i][:, site_indices[s], :] @ right_envs[s].reshape(-1, 1)
+                    new_right[s] = result.flatten()
                 right_envs = new_right
 
         # Define objective function (negative log-likelihood)

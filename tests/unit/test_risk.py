@@ -180,9 +180,9 @@ class TestCovarianceEstimator:
 
         # Diagonal should be 1
         assert np.allclose(np.diag(correlation), 1.0)
-        # Off-diagonal should be in [-1, 1]
-        assert np.all(correlation >= -1.0)
-        assert np.all(correlation <= 1.0)
+        # Off-diagonal should be in [-1, 1] (with small tolerance for floating point)
+        assert np.all(correlation >= -1.0 - 1e-10)
+        assert np.all(correlation <= 1.0 + 1e-10)
 
 
 class TestRegimeDetector:
