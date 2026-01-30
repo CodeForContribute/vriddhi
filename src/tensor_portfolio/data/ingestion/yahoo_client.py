@@ -238,9 +238,7 @@ class YahooFinanceClient:
             yahoo_symbol = f"{symbol}.NS"  # Default to NSE
 
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None, lambda: self.get_current_price(yahoo_symbol)
-        )
+        return await loop.run_in_executor(None, lambda: self.get_current_price(yahoo_symbol))
 
     async def close(self) -> None:
         """Clean up resources (no-op for yfinance)."""

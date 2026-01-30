@@ -119,9 +119,7 @@ class TestSyncServiceUnit:
             patch.object(
                 sync_service, "_get_portfolio_holdings", AsyncMock(return_value=mock_holdings)
             ),
-            patch.object(
-                sync_service, "_sync_prices", AsyncMock(return_value=mock_price_results)
-            ),
+            patch.object(sync_service, "_sync_prices", AsyncMock(return_value=mock_price_results)),
         ):
             response = await sync_service.trigger_sync(
                 portfolio_id=portfolio_id,
