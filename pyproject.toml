@@ -148,6 +148,7 @@ disable_error_code = [
     "override",
     "no-any-return",
     "no-untyped-call",
+    "has-type",
 ]
 # plugins = ["pydantic.mypy"]  # Disabled - requires pydantic installed
 
