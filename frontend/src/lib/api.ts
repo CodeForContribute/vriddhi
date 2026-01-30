@@ -4,12 +4,9 @@ const getApiBaseUrl = (): string => {
   const url = process.env.NEXT_PUBLIC_API_URL;
   if (url) return url;
 
-  // Only allow fallback in development
-  if (process.env.NODE_ENV === 'development') {
-    return 'http://127.0.0.1:8000/api/v1';
-  }
-
-  throw new Error('NEXT_PUBLIC_API_URL environment variable is required in production');
+  // Fallback URL - used during build and development
+  // In production, NEXT_PUBLIC_API_URL should be set at build time or runtime
+  return 'http://localhost:8000/api/v1';
 };
 
 const API_BASE_URL = getApiBaseUrl();
