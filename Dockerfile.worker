@@ -23,7 +23,7 @@ FROM base as builder
 RUN pip install --upgrade pip hatch
 
 # Copy project files
-COPY pyproject.toml ./
+COPY pyproject.toml README.md ./
 COPY src ./src
 
 # Build wheel
