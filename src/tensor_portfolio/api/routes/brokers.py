@@ -916,3 +916,293 @@ async def cancel_order(
     )
 
     return {"message": f"Order {order_id} cancelled successfully"}
+
+
+# =============================================================================
+# Smallcase Gateway Integration (OAuth-like flow for multiple brokers)
+# =============================================================================
+
+
+@router.get("/smallcase/config")
+async def get_smallcase_config(
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Get Smallcase Gateway SDK configuration.
+
+    Returns config needed to initialize the frontend SDK.
+    """
+    from tensor_portfolio.services.smallcase_gateway import get_smallcase_gateway
+
+    settings = get_settings()
+
+    if not settings.smallcase.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Smallcase Gateway is not configured. Contact support.",
+        )
+
+    gateway = get_smallcase_gateway()
+    config = gateway.get_sdk_config()
+
+    return {
+        "gateway": config["gateway"],
+        "sdk_url": config["sdk_url"],
+        "supported_brokers": config["supported_brokers"],
+        "callback_url": settings.smallcase.callback_url,
+    }
+
+
+@router.post("/smallcase/connect")
+async def create_smallcase_connect_transaction(
+    broker: str | None = None,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Create a transaction for broker connection via Smallcase Gateway.
+
+    Args:
+        broker: Optional specific broker (e.g., 'groww', 'kite', 'upstox')
+
+    Returns:
+        transactionId for frontend SDK triggerTransaction()
+    """
+    from tensor_portfolio.services.smallcase_gateway import (
+        SmallcaseGatewayError,
+        get_smallcase_gateway,
+    )
+
+    settings = get_settings()
+
+    if not settings.smallcase.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Smallcase Gateway is not configured.",
+        )
+
+    gateway = get_smallcase_gateway()
+
+    try:
+        result = await gateway.create_connect_transaction(
+            user_id=str(current_user.id),
+            broker=broker,
+        )
+
+        return {
+            "transaction_id": result["transaction_id"],
+            "expires_at": result["expires_at"].isoformat(),
+        }
+
+    except SmallcaseGatewayError as e:
+        logger.error(
+            "smallcase_connect_failed",
+            user_id=str(current_user.id),
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to create connection: {e.message}",
+        )
+
+
+@router.post("/smallcase/callback")
+async def handle_smallcase_callback(
+    smallcase_auth_token: str = Body(..., embed=True),
+    smallcase_auth_id: str = Body(..., embed=True),
+    broker: str = Body(..., embed=True),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Handle callback from Smallcase Gateway after user connects broker.
+
+    This is called by frontend after triggerTransaction() completes.
+    Stores the auth token for future API calls.
+    """
+    from uuid import UUID as PyUUID
+
+    from tensor_portfolio.utils.encryption import encrypt_value
+
+    user_uuid = PyUUID(current_user.id)
+
+    # Check for existing connection
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == user_uuid,
+            BrokerConnection.broker == broker,
+        )
+    )
+    connection = result.scalar_one_or_none()
+
+    # Encrypt the auth token before storing
+    encrypted_token = encrypt_value(smallcase_auth_token)
+
+    if connection:
+        connection.access_token_encrypted = encrypted_token
+        connection.broker_user_id = smallcase_auth_id
+        connection.is_active = True
+        connection.updated_at = datetime.now()
+    else:
+        connection = BrokerConnection(
+            user_id=user_uuid,
+            broker=broker,
+            broker_user_id=smallcase_auth_id,
+            access_token_encrypted=encrypted_token,
+            is_active=True,
+        )
+        db.add(connection)
+
+    await db.commit()
+    await db.refresh(connection)
+
+    logger.info(
+        "smallcase_broker_connected",
+        user_id=str(current_user.id),
+        broker=broker,
+    )
+
+    return BrokerConnectionResponse(
+        broker_type=broker,
+        is_connected=True,
+        broker_user_id=smallcase_auth_id,
+        connected_at=connection.created_at,
+    )
+
+
+@router.post("/smallcase/holdings-import")
+async def create_holdings_import_transaction(
+    broker: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create a transaction for importing holdings via Smallcase Gateway.
+
+    Requires user to have already connected the broker.
+    """
+    from uuid import UUID as PyUUID
+
+    from tensor_portfolio.services.smallcase_gateway import (
+        SmallcaseGatewayError,
+        get_smallcase_gateway,
+    )
+    from tensor_portfolio.utils.encryption import decrypt_value
+
+    user_uuid = PyUUID(current_user.id)
+
+    # Get user's connection
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == user_uuid,
+            BrokerConnection.broker == broker,
+            BrokerConnection.is_active == True,
+        )
+    )
+    connection = result.scalar_one_or_none()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No active connection for broker: {broker}. Connect first.",
+        )
+
+    # Decrypt auth token
+    auth_token = decrypt_value(connection.access_token_encrypted)
+
+    gateway = get_smallcase_gateway()
+
+    try:
+        result = await gateway.create_holdings_import_transaction(auth_token)
+
+        return {
+            "transaction_id": result["transaction_id"],
+            "expires_at": result["expires_at"].isoformat(),
+        }
+
+    except SmallcaseGatewayError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to create import transaction: {e.message}",
+        )
+
+
+@router.get("/smallcase/{broker}/holdings")
+async def fetch_smallcase_holdings(
+    broker: str,
+    include_mf: bool = False,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Fetch holdings from broker via Smallcase Gateway.
+
+    Args:
+        broker: Broker key (e.g., 'groww', 'kite')
+        include_mf: Include mutual fund holdings
+    """
+    from uuid import UUID as PyUUID
+
+    from tensor_portfolio.services.smallcase_gateway import (
+        SmallcaseGatewayError,
+        get_smallcase_gateway,
+    )
+    from tensor_portfolio.utils.encryption import decrypt_value
+
+    user_uuid = PyUUID(current_user.id)
+
+    # Get user's connection
+    result = await db.execute(
+        select(BrokerConnection).where(
+            BrokerConnection.user_id == user_uuid,
+            BrokerConnection.broker == broker,
+            BrokerConnection.is_active == True,
+        )
+    )
+    connection = result.scalar_one_or_none()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No active connection for broker: {broker}",
+        )
+
+    # Decrypt auth token
+    auth_token = decrypt_value(connection.access_token_encrypted)
+
+    gateway = get_smallcase_gateway()
+
+    try:
+        holdings = await gateway.fetch_holdings(auth_token, include_mf=include_mf)
+
+        return {
+            "broker": broker,
+            "securities": holdings.get("securities", []),
+            "all_securities": holdings.get("allSecurities", []),
+            "total_investment": holdings.get("totalInvestment", 0),
+            "current_value": holdings.get("currentValue", 0),
+            "pnl": holdings.get("pnl", 0),
+            "fetched_at": datetime.now().isoformat(),
+        }
+
+    except SmallcaseGatewayError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch holdings: {e.message}",
+        )
+
+
+@router.get("/smallcase/supported-brokers")
+async def list_supported_brokers():
+    """
+    List all brokers supported by Smallcase Gateway.
+
+    No authentication required.
+    """
+    from tensor_portfolio.services.smallcase_gateway import SmallcaseGateway
+
+    return {
+        "brokers": [
+            {"key": key, "name": name}
+            for key, name in SmallcaseGateway.SUPPORTED_BROKERS.items()
+        ]
+    }

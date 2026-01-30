@@ -200,12 +200,12 @@ export function Header() {
 
         {/* Theme Toggle */}
         <Button variant="ghost" size="icon" onClick={toggleTheme} title={`Theme: ${theme}`}>
-          {theme === 'dark' ? (
+          {theme === 'light' ? (
             <Sun className="h-5 w-5" />
-          ) : theme === 'system' ? (
-            <Monitor className="h-5 w-5" />
-          ) : (
+          ) : theme === 'dark' ? (
             <Moon className="h-5 w-5" />
+          ) : (
+            <Monitor className="h-5 w-5" />
           )}
         </Button>
 

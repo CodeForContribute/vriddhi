@@ -85,6 +85,25 @@ export default function Dashboard() {
     unrealized_ltcg: Number(taxData?.unrealized_ltcg) || 0,
   } : null;
 
+  // Map holdings to expected frontend format
+  const mappedHoldings = (holdings || []).map((h: any) => ({
+    id: h.security_id || h.id,
+    symbol: h.symbol,
+    name: h.name,
+    quantity: parseFloat(h.quantity) || 0,
+    average_price: parseFloat(h.average_cost) || 0,
+    current_price: parseFloat(h.current_price) || 0,
+    invested_value: (parseFloat(h.average_cost) || 0) * (parseFloat(h.quantity) || 0),
+    current_value: parseFloat(h.current_value) || 0,
+    unrealized_pnl: parseFloat(h.unrealized_gain) || 0,
+    unrealized_pnl_percent: parseFloat(h.unrealized_gain_pct) || 0,
+    weight: parseFloat(h.current_weight) || 0,
+    day_change: parseFloat(h.day_change) || 0,
+    day_change_percent: parseFloat(h.day_change_pct) || 0,
+    is_ltcg_eligible: h.is_ltcg ?? (h.holding_days ? h.holding_days > 365 : false),
+    holding_days: h.holding_days || 0,
+  }));
+
   const isPositive = (summaryData?.total_pnl ?? 0) >= 0;
   const isDayPositive = (summaryData?.day_change ?? 0) >= 0;
 
@@ -257,7 +276,7 @@ export default function Dashboard() {
             <CardTitle className="text-base sm:text-lg">Asset Allocation</CardTitle>
           </CardHeader>
           <CardContent className="h-[250px] sm:h-[350px]">
-            <AllocationPieChart data={holdings} />
+            <AllocationPieChart data={mappedHoldings} />
           </CardContent>
         </Card>
       </div>
@@ -268,7 +287,7 @@ export default function Dashboard() {
           <CardTitle>Holdings</CardTitle>
         </CardHeader>
         <CardContent>
-          <HoldingsTable holdings={holdings || []} isLoading={portfolioLoading} />
+          <HoldingsTable holdings={mappedHoldings} isLoading={portfolioLoading} />
         </CardContent>
       </Card>
     </div>

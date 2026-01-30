@@ -278,8 +278,53 @@ export const api = {
 
   // Helper methods for components
   getPortfolio: async (portfolioId: string) => {
-    const response = await axiosInstance.get(`/portfolio/${portfolioId}`);
-    return response.data;
+    // Fetch portfolio, holdings, and summary in parallel
+    const [portfolioRes, holdingsRes, summaryRes] = await Promise.all([
+      axiosInstance.get(`/portfolio/${portfolioId}`),
+      axiosInstance.get(`/portfolio/${portfolioId}/holdings`),
+      axiosInstance.get(`/portfolio/${portfolioId}/summary`),
+    ]);
+
+    const portfolio = portfolioRes.data;
+    const holdings = holdingsRes.data || [];
+    const summaryData = summaryRes.data;
+
+    // Map holdings to expected frontend format
+    const mappedHoldings = holdings.map((h: any) => ({
+      id: h.security_id || h.id,
+      symbol: h.symbol,
+      name: h.name,
+      quantity: parseFloat(h.quantity) || 0,
+      average_price: parseFloat(h.average_cost) || 0,
+      current_price: parseFloat(h.current_price) || 0,
+      invested_value: (parseFloat(h.average_cost) || 0) * (parseFloat(h.quantity) || 0),
+      current_value: parseFloat(h.current_value) || 0,
+      unrealized_pnl: parseFloat(h.unrealized_gain) || 0,
+      unrealized_pnl_percent: parseFloat(h.unrealized_gain_pct) || 0,
+      weight: parseFloat(h.current_weight) || 0,
+      day_change: parseFloat(h.day_change) || 0,
+      day_change_percent: parseFloat(h.day_change_pct) || 0,
+      is_ltcg_eligible: h.is_ltcg ?? (h.holding_days ? h.holding_days > 365 : false),
+      holding_days: h.holding_days || 0,
+    }));
+
+    // Map summary to expected format
+    const summary = {
+      total_invested: parseFloat(summaryData?.total_cost) || 0,
+      current_value: parseFloat(summaryData?.total_value) || 0,
+      total_pnl: parseFloat(summaryData?.total_gain) || 0,
+      total_pnl_percent: parseFloat(summaryData?.total_gain_pct) || 0,
+      day_change: parseFloat(summaryData?.day_change) || 0,
+      day_change_percent: parseFloat(summaryData?.day_change_pct) || 0,
+      realized_pnl_ytd: parseFloat(summaryData?.realized_gain_ytd) || 0,
+      cash_balance: parseFloat(summaryData?.cash_balance) || 0,
+    };
+
+    return {
+      ...portfolio,
+      holdings: mappedHoldings,
+      summary,
+    };
   },
 
   getPortfolioPerformance: async (portfolioId: string, period: string = '1M') => {

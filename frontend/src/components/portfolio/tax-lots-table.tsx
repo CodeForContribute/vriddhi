@@ -17,17 +17,18 @@ interface TaxLotsTableProps {
   lots?: TaxLot[];
 }
 
-const defaultLots: TaxLot[] = [
-  { id: '1', symbol: 'RELIANCE', purchase_date: '2023-01-15', quantity: 25, cost_basis: 60000, current_value: 71875, unrealized_gain: 11875, holding_days: 456 },
-  { id: '2', symbol: 'RELIANCE', purchase_date: '2023-06-20', quantity: 25, cost_basis: 60000, current_value: 71875, unrealized_gain: 11875, holding_days: 300 },
-  { id: '3', symbol: 'TCS', purchase_date: '2023-03-10', quantity: 30, cost_basis: 96000, current_value: 118500, unrealized_gain: 22500, holding_days: 380 },
-  { id: '4', symbol: 'HDFCBANK', purchase_date: '2022-09-05', quantity: 100, cost_basis: 158000, current_value: 172000, unrealized_gain: 14000, holding_days: 520 },
-  { id: '5', symbol: 'INFY', purchase_date: '2024-01-15', quantity: 80, cost_basis: 116000, current_value: 129600, unrealized_gain: 13600, holding_days: 180 },
-  { id: '6', symbol: 'ICICIBANK', purchase_date: '2023-04-20', quantity: 120, cost_basis: 110400, current_value: 130200, unrealized_gain: 19800, holding_days: 400 },
-];
-
 export function TaxLotsTable({ lots }: TaxLotsTableProps) {
-  const data = lots || defaultLots;
+  // Show empty state if no lots provided
+  if (!lots || lots.length === 0) {
+    return (
+      <div className="py-8 text-center text-muted-foreground">
+        <p className="text-sm">No tax lots found.</p>
+        <p className="text-xs mt-1">Add holdings to your portfolio to see tax lot tracking.</p>
+      </div>
+    );
+  }
+
+  const data = lots;
 
   return (
     <div className="overflow-x-auto">

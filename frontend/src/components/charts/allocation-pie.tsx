@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
 const COLORS = [
@@ -13,9 +14,49 @@ const COLORS = [
   'hsl(45, 93%, 47%)',   // Yellow
 ];
 
+// Sector mapping for common Indian stocks
+const SECTOR_MAP: Record<string, string> = {
+  'HDFCBANK': 'Banking',
+  'ICICIBANK': 'Banking',
+  'SBIN': 'Banking',
+  'KOTAKBANK': 'Banking',
+  'AXISBANK': 'Banking',
+  'TCS': 'IT',
+  'INFY': 'IT',
+  'WIPRO': 'IT',
+  'HCLTECH': 'IT',
+  'TECHM': 'IT',
+  'RELIANCE': 'Energy',
+  'ONGC': 'Energy',
+  'BPCL': 'Energy',
+  'IOC': 'Energy',
+  'HINDUNILVR': 'FMCG',
+  'ITC': 'FMCG',
+  'NESTLEIND': 'FMCG',
+  'BRITANNIA': 'FMCG',
+  'SUNPHARMA': 'Pharma',
+  'DRREDDY': 'Pharma',
+  'CIPLA': 'Pharma',
+  'MARUTI': 'Auto',
+  'TATAMOTORS': 'Auto',
+  'M&M': 'Auto',
+  'BAJAJ-AUTO': 'Auto',
+  'BHARTIARTL': 'Telecom',
+  'JIOFI': 'Telecom',
+  'ASIANPAINT': 'Consumer',
+  'TITAN': 'Consumer',
+  'PIDILITIND': 'Consumer',
+};
+
+interface Holding {
+  symbol?: string;
+  current_value?: number;
+  weight?: number;
+  sector?: string;
+}
 
 interface AllocationPieChartProps {
-  data?: Record<string, number>;
+  data?: Record<string, number> | Holding[];
   type?: 'sector' | 'asset';
 }
 
@@ -41,12 +82,38 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
 
 export function AllocationPieChart({ data, type = 'sector' }: AllocationPieChartProps) {
   // Convert data to chart format
-  const chartData = data
-    ? Object.entries(data).map(([name, value]) => ({
-        name,
-        value: Number(value) * 100, // Convert to percentage
-      }))
-    : [];
+  const chartData = useMemo(() => {
+    if (!data) return [];
+
+    // Check if data is a holdings array
+    if (Array.isArray(data)) {
+      // Calculate sector allocation from holdings
+      const sectorTotals: Record<string, number> = {};
+      let totalValue = 0;
+
+      data.forEach((holding: Holding) => {
+        const value = parseFloat(String(holding.current_value)) || 0;
+        const sector = holding.sector || SECTOR_MAP[holding.symbol || ''] || 'Other';
+        sectorTotals[sector] = (sectorTotals[sector] || 0) + value;
+        totalValue += value;
+      });
+
+      if (totalValue === 0) return [];
+
+      return Object.entries(sectorTotals)
+        .map(([name, value]) => ({
+          name,
+          value: (value / totalValue) * 100,
+        }))
+        .sort((a, b) => b.value - a.value);
+    }
+
+    // If data is already Record<string, number>
+    return Object.entries(data).map(([name, value]) => ({
+      name,
+      value: Number(value) * 100, // Convert to percentage
+    }));
+  }, [data]);
 
   if (chartData.length === 0) {
     return (

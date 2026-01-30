@@ -25,19 +25,7 @@ interface FactorExposureChartProps {
   data?: FactorData[];
 }
 
-const defaultData: FactorData[] = [
-  { factor: 'market', factor_name: 'Market', exposure: 1.05, t_statistic: 15.2 },
-  { factor: 'size', factor_name: 'Size', exposure: -0.15, t_statistic: -2.1 },
-  { factor: 'value', factor_name: 'Value', exposure: 0.22, t_statistic: 3.4 },
-  { factor: 'momentum', factor_name: 'Momentum', exposure: 0.35, t_statistic: 4.8 },
-  { factor: 'quality', factor_name: 'Quality', exposure: 0.28, t_statistic: 3.9 },
-  { factor: 'low_vol', factor_name: 'Low Vol', exposure: -0.18, t_statistic: -2.5 },
-  { factor: 'fii', factor_name: 'FII Ownership', exposure: 0.42, t_statistic: 5.1 },
-  { factor: 'promoter', factor_name: 'Promoter', exposure: 0.12, t_statistic: 1.8 },
-  { factor: 'psu', factor_name: 'PSU', exposure: -0.08, t_statistic: -1.2 },
-  { factor: 'liquidity', factor_name: 'Liquidity', exposure: 0.25, t_statistic: 3.2 },
-  { factor: 'export', factor_name: 'Export', exposure: 0.15, t_statistic: 2.1 },
-];
+// No default mock data - show empty state if no real data available
 
 interface CustomTooltipProps {
   active?: boolean;
@@ -107,13 +95,23 @@ export function FactorExposureChart({ portfolioId, data }: FactorExposureChartPr
 
   const chartData = useMemo(() => {
     if (apiData && apiData.length > 0) return apiData;
-    return data || defaultData;
+    return data || [];
   }, [apiData, data]);
 
   if (loading) {
     return (
       <div className="w-full h-full flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  // Show empty state if no data
+  if (chartData.length === 0) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground">
+        <p className="text-sm">No factor exposure data available.</p>
+        <p className="text-xs mt-1">Add holdings and sync prices to see factor analysis.</p>
       </div>
     );
   }

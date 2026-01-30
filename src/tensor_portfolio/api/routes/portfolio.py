@@ -1611,3 +1611,120 @@ async def get_portfolio_tax_lots(
         )
 
     return result
+
+
+# =============================================================================
+# Export All User Data
+# =============================================================================
+
+
+class ExportDataResponse(BaseModel):
+    """Response containing all exported user data."""
+
+    export_date: datetime
+    portfolios: list[dict]
+    holdings: list[dict]
+    transactions: list[dict]
+    settings: dict
+
+
+@router.get("/export", response_model=ExportDataResponse)
+async def export_all_data(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Export all user portfolio data.
+
+    Returns all portfolios, holdings, and transactions for the user.
+    Useful for data portability and backup.
+    """
+    user_id = current_user["user_id"]
+    user_uuid = UUID(user_id)
+
+    # Get all portfolios
+    portfolios_result = await db.execute(
+        select(PortfolioModel).where(PortfolioModel.user_id == user_uuid)
+    )
+    portfolios = portfolios_result.scalars().all()
+
+    portfolios_data = []
+    holdings_data = []
+    transactions_data = []
+
+    for portfolio in portfolios:
+        # Portfolio data
+        portfolios_data.append({
+            "id": str(portfolio.id),
+            "name": portfolio.name,
+            "description": portfolio.description,
+            "risk_tolerance": portfolio.risk_tolerance,
+            "constraints": portfolio.constraints or {},
+            "is_active": portfolio.is_active,
+            "created_at": portfolio.created_at.isoformat(),
+            "updated_at": portfolio.updated_at.isoformat() if portfolio.updated_at else None,
+        })
+
+        # Get holdings for this portfolio
+        holdings_result = await db.execute(
+            select(HoldingModel, SecurityModel)
+            .join(SecurityModel, HoldingModel.security_id == SecurityModel.id)
+            .where(HoldingModel.portfolio_id == portfolio.id)
+        )
+        holdings_with_securities = holdings_result.all()
+
+        for holding, security in holdings_with_securities:
+            holdings_data.append({
+                "portfolio_id": str(portfolio.id),
+                "portfolio_name": portfolio.name,
+                "security_id": str(security.id),
+                "symbol": security.symbol,
+                "security_name": security.name,
+                "isin": security.isin,
+                "quantity": str(holding.quantity),
+                "average_cost": str(holding.average_cost),
+                "total_cost_basis": str(holding.total_cost_basis),
+                "target_weight": str(holding.target_weight) if holding.target_weight else None,
+                "created_at": holding.created_at.isoformat() if hasattr(holding, 'created_at') else None,
+            })
+
+            # Get tax lots (transactions) for this holding
+            lots_result = await db.execute(
+                select(TaxLotModel).where(
+                    TaxLotModel.holding_id == holding.id
+                )
+            )
+            lots = lots_result.scalars().all()
+
+            for lot in lots:
+                transactions_data.append({
+                    "portfolio_id": str(portfolio.id),
+                    "symbol": security.symbol,
+                    "security_name": security.name,
+                    "transaction_type": "BUY",
+                    "quantity": str(lot.quantity),
+                    "purchase_price": str(lot.purchase_price),
+                    "cost_basis": str(lot.cost_basis),
+                    "purchase_date": lot.purchase_date.isoformat() if lot.purchase_date else None,
+                    "is_closed": lot.is_closed,
+                    "sold_quantity": str(lot.sold_quantity) if lot.sold_quantity else "0",
+                })
+
+    logger.info(
+        "data_exported",
+        user_id=user_id,
+        portfolios_count=len(portfolios_data),
+        holdings_count=len(holdings_data),
+        transactions_count=len(transactions_data),
+    )
+
+    return ExportDataResponse(
+        export_date=datetime.utcnow(),
+        portfolios=portfolios_data,
+        holdings=holdings_data,
+        transactions=transactions_data,
+        settings={
+            "export_version": "1.0",
+            "user_id": user_id,
+        },
+    )

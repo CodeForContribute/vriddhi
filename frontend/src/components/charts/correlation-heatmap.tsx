@@ -11,24 +11,7 @@ interface CorrelationHeatmapProps {
   };
 }
 
-const defaultSymbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'HDFC', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK'];
-
-const generateCorrelationMatrix = (size: number = 10) => {
-  const matrix: number[][] = [];
-  for (let i = 0; i < size; i++) {
-    matrix[i] = [];
-    for (let j = 0; j < size; j++) {
-      if (i === j) {
-        matrix[i][j] = 1;
-      } else if (j < i) {
-        matrix[i][j] = matrix[j][i];
-      } else {
-        matrix[i][j] = 0.2 + Math.random() * 0.6;
-      }
-    }
-  }
-  return matrix;
-};
+// No default mock data - show empty state if no real data available
 
 const getColorClass = (value: number) => {
   if (value >= 0.8) return 'bg-red-500';
@@ -72,23 +55,33 @@ export function CorrelationHeatmap({ portfolioId, data }: CorrelationHeatmapProp
     fetchCorrelation();
   }, [portfolioId]);
 
-  // Use API data if available, otherwise use provided data or generate mock
+  // Use API data if available, otherwise use provided data
   const symbols = useMemo(() => {
     if (apiData?.symbols) return apiData.symbols;
     if (data?.symbols) return data.symbols;
-    return defaultSymbols;
+    return [];
   }, [apiData, data]);
 
   const matrix = useMemo(() => {
     if (apiData?.matrix) return apiData.matrix;
     if (data?.matrix) return data.matrix;
-    return generateCorrelationMatrix(symbols.length);
-  }, [apiData, data, symbols.length]);
+    return [];
+  }, [apiData, data]);
 
   if (loading) {
     return (
       <div className="h-full flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  // Show empty state if no data
+  if (symbols.length === 0 || matrix.length === 0) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
+        <p className="text-sm">No correlation data available.</p>
+        <p className="text-xs mt-1">Add at least 2 holdings and sync prices to see correlations.</p>
       </div>
     );
   }

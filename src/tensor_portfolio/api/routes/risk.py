@@ -995,6 +995,102 @@ async def get_correlations(
     )
 
 
+@router.get("/correlation/{portfolio_id}", response_model=CorrelationMatrix)
+async def get_portfolio_correlation(
+    portfolio_id: str,
+    lookback_days: int = Query(default=252, ge=20, le=1260),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Get correlation matrix for portfolio holdings.
+
+    Calculates correlation between all holdings in the portfolio.
+    """
+    user_id = current_user.get("user_id") or current_user.get("sub")
+    portfolio = await verify_portfolio_ownership(portfolio_id, user_id, db)
+
+    # Get portfolio holdings with security info
+    holdings_result = await db.execute(
+        select(Holding, Security)
+        .join(Security, Holding.security_id == Security.id)
+        .where(Holding.portfolio_id == portfolio.id)
+    )
+    holdings = holdings_result.all()
+
+    if len(holdings) < 2:
+        # Need at least 2 securities for correlation
+        symbols = [sec.symbol for _, sec in holdings] if holdings else []
+        matrix = [[Decimal("1")]] if len(symbols) == 1 else []
+        return CorrelationMatrix(
+            symbols=symbols,
+            matrix=matrix,
+            regime=None,
+            as_of_date=date.today(),
+        )
+
+    security_ids = [sec.id for _, sec in holdings]
+    symbol_map = {sec.id: sec.symbol for _, sec in holdings}
+
+    # Fetch price history
+    start_date = date.today() - timedelta(days=lookback_days + 10)
+    prices_result = await db.execute(
+        select(Price)
+        .where(Price.security_id.in_(security_ids))
+        .where(Price.date >= start_date)
+        .order_by(Price.date)
+    )
+    all_prices = prices_result.scalars().all()
+
+    # Build price matrix by date and security
+    price_by_date = {}
+    for p in all_prices:
+        if p.date not in price_by_date:
+            price_by_date[p.date] = {}
+        price_by_date[p.date][p.security_id] = float(p.close)
+
+    # Calculate returns for each security
+    dates = sorted(price_by_date.keys())
+    returns_by_security = {sec_id: [] for sec_id in security_ids}
+
+    for i in range(1, len(dates)):
+        prev_date = dates[i - 1]
+        curr_date = dates[i]
+        for sec_id in security_ids:
+            prev_price = price_by_date[prev_date].get(sec_id)
+            curr_price = price_by_date[curr_date].get(sec_id)
+            if prev_price and curr_price and prev_price > 0:
+                ret = (curr_price - prev_price) / prev_price
+                returns_by_security[sec_id].append(ret)
+            else:
+                returns_by_security[sec_id].append(np.nan)
+
+    # Build returns matrix (securities as columns)
+    ordered_symbols = [symbol_map[sec_id] for sec_id in security_ids]
+    returns_matrix = np.array([returns_by_security[sec_id] for sec_id in security_ids])
+
+    # Calculate correlation matrix
+    if returns_matrix.shape[1] > 10:
+        corr_matrix = np.corrcoef(returns_matrix)
+        corr_matrix = np.nan_to_num(corr_matrix, nan=0.0)
+    else:
+        # Not enough data, return identity matrix
+        corr_matrix = np.eye(len(security_ids))
+
+    # Convert to list of lists with Decimal
+    matrix = [
+        [Decimal(str(round(corr_matrix[i][j], 4))) for j in range(len(security_ids))]
+        for i in range(len(security_ids))
+    ]
+
+    return CorrelationMatrix(
+        symbols=ordered_symbols,
+        matrix=matrix,
+        regime=None,
+        as_of_date=date.today(),
+    )
+
+
 @router.get("/vix")
 async def get_india_vix(
     start_date: date | None = Query(None),

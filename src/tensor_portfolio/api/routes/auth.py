@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import redis.asyncio as redis
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 import bcrypt
 from jose import JWTError, jwt
@@ -259,10 +259,75 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     )
 
 
+def parse_user_agent(user_agent: str | None) -> tuple[str, str]:
+    """
+    Parse User-Agent string to extract device and browser info.
+
+    Returns:
+        Tuple of (device, browser)
+    """
+    if not user_agent:
+        return "Unknown Device", "Unknown Browser"
+
+    # Simple parsing - in production, use a library like user-agents
+    ua_lower = user_agent.lower()
+
+    # Detect device
+    device = "Desktop"
+    if "iphone" in ua_lower:
+        device = "iPhone"
+    elif "ipad" in ua_lower:
+        device = "iPad"
+    elif "android" in ua_lower:
+        if "mobile" in ua_lower:
+            device = "Android Phone"
+        else:
+            device = "Android Tablet"
+    elif "macintosh" in ua_lower or "mac os" in ua_lower:
+        device = "Mac"
+    elif "windows" in ua_lower:
+        device = "Windows PC"
+    elif "linux" in ua_lower:
+        device = "Linux PC"
+
+    # Detect browser
+    browser = "Unknown Browser"
+    if "edg/" in ua_lower or "edge" in ua_lower:
+        browser = "Edge"
+    elif "chrome" in ua_lower and "safari" in ua_lower:
+        # Chrome includes Safari in UA, but Edge includes Edg
+        browser = "Chrome"
+    elif "firefox" in ua_lower:
+        browser = "Firefox"
+    elif "safari" in ua_lower and "chrome" not in ua_lower:
+        browser = "Safari"
+    elif "opera" in ua_lower or "opr/" in ua_lower:
+        browser = "Opera"
+
+    # Try to get version
+    import re
+    if browser == "Chrome":
+        match = re.search(r"chrome/(\d+)", ua_lower)
+        if match:
+            browser = f"Chrome {match.group(1)}"
+    elif browser == "Firefox":
+        match = re.search(r"firefox/(\d+)", ua_lower)
+        if match:
+            browser = f"Firefox {match.group(1)}"
+    elif browser == "Safari":
+        match = re.search(r"version/(\d+)", ua_lower)
+        if match:
+            browser = f"Safari {match.group(1)}"
+
+    return device, browser
+
+
 @router.post("/login", response_model=Token)
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     """
     Login and get access token.
@@ -291,10 +356,43 @@ async def login(
     await db.flush()
 
     # Create tokens
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
-    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+    session_id = str(uuid4())
+    access_token = create_access_token(data={"sub": str(user.id), "email": user.email, "session_id": session_id})
+    refresh_token = create_refresh_token(data={"sub": str(user.id), "session_id": session_id})
 
-    logger.info("user_logged_in", email=user.email, user_id=str(user.id))
+    # Store session info in Redis
+    user_agent = request.headers.get("user-agent", "")
+    device, browser = parse_user_agent(user_agent)
+
+    # Get client IP (handle proxies)
+    client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if not client_ip:
+        client_ip = request.client.host if request.client else "Unknown"
+
+    # Simple location from IP (in production, use a geolocation service)
+    location = "Unknown"
+    if client_ip and client_ip not in ("127.0.0.1", "localhost", "::1"):
+        location = f"IP: {client_ip}"
+
+    session_data = json.dumps({
+        "device": device,
+        "browser": browser,
+        "location": location,
+        "ip": client_ip,
+        "user_agent": user_agent[:200],  # Truncate for storage
+        "last_active": "Now",
+        "created_at": datetime.utcnow().isoformat(),
+        "is_current": True,
+    })
+
+    # Store session with 7-day expiry (matching refresh token)
+    await redis_client.setex(
+        f"session:{user.id}:{session_id}",
+        60 * 60 * 24 * 7,  # 7 days
+        session_data,
+    )
+
+    logger.info("user_logged_in", email=user.email, user_id=str(user.id), session_id=session_id)
 
     return Token(
         access_token=access_token,
@@ -1578,4 +1676,255 @@ async def reset_password(
     return ResetPasswordResponse(
         success=True,
         message="Password has been reset successfully. You can now log in with your new password.",
+    )
+
+
+# =============================================================================
+# Change Password (Authenticated)
+# =============================================================================
+
+
+class ChangePasswordRequest(BaseModel):
+    """Request to change password for authenticated user."""
+
+    current_password: str
+    new_password: str = Field(..., min_length=8)
+
+
+class ChangePasswordResponse(BaseModel):
+    """Response for password change."""
+
+    success: bool
+    message: str
+
+
+@router.post("/change-password", response_model=ChangePasswordResponse)
+async def change_password(
+    request: ChangePasswordRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Change password for the authenticated user.
+
+    Requires the current password for verification.
+    """
+    # Get user from database
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    # Verify current password
+    if not verify_password(request.current_password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    # Hash and update password
+    hashed_password = get_password_hash(request.new_password)
+    user.hashed_password = hashed_password
+    user.updated_at = datetime.utcnow()
+    await db.flush()
+
+    logger.info("password_changed", user_id=str(user.id))
+
+    return ChangePasswordResponse(
+        success=True,
+        message="Password changed successfully.",
+    )
+
+
+# =============================================================================
+# Session Management
+# =============================================================================
+
+
+class SessionInfo(BaseModel):
+    """Information about an active session."""
+
+    id: str
+    device: str
+    browser: str
+    location: str
+    last_active: str = Field(serialization_alias="lastActive")
+    is_current: bool = Field(serialization_alias="isCurrent")
+
+    model_config = {"populate_by_name": True}
+
+
+class SessionListResponse(BaseModel):
+    """Response for listing active sessions."""
+
+    sessions: list[SessionInfo]
+
+
+@router.get("/sessions", response_model=SessionListResponse, response_model_by_alias=True)
+async def list_sessions(
+    current_user: dict = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    List all active sessions for the current user.
+
+    Returns information about all logged-in devices.
+    """
+    user_id = current_user["user_id"]
+
+    # Get sessions from Redis
+    session_keys = await redis_client.keys(f"session:{user_id}:*")
+    sessions = []
+
+    for key in session_keys:
+        session_data = await redis_client.get(key)
+        if session_data:
+            try:
+                data = json.loads(session_data)
+                session_id = key.decode().split(":")[-1] if isinstance(key, bytes) else key.split(":")[-1]
+                sessions.append(
+                    SessionInfo(
+                        id=session_id,
+                        device=data.get("device", "Unknown Device"),
+                        browser=data.get("browser", "Unknown Browser"),
+                        location=data.get("location", "Unknown Location"),
+                        last_active=data.get("last_active", "Unknown"),
+                        is_current=data.get("is_current", False),
+                    )
+                )
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+    # If no sessions in Redis, create a mock current session
+    if not sessions:
+        sessions.append(
+            SessionInfo(
+                id="current",
+                device="Current Device",
+                browser="Current Browser",
+                location="Unknown",
+                last_active="Now",
+                is_current=True,
+            )
+        )
+
+    logger.info("sessions_listed", user_id=user_id, count=len(sessions))
+
+    return SessionListResponse(sessions=sessions)
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_session(
+    session_id: str,
+    current_user: dict = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Revoke a specific session.
+
+    Invalidates the session token, logging out the device.
+    """
+    user_id = current_user["user_id"]
+
+    # Delete session from Redis
+    session_key = f"session:{user_id}:{session_id}"
+    deleted = await redis_client.delete(session_key)
+
+    if deleted:
+        logger.info("session_revoked", user_id=user_id, session_id=session_id)
+        return {"status": "revoked", "session_id": session_id}
+
+    # Session might not exist in Redis but that's okay
+    return {"status": "revoked", "session_id": session_id}
+
+
+@router.post("/sessions/revoke-all")
+async def revoke_all_sessions(
+    current_user: dict = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Revoke all sessions except the current one.
+
+    Logs out from all other devices.
+    """
+    user_id = current_user["user_id"]
+
+    # Get and delete all sessions
+    session_keys = await redis_client.keys(f"session:{user_id}:*")
+    count = 0
+
+    for key in session_keys:
+        # Skip current session if marked
+        session_data = await redis_client.get(key)
+        if session_data:
+            try:
+                data = json.loads(session_data)
+                if not data.get("is_current", False):
+                    await redis_client.delete(key)
+                    count += 1
+            except (json.JSONDecodeError, AttributeError):
+                await redis_client.delete(key)
+                count += 1
+
+    logger.info("all_sessions_revoked", user_id=user_id, count=count)
+
+    return {"status": "revoked", "count": count}
+
+
+# =============================================================================
+# Account Deletion
+# =============================================================================
+
+
+class DeleteAccountResponse(BaseModel):
+    """Response for account deletion."""
+
+    deleted: bool
+    message: str
+
+
+@router.delete("/account", response_model=DeleteAccountResponse)
+async def delete_account(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Permanently delete the user's account and all associated data.
+
+    This action is irreversible.
+    """
+    user_id = current_user["user_id"]
+    user_uuid = UUID(user_id)
+
+    # Get user from database
+    result = await db.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    # Delete all sessions from Redis
+    session_keys = await redis_client.keys(f"session:{user_id}:*")
+    for key in session_keys:
+        await redis_client.delete(key)
+
+    # Delete user and cascade to related data
+    # Note: Ensure foreign keys have ON DELETE CASCADE or delete related data first
+    await db.delete(user)
+    await db.flush()
+
+    logger.info("account_deleted", user_id=user_id, email=user.email)
+
+    return DeleteAccountResponse(
+        deleted=True,
+        message="Your account has been permanently deleted.",
     )

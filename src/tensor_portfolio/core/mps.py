@@ -867,25 +867,16 @@ class MatrixProductState:
         joint = joint / (joint.sum() + 1e-10)
         return joint
 
-    def variance(self, weights: np.ndarray) -> float:
+    def covariance_matrix(self) -> np.ndarray:
         """
-        Compute portfolio variance using tensor contractions.
-
-        Computes Var(w^T r) = w^T Cov(r) w using marginal and two-site marginals.
-
-        Args:
-            weights: Portfolio weights
+        Compute and cache the covariance matrix of returns.
 
         Returns:
-            Portfolio variance (guaranteed non-negative)
+            Covariance matrix of shape (num_assets, num_assets)
         """
-        weights = np.asarray(weights, dtype=self.dtype)
-
-        # Validate inputs
-        if not np.all(np.isfinite(weights)):
-            raise ValueError("Weights contain NaN or Inf values")
-        if len(weights) != self.num_assets:
-            raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
+        # Check if we have a cached covariance matrix
+        if hasattr(self, "_cached_covariance") and self._cached_covariance is not None:
+            return self._cached_covariance
 
         bin_centers = self.discretizer.bin_centers
 
@@ -911,6 +902,34 @@ class MatrixProductState:
                     E_rirj = np.sum(joint * np.outer(bin_centers, bin_centers))
                     cov[i, j] = E_rirj - means[i] * means[j]
                     cov[j, i] = cov[i, j]
+
+        # Cache the result
+        self._cached_covariance = cov
+        logger.debug("covariance_matrix_computed", num_assets=self.num_assets)
+        return cov
+
+    def variance(self, weights: np.ndarray) -> float:
+        """
+        Compute portfolio variance using cached covariance matrix.
+
+        Computes Var(w^T r) = w^T Cov(r) w using cached covariance matrix.
+
+        Args:
+            weights: Portfolio weights
+
+        Returns:
+            Portfolio variance (guaranteed non-negative)
+        """
+        weights = np.asarray(weights, dtype=self.dtype)
+
+        # Validate inputs
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("Weights contain NaN or Inf values")
+        if len(weights) != self.num_assets:
+            raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
+
+        # Get cached covariance matrix (computed once, reused many times)
+        cov = self.covariance_matrix()
 
         # Portfolio variance: w^T Cov w
         variance = float(weights @ cov @ weights)

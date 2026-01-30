@@ -462,7 +462,7 @@ export default function PortfolioPage() {
             </div>
           </CardHeader>
           <CardContent className="h-[250px] sm:h-[350px]">
-            <PerformanceChart period={selectedPeriod} />
+            <PerformanceChart period={selectedPeriod} portfolioId={portfolioId} />
           </CardContent>
         </Card>
 
@@ -471,7 +471,7 @@ export default function PortfolioPage() {
             <CardTitle className="text-base sm:text-lg">Sector Allocation</CardTitle>
           </CardHeader>
           <CardContent className="h-[250px] sm:h-[350px]">
-            <AllocationPieChart type="sector" />
+            <AllocationPieChart data={holdings} type="sector" />
           </CardContent>
         </Card>
       </div>

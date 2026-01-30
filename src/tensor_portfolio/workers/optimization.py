@@ -8,7 +8,7 @@ Celery tasks for:
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -36,6 +36,8 @@ def get_db_session():
     name="tensor_portfolio.workers.optimization.run_optimization",
     max_retries=2,
     default_retry_delay=30,
+    soft_time_limit=1800,  # 30 minutes soft limit for DMRG optimization
+    time_limit=1860,  # 31 minutes hard limit
 )
 def run_optimization(
     self,
@@ -85,13 +87,16 @@ def run_optimization(
 
                 # Fetch historical prices
                 symbols = [h.symbol for h in holdings]
-                prices = await _fetch_prices(db, symbols, lookback_days=252)
+                security_ids = [h.security_id for h in holdings]
+                # Build security_id to symbol mapping
+                security_id_to_symbol = {str(h.security_id): h.symbol for h in holdings}
+                prices = await _fetch_prices(db, security_ids, lookback_days=252)
 
                 await _update_job_status(db, job_id, "running", progress=20)
 
                 # Calculate returns - this will raise InsufficientDataError if data is missing
                 try:
-                    returns = _calculate_returns(prices, symbols)
+                    returns = _calculate_returns(prices, symbols, security_id_to_symbol)
                 except InsufficientDataError as e:
                     logger.error(
                         "insufficient_data_for_optimization",
@@ -313,12 +318,36 @@ async def _update_job_status(
 
             job.status = status
             job.progress = progress
-            if status == "running" and not job.started_at:
-                job.started_at = datetime.now()
+            # Always update started_at when transitioning to running to fix timezone issues
+            if status == "running" and current_status == "pending":
+                job.started_at = datetime.now(tz=timezone.utc)
             if status in ("completed", "failed"):
-                job.completed_at = datetime.now()
+                job.completed_at = datetime.now(tz=timezone.utc)
+                if job.started_at:
+                    # Ensure both datetimes are timezone-aware for subtraction
+                    started = job.started_at if job.started_at.tzinfo else job.started_at.replace(tzinfo=timezone.utc)
+                    job.duration_seconds = Decimal(str(
+                        (job.completed_at - started).total_seconds()
+                    ))
             if result:
                 job.result = json.dumps(result)
+                # Also update individual columns for API compatibility
+                if "optimized_metrics" in result:
+                    metrics = result["optimized_metrics"]
+                    job.expected_return = Decimal(str(metrics.get("expected_return", 0)))
+                    job.expected_volatility = Decimal(str(metrics.get("volatility", 0)))
+                    job.sharpe_ratio = Decimal(str(metrics.get("sharpe_ratio", 0)))
+                    job.cvar_95 = Decimal(str(metrics.get("cvar_95", 0))) if metrics.get("cvar_95") else None
+                if "weights" in result:
+                    job.recommended_weights = result["weights"]
+                if "convergence_info" in result:
+                    conv = result["convergence_info"]
+                    job.convergence_achieved = conv.get("converged", False)
+                    if "sweeps" in conv:
+                        job.num_sweeps = conv["sweeps"]
+                if "tax_impact" in result and result["tax_impact"]:
+                    tax = result["tax_impact"]
+                    job.estimated_tax_cost = Decimal(str(tax.get("total_tax", 0))) if tax.get("total_tax") else None
             if error:
                 job.error = error
 
@@ -380,40 +409,38 @@ async def _fetch_holdings(db: AsyncSession, portfolio_id: str):
 
     # Get unique security IDs and fetch their latest prices
     security_ids = [h.security_id for h in holdings]
-    symbols = [h.security.symbol for h in holdings if h.security]
 
-    # Fetch latest price for each symbol
+    # Fetch latest price for each security_id
     prices_result = await db.execute(
         select(Price)
-        .where(Price.symbol.in_(symbols))
+        .where(Price.security_id.in_(security_ids))
         .order_by(Price.date.desc())
     )
     all_prices = prices_result.scalars().all()
 
-    # Build symbol -> latest price mapping
-    symbol_to_price = {}
+    # Build security_id -> latest price mapping
+    security_to_price = {}
     for price in all_prices:
-        if price.symbol not in symbol_to_price:
-            symbol_to_price[price.symbol] = price.close
+        if price.security_id not in security_to_price:
+            security_to_price[price.security_id] = price.close
 
     # Create wrapped holdings with current prices
     wrapped_holdings = []
     for holding in holdings:
         if holding.security:
-            symbol = holding.security.symbol
-            current_price = symbol_to_price.get(symbol, holding.average_cost)
+            current_price = security_to_price.get(holding.security_id, holding.average_cost)
             wrapped_holdings.append(HoldingWithPrice(holding, current_price))
 
     return wrapped_holdings
 
 
-async def _fetch_prices(db: AsyncSession, symbols: list[str], lookback_days: int = 252):
-    """Fetch historical prices for symbols."""
+async def _fetch_prices(db: AsyncSession, security_ids: list, lookback_days: int = 252):
+    """Fetch historical prices for security IDs."""
     start_date = date.today() - timedelta(days=lookback_days)
     result = await db.execute(
         select(Price)
         .where(
-            Price.symbol.in_(symbols),
+            Price.security_id.in_(security_ids),
             Price.date >= start_date,
         )
         .order_by(Price.date)
@@ -819,13 +846,14 @@ class InsufficientDataError(ValueError):
     pass
 
 
-def _calculate_returns(prices, symbols: list[str]) -> np.ndarray:
+def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict = None) -> np.ndarray:
     """
     Calculate daily returns from prices.
 
     Args:
         prices: List of Price objects
         symbols: List of symbols to include
+        security_id_to_symbol: Mapping from security_id to symbol (for prices without symbol attr)
 
     Returns:
         numpy array of shape (n_days, n_symbols) with daily returns
@@ -838,9 +866,16 @@ def _calculate_returns(prices, symbols: list[str]) -> np.ndarray:
     MIN_TRADING_DAYS = 60  # Minimum days required for meaningful optimization
 
     # Build price DataFrame
-    df = pd.DataFrame(
-        [{"date": p.date, "symbol": p.symbol, "close": float(p.close)} for p in prices]
-    )
+    # Handle both old format (price.symbol) and new format (price.security_id)
+    price_data = []
+    for p in prices:
+        symbol = getattr(p, 'symbol', None)
+        if not symbol and security_id_to_symbol:
+            symbol = security_id_to_symbol.get(str(p.security_id))
+        if symbol:
+            price_data.append({"date": p.date, "symbol": symbol, "close": float(p.close)})
+
+    df = pd.DataFrame(price_data)
 
     if df.empty:
         raise InsufficientDataError(
@@ -931,9 +966,11 @@ async def _run_mps_optimization(
     from tensor_portfolio.core.mps import MatrixProductState
 
     n_assets = len(symbols)
-    bond_dim = mps_params.get("bond_dimension", 32)
-    physical_dim = mps_params.get("physical_dimension", 40)
-    max_sweeps = mps_params.get("max_sweeps", 10)
+    # Reduced defaults for faster computation (original: 32, 40, 10)
+    # Increase these for more accurate results at the cost of longer computation time
+    bond_dim = mps_params.get("bond_dimension", 16)
+    physical_dim = mps_params.get("physical_dimension", 20)
+    max_sweeps = mps_params.get("max_sweeps", 3)
 
     # Build MPS from returns
     mps = MatrixProductState(
@@ -1283,6 +1320,7 @@ def _simulate_backtest(
     end_date: str,
     rebalance_frequency: str,
     transaction_cost_bps: float = 40,  # 40 bps = 0.4% round trip (India)
+    security_id_to_symbol: dict = None,
 ):
     """
     Simulate portfolio backtest with realistic transaction costs.
@@ -1304,6 +1342,7 @@ def _simulate_backtest(
         end_date: Backtest end
         rebalance_frequency: 'daily', 'weekly', 'monthly', 'quarterly'
         transaction_cost_bps: Transaction cost in basis points for full rebalance
+        security_id_to_symbol: Mapping from security_id to symbol
     """
     import pandas as pd
 
@@ -1320,10 +1359,16 @@ def _simulate_backtest(
     }
     rebalance_period = REBALANCE_PERIODS.get(rebalance_frequency, 21)
 
-    # Build price DataFrame
-    df = pd.DataFrame(
-        [{"date": p.date, "symbol": p.symbol, "close": float(p.close)} for p in prices]
-    )
+    # Build price DataFrame - handle both old format (price.symbol) and new format (price.security_id)
+    price_data = []
+    for p in prices:
+        symbol = getattr(p, 'symbol', None)
+        if not symbol and security_id_to_symbol:
+            symbol = security_id_to_symbol.get(str(p.security_id))
+        if symbol:
+            price_data.append({"date": p.date, "symbol": symbol, "close": float(p.close)})
+
+    df = pd.DataFrame(price_data)
 
     if df.empty:
         return {"error": "No price data available"}

@@ -149,7 +149,10 @@ class SyncService:
         Run the actual sync operation.
 
         This is executed as a background task.
+        Creates its own database session since the original request session may be closed.
         """
+        from tensor_portfolio.api.dependencies import get_session_factory
+
         started_at = datetime.utcnow()
         result = SyncResultResponse(
             sync_id=sync_id,
@@ -161,81 +164,98 @@ class SyncService:
             duration_seconds=Decimal("0"),
         )
 
-        try:
-            # Update progress
-            self._update_progress(portfolio_id, 10, "Fetching portfolio holdings")
+        # Create a fresh database session for background task
+        session_factory = get_session_factory()
+        async with session_factory() as db:
+            # Use the fresh session for this background task
+            original_db = self.db
+            self.db = db
 
-            # Get holdings for the portfolio
-            holdings = await self._get_portfolio_holdings(portfolio_id)
+            try:
+                # Update progress
+                self._update_progress(portfolio_id, 10, "Fetching portfolio holdings")
 
-            if not holdings:
-                logger.warning("no_holdings_to_sync", portfolio_id=portfolio_id)
-                self._update_progress(portfolio_id, 100, "No holdings to sync")
+                # Get holdings for the portfolio
+                holdings = await self._get_portfolio_holdings(portfolio_id)
+
+                if not holdings:
+                    logger.warning("no_holdings_to_sync", portfolio_id=portfolio_id)
+                    self._update_progress(portfolio_id, 100, "No holdings to sync")
+                    result.status = SyncStatus.COMPLETED
+                    result.completed_at = datetime.utcnow()
+                    result.duration_seconds = Decimal(
+                        str((result.completed_at - started_at).total_seconds())
+                    )
+                    self._sync_results[sync_id] = result
+                    self._complete_sync(portfolio_id, result)
+                    return
+
+                # Extract unique symbols
+                symbols = list({h["symbol"] for h in holdings})
+
+                # Step 1: Sync prices
+                if sync_type in [SyncType.PRICES, SyncType.FULL]:
+                    self._update_progress(portfolio_id, 20, "Fetching latest prices")
+                    price_results = await self._sync_prices(symbols)
+                    result.price_results = price_results
+                    result.prices_synced = sum(1 for p in price_results if p.status == "success")
+                    result.prices_failed = sum(1 for p in price_results if p.status != "success")
+
+                # Step 2: Calculate valuations
+                if sync_type in [SyncType.VALUATIONS, SyncType.FULL]:
+                    self._update_progress(portfolio_id, 50, "Calculating valuations")
+                    valuations, summary = await self._calculate_valuations(
+                        portfolio_id, holdings, result.price_results
+                    )
+                    result.holding_valuations = valuations
+                    result.valuation_summary = summary
+
+                # Step 3: Sync corporate actions
+                if sync_type in [SyncType.CORPORATE_ACTIONS, SyncType.FULL]:
+                    self._update_progress(portfolio_id, 80, "Syncing corporate actions")
+                    corporate_actions = await self._sync_corporate_actions(symbols)
+                    result.corporate_actions = corporate_actions
+                    result.corporate_actions_found = len(corporate_actions)
+
+                # Complete sync
+                self._update_progress(portfolio_id, 100, "Sync completed")
                 result.status = SyncStatus.COMPLETED
                 result.completed_at = datetime.utcnow()
                 result.duration_seconds = Decimal(
                     str((result.completed_at - started_at).total_seconds())
                 )
-                self._sync_results[sync_id] = result
-                self._complete_sync(portfolio_id, result)
-                return
 
-            # Extract unique symbols
-            symbols = list({h["symbol"] for h in holdings})
-
-            # Step 1: Sync prices
-            if sync_type in [SyncType.PRICES, SyncType.FULL]:
-                self._update_progress(portfolio_id, 20, "Fetching latest prices")
-                price_results = await self._sync_prices(symbols)
-                result.price_results = price_results
-                result.prices_synced = sum(1 for p in price_results if p.status == "success")
-                result.prices_failed = sum(1 for p in price_results if p.status != "success")
-
-            # Step 2: Calculate valuations
-            if sync_type in [SyncType.VALUATIONS, SyncType.FULL]:
-                self._update_progress(portfolio_id, 50, "Calculating valuations")
-                valuations, summary = await self._calculate_valuations(
-                    portfolio_id, holdings, result.price_results
+                logger.info(
+                    "sync_completed",
+                    sync_id=sync_id,
+                    portfolio_id=portfolio_id,
+                    prices_synced=result.prices_synced,
+                    duration_seconds=float(result.duration_seconds),
                 )
-                result.holding_valuations = valuations
-                result.valuation_summary = summary
 
-            # Step 3: Sync corporate actions
-            if sync_type in [SyncType.CORPORATE_ACTIONS, SyncType.FULL]:
-                self._update_progress(portfolio_id, 80, "Syncing corporate actions")
-                corporate_actions = await self._sync_corporate_actions(symbols)
-                result.corporate_actions = corporate_actions
-                result.corporate_actions_found = len(corporate_actions)
+            except Exception as e:
+                logger.error(
+                    "sync_failed",
+                    sync_id=sync_id,
+                    portfolio_id=portfolio_id,
+                    error=str(e),
+                )
+                result.status = SyncStatus.FAILED
+                result.errors.append(str(e))
+                result.completed_at = datetime.utcnow()
+                result.duration_seconds = Decimal(
+                    str((result.completed_at - started_at).total_seconds())
+                )
 
-            # Complete sync
-            self._update_progress(portfolio_id, 100, "Sync completed")
-            result.status = SyncStatus.COMPLETED
-            result.completed_at = datetime.utcnow()
-            result.duration_seconds = Decimal(
-                str((result.completed_at - started_at).total_seconds())
-            )
+            finally:
+                # Restore original db reference
+                self.db = original_db
 
-            logger.info(
-                "sync_completed",
-                sync_id=sync_id,
-                portfolio_id=portfolio_id,
-                prices_synced=result.prices_synced,
-                duration_seconds=float(result.duration_seconds),
-            )
-
-        except Exception as e:
-            logger.error(
-                "sync_failed",
-                sync_id=sync_id,
-                portfolio_id=portfolio_id,
-                error=str(e),
-            )
-            result.status = SyncStatus.FAILED
-            result.errors.append(str(e))
-            result.completed_at = datetime.utcnow()
-            result.duration_seconds = Decimal(
-                str((result.completed_at - started_at).total_seconds())
-            )
+            # Commit any changes
+            try:
+                await db.commit()
+            except Exception:
+                await db.rollback()
 
         self._sync_results[sync_id] = result
         self._complete_sync(portfolio_id, result)
@@ -462,13 +482,33 @@ class SyncService:
         self,
         portfolio_id: str,
         holdings: list[dict],
-        price_results: list[PriceSyncResult],
+        price_results: list[PriceSyncResult] | None,
     ) -> tuple[list[HoldingValuation], PortfolioValuationSummary]:
         """
         Calculate valuations and unrealized gains for all holdings.
         """
-        # Create price lookup
-        price_lookup = {p.symbol: p.current_price for p in price_results}
+        # Create price lookup from sync results
+        price_lookup: dict[str, Decimal] = {}
+        if price_results:
+            price_lookup = {p.symbol: p.current_price for p in price_results if p.status == "success"}
+
+        # If no price results, try to get latest prices from database
+        if not price_lookup and self.db:
+            for holding in holdings:
+                symbol = holding["symbol"]
+                try:
+                    result = await self.db.execute(
+                        select(Price.close)
+                        .join(Security, Price.security_id == Security.id)
+                        .where(Security.symbol == symbol)
+                        .order_by(Price.date.desc())
+                        .limit(1)
+                    )
+                    latest_price = result.scalar_one_or_none()
+                    if latest_price:
+                        price_lookup[symbol] = Decimal(str(latest_price))
+                except Exception as e:
+                    logger.warning("price_fetch_failed", symbol=symbol, error=str(e))
 
         valuations = []
         total_value = Decimal("0")

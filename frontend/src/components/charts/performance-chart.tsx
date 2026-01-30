@@ -129,7 +129,13 @@ export function PerformanceChart({ period = '1Y', data, portfolioId }: Performan
         if (historyResponse.ok) {
           const historyData = await historyResponse.json();
           if (historyData.data && historyData.data.length > 0) {
-            setApiData(historyData.data);
+            // Parse string values to numbers
+            const parsedData = historyData.data.map((point: any) => ({
+              date: point.date,
+              portfolio: parseFloat(point.portfolio) || 100,
+              benchmark: parseFloat(point.benchmark) || 100,
+            }));
+            setApiData(parsedData);
           } else {
             setApiData(null); // Will fall back to mock data
           }

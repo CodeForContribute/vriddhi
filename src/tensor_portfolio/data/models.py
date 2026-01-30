@@ -668,17 +668,30 @@ class MarketRegimeState(Base):
 
     __tablename__ = "market_regime_states"
 
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    date: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True, nullable=False)
     regime: Mapped[MarketRegime] = mapped_column(Enum(MarketRegime), nullable=False)
-    confidence: Mapped[float] = mapped_column(Float, nullable=False)
-    volatility: Mapped[float] = mapped_column(Float, nullable=True)
-    trend_strength: Mapped[float] = mapped_column(Float, nullable=True)
-    features: Mapped[dict] = mapped_column(JSONB, default=dict)
-    model_version: Mapped[str] = mapped_column(String(50), default="v1")
+    regime_probabilities: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    features: Mapped[dict] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
-    __table_args__ = (Index("ix_market_regime_date", "date"),)
+    # Computed properties for backward compatibility
+    @property
+    def confidence(self) -> float:
+        """Get confidence from regime_probabilities."""
+        probs = self.regime_probabilities or {}
+        return probs.get(self.regime.value, 0.5) if self.regime else 0.5
+
+    @property
+    def volatility(self) -> float | None:
+        """Get volatility from features."""
+        features = self.features or {}
+        return features.get('vix')
+
+    @property
+    def trend_strength(self) -> float | None:
+        """Get trend strength from features."""
+        features = self.features or {}
+        return features.get('nifty_return_30d')
 
 
 class FactorExposure(Base):
