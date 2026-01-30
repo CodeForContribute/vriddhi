@@ -381,7 +381,7 @@ class MatrixProductState:
                 idx = indices[s]
                 # Contract: left_env @ tensor[:, idx, :] @ right_env
                 prob = left_envs[s] @ tensor_reshaped[:, idx, :] @ right_envs[s].reshape(-1, 1)
-                prob = float(np.abs(prob[0, 0])) ** 2
+                prob = float(np.abs(prob.item())) ** 2
                 log_likelihood += np.log(prob + 1e-10)
 
             return -log_likelihood / num_samples
