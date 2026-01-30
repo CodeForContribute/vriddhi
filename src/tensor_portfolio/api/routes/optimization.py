@@ -65,6 +65,8 @@ class OptimizationStatusResponse(BaseModel):
     job_id: str
     status: str  # pending, running, completed, failed
     progress: int | None = None  # Progress percentage 0-100
+    error: str | None = None  # Error message if failed
+    error_code: str | None = None  # Error code for client handling (e.g., "NO_HOLDINGS")
 
 
 class RecommendedWeight(BaseModel):
@@ -458,29 +460,45 @@ async def get_optimization_status(
     if job.status == "pending":
         progress = 0
     elif job.status == "running":
-        progress = 50  # In real implementation, track actual progress
+        progress = job.progress if job.progress else 50  # Use actual progress if available
     elif job.status == "completed":
         progress = 100
     elif job.status in ("failed", "cancelled"):
         progress = None
 
+    # Determine error code for client handling
+    error_code = None
+    error_message = job.error
+    if job.error:
+        if "No holdings" in job.error or "no holdings" in job.error.lower():
+            error_code = "NO_HOLDINGS"
+            error_message = "No holdings found in portfolio. Please add holdings before running optimization."
+        elif "Insufficient" in job.error or "insufficient" in job.error.lower():
+            error_code = "INSUFFICIENT_DATA"
+            error_message = "Insufficient market data for optimization. Please ensure your holdings have price history."
+        elif "Portfolio not found" in job.error:
+            error_code = "PORTFOLIO_NOT_FOUND"
+
     return OptimizationStatusResponse(
         job_id=job_id,
         status=job.status,
         progress=progress,
+        error=error_message,
+        error_code=error_code,
     )
 
 
-@router.get("/{job_id}/result", response_model=OptimizationResult)
+@router.get("/{job_id}/result")
 async def get_optimization_result_endpoint(
     job_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Get optimization job results (separate endpoint for mobile clients).
+    Get optimization job results in the format expected by the frontend.
 
-    This is an alias for GET /{job_id} for mobile compatibility.
+    Returns the full result including current_metrics, optimized_metrics,
+    comparison, and weight details for the UI.
     """
     user_id = current_user.get("user_id") or current_user.get("sub")
 
@@ -509,55 +527,76 @@ async def get_optimization_result_endpoint(
             detail="Optimization job not found",
         )
 
-    # Parse result if completed
-    recommended_weights = []
-    expected_return = Decimal("0")
-    expected_volatility = Decimal("0")
-    # Use fields directly from the model
-    expected_return = job.expected_return or Decimal("0")
-    expected_volatility = job.expected_volatility or Decimal("0")
-    sharpe_ratio = job.sharpe_ratio or Decimal("0")
-    cvar_95 = job.cvar_95
-    estimated_tax_cost = job.estimated_tax_cost
-    tax_savings = None
-    bond_dim = job.bond_dimension
-    num_sweeps = job.num_sweeps
-    convergence_achieved = job.convergence_achieved
-    truncation_error = float(job.truncation_error) if job.truncation_error else None
-    duration_seconds = float(job.duration_seconds) if job.duration_seconds else None
+    if job.status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Job status is '{job.status}'. Results available when completed.",
+        )
 
-    # Extract weights from recommended_weights field
-    if job.recommended_weights and job.status == "completed":
-        weights = job.recommended_weights
-        for symbol, weight in weights.items():
-            recommended_weights.append(
-                RecommendedWeight(
-                    symbol=symbol,
-                    security_id="",
-                    current_weight=Decimal("0"),
-                    target_weight=Decimal(str(round(float(weight), 4))),
-                    change=Decimal("0"),
-                )
-            )
+    # Parse the full result from the result JSON field
+    if job.result:
+        import json
 
-    return OptimizationResult(
-        job_id=job_id,
-        status=job.status,
-        portfolio_id=str(job.portfolio_id),
-        expected_return=expected_return,
-        expected_volatility=expected_volatility,
-        sharpe_ratio=sharpe_ratio,
-        cvar_95=cvar_95,
-        estimated_tax_cost=estimated_tax_cost,
-        tax_savings_vs_naive=tax_savings,
-        bond_dimension=bond_dim,
-        num_sweeps=num_sweeps,
-        convergence_achieved=convergence_achieved,
-        truncation_error=truncation_error,
-        recommended_weights=recommended_weights,
-        duration_seconds=duration_seconds,
-        completed_at=job.completed_at,
-    )
+        try:
+            result_data = json.loads(job.result)
+        except json.JSONDecodeError:
+            result_data = {}
+    else:
+        result_data = {}
+
+    # Transform weights to frontend format
+    weights = result_data.get("weights", {})
+    current_metrics = result_data.get("current_metrics", {})
+    optimized_metrics = result_data.get("optimized_metrics", {})
+
+    # Build weights array with trade info
+    weights_list = []
+    total_buy = 0.0
+    total_sell = 0.0
+
+    for symbol, target_weight in weights.items():
+        # Get current weight from current_metrics if available
+        current_weight = 0.0
+        weight_change = target_weight - current_weight
+        trade_direction = "buy" if weight_change > 0 else "sell" if weight_change < 0 else "hold"
+        trade_value = abs(weight_change) * 1000000  # Assume 10L portfolio for estimation
+
+        if trade_direction == "buy":
+            total_buy += trade_value
+        elif trade_direction == "sell":
+            total_sell += trade_value
+
+        weights_list.append({
+            "symbol": symbol,
+            "name": symbol,
+            "current_weight": current_weight,
+            "target_weight": target_weight,
+            "weight_change": weight_change,
+            "trade_direction": trade_direction,
+            "trade_value": trade_value,
+        })
+
+    # Get tax impact if available
+    tax_impact = result_data.get("tax_impact", {})
+
+    return {
+        "job_id": job_id,
+        "status": job.status,
+        "portfolio_id": str(job.portfolio_id),
+        "method": "mps" if job.bond_dimension else "mean_variance",
+        "weights": weights_list,
+        "current_metrics": current_metrics,
+        "optimized_metrics": optimized_metrics,
+        "comparison": result_data.get("comparison", []),
+        "total_buy_value": total_buy,
+        "total_sell_value": total_sell,
+        "estimated_fees": (total_buy + total_sell) * 0.004,  # ~0.4% transaction cost
+        "estimated_tax": tax_impact.get("tax_cost", 0),
+        "tax_aware": result_data.get("tax_aware", False),
+        "regime_info": result_data.get("regime_info"),
+        "convergence_info": result_data.get("convergence_info"),
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
 
 
 @router.post("/backtest", response_model=OptimizationResponse, status_code=status.HTTP_202_ACCEPTED)

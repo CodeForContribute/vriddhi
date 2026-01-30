@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
+import { useUIStore } from '@/lib/store';
 
 // Simple toast utility
 const toast = {
@@ -54,8 +55,8 @@ export default function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
-  // Theme state
-  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('system');
+  // Theme state - use global store for sync with header
+  const { theme, setTheme: setStoreTheme } = useUIStore();
 
   // Notifications state
   const [notifications, setNotifications] = useState({
@@ -102,13 +103,10 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
-  // Load profile and theme on mount
+  // Load profile on mount and apply current theme
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme') as 'light' | 'dark' | 'system' | null;
-    if (savedTheme) {
-      setTheme(savedTheme);
-      applyTheme(savedTheme);
-    }
+    // Apply the theme from store on mount
+    applyTheme(theme);
 
     // Load user profile and notification preferences
     loadProfile();
@@ -169,7 +167,7 @@ export default function SettingsPage() {
   };
 
   const handleThemeChange = (newTheme: 'light' | 'dark' | 'system') => {
-    setTheme(newTheme);
+    setStoreTheme(newTheme);
     applyTheme(newTheme);
     toast.success('Theme Updated', { description: `Theme changed to ${newTheme}` });
   };

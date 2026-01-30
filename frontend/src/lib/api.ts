@@ -158,6 +158,7 @@ export const api = {
   // Brokers
   brokers: {
     list: () => axiosInstance.get('/brokers/'),
+    getSmallcaseConfig: () => axiosInstance.get('/brokers/smallcase/config'),
     connect: (broker: string, redirectUrl?: string) => {
       // Groww uses API-based connection, not OAuth
       if (broker === 'groww') {
@@ -405,6 +406,12 @@ export const api = {
     const response = await axiosInstance.get('/alerts/');
     return response.data;
   },
+
+  // Generic HTTP methods for direct endpoint access
+  get: (url: string, config?: any) => axiosInstance.get(url, config),
+  post: (url: string, data?: any, config?: any) => axiosInstance.post(url, data, config),
+  put: (url: string, data?: any, config?: any) => axiosInstance.put(url, data, config),
+  delete: (url: string, config?: any) => axiosInstance.delete(url, config),
 };
 
 export default api;

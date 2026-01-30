@@ -2,16 +2,20 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { 
-  Play, 
-  Settings2, 
-  TrendingUp, 
-  Shield, 
+import {
+  Play,
+  Settings2,
+  TrendingUp,
+  Shield,
   Zap,
   ChevronRight,
   Loader2,
   Check,
+  AlertCircle,
+  PlusCircle,
+  FolderOpen,
 } from 'lucide-react';
+import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { EfficientFrontierChart } from '@/components/charts/efficient-frontier';
@@ -76,6 +80,7 @@ export default function OptimizePage() {
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   const startOptimization = useMutation({
     mutationFn: async () => {
@@ -83,10 +88,11 @@ export default function OptimizePage() {
       setProgress(0);
       setOptimizationResult(null);
       setError(null);
+      setErrorCode(null);
 
       // Start optimization job
       if (!portfolioId) {
-        throw new Error('No portfolio found. Please create a portfolio first.');
+        throw { message: 'No portfolio found. Please create a portfolio first.', code: 'NO_PORTFOLIO' };
       }
       const job = await api.startOptimization(portfolioId, {
         method: selectedMethod,
@@ -107,24 +113,30 @@ export default function OptimizePage() {
         }
 
         if (status.status === 'completed') {
-          setOptimizationResult(status);
+          // Fetch the full result
+          const result = await api.getOptimizationResult(job.job_id);
+          setOptimizationResult(result);
           setIsOptimizing(false);
-          return status;
+          return result;
         }
 
         if (status.status === 'failed') {
-          throw new Error(status.error || 'Optimization failed');
+          throw {
+            message: status.error || 'Optimization failed',
+            code: status.error_code || 'UNKNOWN'
+          };
         }
 
         await new Promise(resolve => setTimeout(resolve, 1000));
         attempts++;
       }
 
-      throw new Error('Optimization timeout');
+      throw { message: 'Optimization timeout', code: 'TIMEOUT' };
     },
     onError: (err: any) => {
       setIsOptimizing(false);
       setError(err.message || 'Optimization failed. Please try again.');
+      setErrorCode(err.code || null);
     },
   });
 
@@ -148,17 +160,75 @@ export default function OptimizePage() {
 
       {/* Error Display */}
       {error && (
-        <Card className="border-red-200 dark:border-red-800">
-          <CardContent className="py-4">
-            <div className="flex items-center gap-3 text-red-600">
-              <div className="p-2 rounded-full bg-red-100 dark:bg-red-900/30">
-                <Zap className="h-5 w-5" />
+        <Card className={cn(
+          "border-2",
+          errorCode === 'NO_HOLDINGS' || errorCode === 'NO_PORTFOLIO'
+            ? "border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20"
+            : "border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-950/20"
+        )}>
+          <CardContent className="py-5">
+            {errorCode === 'NO_HOLDINGS' ? (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="p-3 rounded-full bg-amber-100 dark:bg-amber-900/30 shrink-0">
+                  <FolderOpen className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div className="flex-1">
+                  <p className="font-semibold text-amber-800 dark:text-amber-200">No Holdings Found</p>
+                  <p className="text-sm text-amber-700/80 dark:text-amber-300/80 mt-1">
+                    Your portfolio doesn't have any holdings yet. Add stocks or mutual funds to run optimization.
+                  </p>
+                </div>
+                <Link href="/portfolio">
+                  <Button variant="default" size="sm" className="bg-amber-600 hover:bg-amber-700 shrink-0">
+                    <PlusCircle className="h-4 w-4 mr-2" />
+                    Add Holdings
+                  </Button>
+                </Link>
               </div>
-              <div>
-                <p className="font-medium">Optimization Failed</p>
-                <p className="text-sm text-muted-foreground">{error}</p>
+            ) : errorCode === 'NO_PORTFOLIO' ? (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="p-3 rounded-full bg-amber-100 dark:bg-amber-900/30 shrink-0">
+                  <FolderOpen className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div className="flex-1">
+                  <p className="font-semibold text-amber-800 dark:text-amber-200">No Portfolio Found</p>
+                  <p className="text-sm text-amber-700/80 dark:text-amber-300/80 mt-1">
+                    Create a portfolio first to start optimizing your investments.
+                  </p>
+                </div>
+                <Link href="/portfolio">
+                  <Button variant="default" size="sm" className="bg-amber-600 hover:bg-amber-700 shrink-0">
+                    <PlusCircle className="h-4 w-4 mr-2" />
+                    Create Portfolio
+                  </Button>
+                </Link>
               </div>
-            </div>
+            ) : errorCode === 'INSUFFICIENT_DATA' ? (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="p-3 rounded-full bg-amber-100 dark:bg-amber-900/30 shrink-0">
+                  <AlertCircle className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div className="flex-1">
+                  <p className="font-semibold text-amber-800 dark:text-amber-200">Insufficient Market Data</p>
+                  <p className="text-sm text-amber-700/80 dark:text-amber-300/80 mt-1">
+                    Some holdings don't have enough price history for optimization. Try syncing your portfolio or check if all symbols are valid.
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => window.location.reload()} className="shrink-0">
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 text-red-600 dark:text-red-400">
+                <div className="p-2 rounded-full bg-red-100 dark:bg-red-900/30">
+                  <Zap className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="font-medium">Optimization Failed</p>
+                  <p className="text-sm text-red-600/80 dark:text-red-400/80">{error}</p>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

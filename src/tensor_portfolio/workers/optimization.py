@@ -15,9 +15,10 @@ import numpy as np
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import selectinload
 
 from tensor_portfolio.config import get_settings
-from tensor_portfolio.data.models import Holding, OptimizationRun, Portfolio, Price, TaxLot
+from tensor_portfolio.data.models import Holding, OptimizationRun, Portfolio, Price, Security, TaxLot
 from tensor_portfolio.workers.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
@@ -347,10 +348,63 @@ async def _fetch_portfolio(db: AsyncSession, portfolio_id: str, user_id: str):
     return result.scalar_one_or_none()
 
 
+class HoldingWithPrice:
+    """Wrapper for Holding with symbol and current_price attributes."""
+
+    def __init__(self, holding: Holding, current_price: Decimal):
+        self._holding = holding
+        self.current_price = current_price
+        self.symbol = holding.security.symbol if holding.security else None
+        self.quantity = holding.quantity
+        self.average_cost = holding.average_cost
+        self.security_id = holding.security_id
+        self.portfolio_id = holding.portfolio_id
+        self.id = holding.id
+
+    def __getattr__(self, name):
+        return getattr(self._holding, name)
+
+
 async def _fetch_holdings(db: AsyncSession, portfolio_id: str):
-    """Fetch holdings for portfolio."""
-    result = await db.execute(select(Holding).where(Holding.portfolio_id == portfolio_id))
-    return result.scalars().all()
+    """Fetch holdings for portfolio with security relationship and current prices."""
+    # Fetch holdings with security eagerly loaded
+    result = await db.execute(
+        select(Holding)
+        .where(Holding.portfolio_id == portfolio_id)
+        .options(selectinload(Holding.security))
+    )
+    holdings = result.scalars().all()
+
+    if not holdings:
+        return []
+
+    # Get unique security IDs and fetch their latest prices
+    security_ids = [h.security_id for h in holdings]
+    symbols = [h.security.symbol for h in holdings if h.security]
+
+    # Fetch latest price for each symbol
+    prices_result = await db.execute(
+        select(Price)
+        .where(Price.symbol.in_(symbols))
+        .order_by(Price.date.desc())
+    )
+    all_prices = prices_result.scalars().all()
+
+    # Build symbol -> latest price mapping
+    symbol_to_price = {}
+    for price in all_prices:
+        if price.symbol not in symbol_to_price:
+            symbol_to_price[price.symbol] = price.close
+
+    # Create wrapped holdings with current prices
+    wrapped_holdings = []
+    for holding in holdings:
+        if holding.security:
+            symbol = holding.security.symbol
+            current_price = symbol_to_price.get(symbol, holding.average_cost)
+            wrapped_holdings.append(HoldingWithPrice(holding, current_price))
+
+    return wrapped_holdings
 
 
 async def _fetch_prices(db: AsyncSession, symbols: list[str], lookback_days: int = 252):

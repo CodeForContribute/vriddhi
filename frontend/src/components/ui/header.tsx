@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock, Activity, Zap, HelpCircle } from 'lucide-react';
+import { Bell, Search, User, Moon, Sun, Monitor, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock, Activity, Zap, HelpCircle } from 'lucide-react';
 import { Button } from './button';
 import { useUIStore } from '@/lib/store';
 import { SyncPanel } from '@/components/portfolio/sync-panel';
@@ -105,9 +105,19 @@ export function Header() {
   }, []);
 
   const toggleTheme = () => {
-    setTheme(theme === 'dark' ? 'light' : 'dark');
+    // Cycle through: light -> dark -> system -> light
+    const nextTheme = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light';
+    setTheme(nextTheme);
+
+    // Apply theme to document
     if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('dark');
+      const root = document.documentElement;
+      if (nextTheme === 'system') {
+        const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('dark', systemDark);
+      } else {
+        root.classList.toggle('dark', nextTheme === 'dark');
+      }
     }
   };
 
@@ -189,9 +199,11 @@ export function Header() {
         </div>
 
         {/* Theme Toggle */}
-        <Button variant="ghost" size="icon" onClick={toggleTheme}>
+        <Button variant="ghost" size="icon" onClick={toggleTheme} title={`Theme: ${theme}`}>
           {theme === 'dark' ? (
             <Sun className="h-5 w-5" />
+          ) : theme === 'system' ? (
+            <Monitor className="h-5 w-5" />
           ) : (
             <Moon className="h-5 w-5" />
           )}
