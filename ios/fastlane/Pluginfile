@@ -1,5 +1,0 @@
-# Tensor Portfolio iOS Fastlane Plugins
-# https://docs.fastlane.tools/plugins/available-plugins/
-
-# Firebase App Distribution for internal testing
-gem 'fastlane-plugin-firebase_app_distribution'
