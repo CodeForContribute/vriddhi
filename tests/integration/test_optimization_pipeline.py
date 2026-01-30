@@ -106,7 +106,7 @@ class TestMPSFitting:
         mps.fit(historical_returns)
 
         # Check normalization (norm should be close to 1)
-        norm = mps.compute_norm()
+        norm = mps._compute_norm()
         assert np.isclose(norm, 1.0, atol=1e-4)
 
 
