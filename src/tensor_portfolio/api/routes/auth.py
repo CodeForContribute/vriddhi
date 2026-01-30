@@ -2,9 +2,11 @@
 Authentication routes.
 
 Handles user registration, login, token refresh, and broker OAuth.
+Includes email verification and password reset flows.
 """
 
 import json
+import secrets
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -12,8 +14,8 @@ import redis.asyncio as redis
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+import bcrypt
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,9 +27,6 @@ from tensor_portfolio.utils.encryption import decrypt_value, encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
-
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # OAuth2 scheme
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
@@ -98,12 +97,14 @@ class BrokerConnectResponse(BaseModel):
 # Helper functions
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash."""
-    return pwd_context.verify(plain_password, hashed_password)
+    password_bytes = plain_password.encode("utf-8")[:72]
+    return bcrypt.checkpw(password_bytes, hashed_password.encode("utf-8"))
 
 
 def get_password_hash(password: str) -> str:
     """Hash a password."""
-    return pwd_context.hash(password)
+    password_bytes = password.encode("utf-8")[:72]
+    return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -1124,4 +1125,457 @@ async def google_token_exchange(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=settings.jwt.access_token_expire_minutes * 60,
+    )
+
+
+# =============================================================================
+# Email Verification Endpoints
+# =============================================================================
+
+
+def generate_secure_token(length: int = 48) -> str:
+    """Generate a secure random token for email verification or password reset."""
+    return secrets.token_urlsafe(length)
+
+
+async def send_verification_email(email: str, token: str, user_name: str) -> bool:
+    """Send verification email to user."""
+    if not settings.email.is_configured:
+        logger.warning("email_not_configured", message="Skipping email send")
+        return False
+
+    verification_url = f"{settings.base_url}/auth/verify-email/{token}"
+
+    subject = "Verify your email address - Vriddhi"
+    html_content = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>Verify Your Email</title>
+    </head>
+    <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="text-align: center; margin-bottom: 30px;">
+            <h1 style="color: #1a73e8;">Vriddhi</h1>
+            <p style="color: #666;">AI-Powered Portfolio Optimization</p>
+        </div>
+
+        <div style="background: #f8f9fa; border-radius: 8px; padding: 30px; margin-bottom: 20px;">
+            <h2 style="margin-top: 0;">Welcome, {user_name}!</h2>
+            <p>Thank you for registering with Vriddhi. Please verify your email address to complete your registration.</p>
+
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{verification_url}"
+                   style="background-color: #1a73e8; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                    Verify Email Address
+                </a>
+            </div>
+
+            <p style="color: #666; font-size: 14px;">
+                Or copy and paste this link into your browser:<br>
+                <a href="{verification_url}" style="color: #1a73e8; word-break: break-all;">{verification_url}</a>
+            </p>
+
+            <p style="color: #666; font-size: 14px;">
+                This link will expire in {settings.email.verification_token_expiry_hours} hours.
+            </p>
+        </div>
+
+        <div style="text-align: center; color: #888; font-size: 12px;">
+            <p>If you didn't create an account with Vriddhi, please ignore this email.</p>
+            <p>&copy; 2024 Vriddhi. All rights reserved.</p>
+        </div>
+    </body>
+    </html>
+    """
+
+    try:
+        if settings.email.provider == "sendgrid":
+            import httpx
+
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={
+                        "Authorization": f"Bearer {settings.email.sendgrid_api_key.get_secret_value()}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "personalizations": [{"to": [{"email": email}]}],
+                        "from": {"email": settings.email.from_email, "name": settings.email.from_name},
+                        "subject": subject,
+                        "content": [{"type": "text/html", "value": html_content}],
+                    },
+                )
+                return response.status_code in [200, 202]
+
+        elif settings.email.provider == "smtp":
+            import aiosmtplib
+            from email.mime.text import MIMEText
+            from email.mime.multipart import MIMEMultipart
+
+            message = MIMEMultipart("alternative")
+            message["Subject"] = subject
+            message["From"] = f"{settings.email.from_name} <{settings.email.from_email}>"
+            message["To"] = email
+            message.attach(MIMEText(html_content, "html"))
+
+            await aiosmtplib.send(
+                message,
+                hostname=settings.email.smtp_host,
+                port=settings.email.smtp_port,
+                username=settings.email.smtp_username,
+                password=settings.email.smtp_password.get_secret_value(),
+                use_tls=settings.email.smtp_use_tls,
+            )
+            return True
+
+        return False
+
+    except Exception as e:
+        logger.error("send_verification_email_failed", email=email, error=str(e))
+        return False
+
+
+async def send_password_reset_email(email: str, token: str, user_name: str) -> bool:
+    """Send password reset email to user."""
+    if not settings.email.is_configured:
+        logger.warning("email_not_configured", message="Skipping email send")
+        return False
+
+    reset_url = f"{settings.base_url}/auth/reset-password?token={token}"
+    # Also support frontend URL
+    frontend_url = settings.security.allowed_origins[0] if settings.security.allowed_origins else settings.base_url
+    frontend_reset_url = f"{frontend_url}/reset-password?token={token}"
+
+    subject = "Reset your password - Vriddhi"
+    html_content = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>Reset Your Password</title>
+    </head>
+    <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="text-align: center; margin-bottom: 30px;">
+            <h1 style="color: #1a73e8;">Vriddhi</h1>
+            <p style="color: #666;">AI-Powered Portfolio Optimization</p>
+        </div>
+
+        <div style="background: #f8f9fa; border-radius: 8px; padding: 30px; margin-bottom: 20px;">
+            <h2 style="margin-top: 0;">Password Reset Request</h2>
+            <p>Hi {user_name},</p>
+            <p>We received a request to reset your password. Click the button below to create a new password.</p>
+
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{frontend_reset_url}"
+                   style="background-color: #1a73e8; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                    Reset Password
+                </a>
+            </div>
+
+            <p style="color: #666; font-size: 14px;">
+                Or copy and paste this link into your browser:<br>
+                <a href="{frontend_reset_url}" style="color: #1a73e8; word-break: break-all;">{frontend_reset_url}</a>
+            </p>
+
+            <p style="color: #666; font-size: 14px;">
+                This link will expire in {settings.email.password_reset_token_expiry_hours} hour(s).
+            </p>
+        </div>
+
+        <div style="background: #fff3cd; border-radius: 8px; padding: 15px; margin-bottom: 20px;">
+            <p style="margin: 0; color: #856404; font-size: 14px;">
+                <strong>Security Notice:</strong> If you didn't request a password reset, please ignore this email or contact support if you have concerns about your account security.
+            </p>
+        </div>
+
+        <div style="text-align: center; color: #888; font-size: 12px;">
+            <p>&copy; 2024 Vriddhi. All rights reserved.</p>
+        </div>
+    </body>
+    </html>
+    """
+
+    try:
+        if settings.email.provider == "sendgrid":
+            import httpx
+
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={
+                        "Authorization": f"Bearer {settings.email.sendgrid_api_key.get_secret_value()}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "personalizations": [{"to": [{"email": email}]}],
+                        "from": {"email": settings.email.from_email, "name": settings.email.from_name},
+                        "subject": subject,
+                        "content": [{"type": "text/html", "value": html_content}],
+                    },
+                )
+                return response.status_code in [200, 202]
+
+        elif settings.email.provider == "smtp":
+            import aiosmtplib
+            from email.mime.text import MIMEText
+            from email.mime.multipart import MIMEMultipart
+
+            message = MIMEMultipart("alternative")
+            message["Subject"] = subject
+            message["From"] = f"{settings.email.from_name} <{settings.email.from_email}>"
+            message["To"] = email
+            message.attach(MIMEText(html_content, "html"))
+
+            await aiosmtplib.send(
+                message,
+                hostname=settings.email.smtp_host,
+                port=settings.email.smtp_port,
+                username=settings.email.smtp_username,
+                password=settings.email.smtp_password.get_secret_value(),
+                use_tls=settings.email.smtp_use_tls,
+            )
+            return True
+
+        return False
+
+    except Exception as e:
+        logger.error("send_password_reset_email_failed", email=email, error=str(e))
+        return False
+
+
+class SendVerificationEmailRequest(BaseModel):
+    """Request to send verification email."""
+
+    email: EmailStr | None = None  # Optional - uses current user's email if not provided
+
+
+class SendVerificationEmailResponse(BaseModel):
+    """Response for send verification email."""
+
+    message: str
+    email_sent: bool
+
+
+class VerifyEmailResponse(BaseModel):
+    """Response for email verification."""
+
+    verified: bool
+    message: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Request for forgot password."""
+
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    """Response for forgot password."""
+
+    message: str
+    email_sent: bool
+
+
+class ResetPasswordRequest(BaseModel):
+    """Request to reset password with token."""
+
+    token: str
+    new_password: str = Field(..., min_length=8)
+
+
+class ResetPasswordResponse(BaseModel):
+    """Response for password reset."""
+
+    success: bool
+    message: str
+
+
+@router.post("/verify-email/send", response_model=SendVerificationEmailResponse)
+async def send_verification_email_endpoint(
+    request: SendVerificationEmailRequest | None = None,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Send verification email to the current user.
+
+    Generates a secure token and sends an email with verification link.
+    """
+    # Get user from database
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    if user.is_verified:
+        return SendVerificationEmailResponse(
+            message="Email is already verified",
+            email_sent=False,
+        )
+
+    # Generate verification token
+    token = generate_secure_token()
+    expiry = datetime.utcnow() + timedelta(hours=settings.email.verification_token_expiry_hours)
+
+    # Update user with token
+    user.email_verification_token = token
+    user.email_verification_expires = expiry
+    await db.flush()
+
+    # Send verification email
+    email_sent = await send_verification_email(user.email, token, user.full_name)
+
+    logger.info(
+        "verification_email_requested",
+        user_id=str(user.id),
+        email=user.email,
+        email_sent=email_sent,
+    )
+
+    return SendVerificationEmailResponse(
+        message="Verification email sent. Please check your inbox." if email_sent else "Email service not configured. Please contact support.",
+        email_sent=email_sent,
+    )
+
+
+@router.get("/verify-email/{token}", response_model=VerifyEmailResponse)
+async def verify_email(
+    token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Verify email using the token from the verification email.
+
+    This endpoint can be called without authentication.
+    """
+    # Find user with this token
+    result = await db.execute(
+        select(User).where(User.email_verification_token == token)
+    )
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification token",
+        )
+
+    # Check if token has expired
+    if user.email_verification_expires and user.email_verification_expires < datetime.utcnow():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification token has expired. Please request a new one.",
+        )
+
+    # Verify the user
+    user.is_verified = True
+    user.email_verification_token = None
+    user.email_verification_expires = None
+    await db.flush()
+
+    logger.info("email_verified", user_id=str(user.id), email=user.email)
+
+    return VerifyEmailResponse(
+        verified=True,
+        message="Email verified successfully. You can now log in.",
+    )
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Request a password reset email.
+
+    Sends a password reset link to the user's email if it exists.
+    For security, always returns success even if email doesn't exist.
+    """
+    # Find user by email
+    result = await db.execute(select(User).where(User.email == request.email))
+    user = result.scalar_one_or_none()
+
+    # Always return success for security (don't reveal if email exists)
+    success_message = "If an account exists with this email, a password reset link has been sent."
+
+    if not user:
+        logger.info("forgot_password_unknown_email", email=request.email)
+        return ForgotPasswordResponse(message=success_message, email_sent=False)
+
+    # Don't allow password reset for OAuth-only users
+    if not user.hashed_password:
+        logger.info("forgot_password_oauth_user", email=request.email)
+        return ForgotPasswordResponse(message=success_message, email_sent=False)
+
+    # Generate reset token
+    token = generate_secure_token()
+    expiry = datetime.utcnow() + timedelta(hours=settings.email.password_reset_token_expiry_hours)
+
+    # Update user with token
+    user.password_reset_token = token
+    user.password_reset_expires = expiry
+    await db.flush()
+
+    # Send reset email
+    email_sent = await send_password_reset_email(user.email, token, user.full_name)
+
+    logger.info(
+        "password_reset_requested",
+        user_id=str(user.id),
+        email=user.email,
+        email_sent=email_sent,
+    )
+
+    return ForgotPasswordResponse(message=success_message, email_sent=email_sent)
+
+
+@router.post("/reset-password", response_model=ResetPasswordResponse)
+async def reset_password(
+    request: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Reset password using the token from the reset email.
+
+    Validates the token and updates the user's password.
+    """
+    # Find user with this token
+    result = await db.execute(
+        select(User).where(User.password_reset_token == request.token)
+    )
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token",
+        )
+
+    # Check if token has expired
+    if user.password_reset_expires and user.password_reset_expires < datetime.utcnow():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset token has expired. Please request a new one.",
+        )
+
+    # Hash and update password
+    hashed_password = get_password_hash(request.new_password)
+    user.hashed_password = hashed_password
+    user.password_reset_token = None
+    user.password_reset_expires = None
+    user.updated_at = datetime.utcnow()
+    await db.flush()
+
+    logger.info("password_reset_completed", user_id=str(user.id), email=user.email)
+
+    return ResetPasswordResponse(
+        success=True,
+        message="Password has been reset successfully. You can now log in with your new password.",
     )

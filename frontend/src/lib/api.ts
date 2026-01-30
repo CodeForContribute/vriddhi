@@ -102,6 +102,8 @@ export const api = {
     deleteHolding: (portfolioId: string, holdingId: string) =>
       axiosInstance.delete(`/portfolio/${portfolioId}/holdings/${holdingId}`),
     getSummary: (id: string) => axiosInstance.get(`/portfolio/${id}/summary`),
+    getHistory: (id: string, period: string = '1Y') =>
+      axiosInstance.get(`/portfolio/${id}/history`, { params: { period } }),
   },
 
   // Tax
@@ -390,7 +392,12 @@ export const api = {
   },
 
   getOptimizationStatus: async (jobId: string) => {
-    const response = await axiosInstance.get(`/optimize/${jobId}`);
+    const response = await axiosInstance.get(`/optimize/${jobId}/status`);
+    return response.data;
+  },
+
+  getOptimizationResult: async (jobId: string) => {
+    const response = await axiosInstance.get(`/optimize/${jobId}/result`);
     return response.data;
   },
 

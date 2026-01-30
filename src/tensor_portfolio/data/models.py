@@ -174,6 +174,14 @@ class User(Base):
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # Email verification tokens
+    email_verification_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    email_verification_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Password reset tokens
+    password_reset_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    password_reset_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     # Relationships
     portfolios: Mapped[list["Portfolio"]] = relationship(
         "Portfolio", back_populates="user", cascade="all, delete-orphan"
@@ -491,7 +499,10 @@ class OptimizationRun(Base):
     cvar_95: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True)
     estimated_tax_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     recommended_weights: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    result: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string with full result
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

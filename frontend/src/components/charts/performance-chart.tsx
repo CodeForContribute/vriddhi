@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState, useMemo } from 'react';
 import {
   AreaChart,
   Area,
@@ -11,17 +12,25 @@ import {
   ReferenceLine,
 } from 'recharts';
 import { formatDate, formatPercent, cn } from '@/lib/utils';
+import { api } from '@/lib/api';
 
 interface PerformanceChartProps {
   period?: string;
   data?: any[];
+  portfolioId?: string;
 }
 
-const generateData = (period: string) => {
+interface HistoryPoint {
+  date: string;
+  portfolio: number;
+  benchmark: number;
+}
+
+const generateMockData = (period: string) => {
   const data = [];
   let portfolioValue = 100;
   let benchmarkValue = 100;
-  
+
   const daysMap: Record<string, number> = {
     '1M': 22,
     '3M': 66,
@@ -39,10 +48,10 @@ const generateData = (period: string) => {
   for (let i = 0; i <= days; i++) {
     const date = new Date(startDate);
     date.setDate(date.getDate() + i);
-    
+
     portfolioValue *= 1 + (Math.random() - 0.48) * 0.015;
     benchmarkValue *= 1 + (Math.random() - 0.49) * 0.012;
-    
+
     data.push({
       date: date.toISOString().split('T')[0],
       portfolio: portfolioValue,
@@ -95,8 +104,63 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
   return null;
 };
 
-export function PerformanceChart({ period = '1Y', data }: PerformanceChartProps) {
-  const chartData = data || generateData(period);
+export function PerformanceChart({ period = '1Y', data, portfolioId }: PerformanceChartProps) {
+  const [apiData, setApiData] = useState<HistoryPoint[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!portfolioId) return;
+
+    const fetchHistory = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await api.portfolios.get(portfolioId);
+        // Try to fetch real history data
+        const historyResponse = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}/portfolio/${portfolioId}/history?period=${period}`,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem('access_token')}`,
+            },
+          }
+        );
+        if (historyResponse.ok) {
+          const historyData = await historyResponse.json();
+          if (historyData.data && historyData.data.length > 0) {
+            setApiData(historyData.data);
+          } else {
+            setApiData(null); // Will fall back to mock data
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch portfolio history:', err);
+        setError('Failed to load data');
+        setApiData(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchHistory();
+  }, [portfolioId, period]);
+
+  // Use API data if available, otherwise fall back to provided data or mock
+  const chartData = useMemo(() => {
+    if (apiData && apiData.length > 0) {
+      return apiData;
+    }
+    return data || generateMockData(period);
+  }, [apiData, data, period]);
+
+  if (loading) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
 
   return (
     <ResponsiveContainer width="100%" height="100%">

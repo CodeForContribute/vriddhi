@@ -65,14 +65,18 @@ class HoldingValuation(BaseModel):
 class CorporateActionSync(BaseModel):
     """Synced corporate action data."""
 
-    action_id: str
-    security_id: str
+    action_id: str | None = None
+    security_id: str | None = None
     symbol: str
-    action_type: str  # dividend, split, bonus
-    ex_date: datetime
+    action_type: str  # dividend, split, bonus, rights, buyback, merger, demerger
+    ex_date: datetime | None = None
     record_date: datetime | None = None
+    ratio: str | None = None  # For splits/bonuses (e.g., "5:1", "1:2")
+    amount: Decimal | None = None  # For dividends
+    description: str | None = None
     details: dict = Field(default_factory=dict)
     is_new: bool = False
+    is_processed: bool = False
 
 
 class PortfolioValuationSummary(BaseModel):

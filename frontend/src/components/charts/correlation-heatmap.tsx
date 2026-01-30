@@ -1,15 +1,23 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 
-const symbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'HDFC', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK'];
+interface CorrelationHeatmapProps {
+  portfolioId?: string;
+  data?: {
+    symbols: string[];
+    matrix: number[][];
+  };
+}
 
-const generateCorrelationMatrix = () => {
+const defaultSymbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'HDFC', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK'];
+
+const generateCorrelationMatrix = (size: number = 10) => {
   const matrix: number[][] = [];
-  for (let i = 0; i < symbols.length; i++) {
+  for (let i = 0; i < size; i++) {
     matrix[i] = [];
-    for (let j = 0; j < symbols.length; j++) {
+    for (let j = 0; j < size; j++) {
       if (i === j) {
         matrix[i][j] = 1;
       } else if (j < i) {
@@ -30,8 +38,60 @@ const getColorClass = (value: number) => {
   return 'bg-green-500';
 };
 
-export function CorrelationHeatmap() {
-  const matrix = useMemo(() => generateCorrelationMatrix(), []);
+export function CorrelationHeatmap({ portfolioId, data }: CorrelationHeatmapProps) {
+  const [apiData, setApiData] = useState<{ symbols: string[]; matrix: number[][] } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!portfolioId) return;
+
+    const fetchCorrelation = async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}/risk/correlation/${portfolioId}`,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem('access_token')}`,
+            },
+          }
+        );
+        if (response.ok) {
+          const correlationData = await response.json();
+          if (correlationData.symbols && correlationData.matrix) {
+            setApiData(correlationData);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch correlation data:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchCorrelation();
+  }, [portfolioId]);
+
+  // Use API data if available, otherwise use provided data or generate mock
+  const symbols = useMemo(() => {
+    if (apiData?.symbols) return apiData.symbols;
+    if (data?.symbols) return data.symbols;
+    return defaultSymbols;
+  }, [apiData, data]);
+
+  const matrix = useMemo(() => {
+    if (apiData?.matrix) return apiData.matrix;
+    if (data?.matrix) return data.matrix;
+    return generateCorrelationMatrix(symbols.length);
+  }, [apiData, data, symbols.length]);
+
+  if (loading) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col">

@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState, useMemo } from 'react';
 import {
   BarChart,
   Bar,
@@ -12,16 +13,19 @@ import {
   Cell,
 } from 'recharts';
 
-interface FactorExposureChartProps {
-  data?: Array<{
-    factor: string;
-    factor_name: string;
-    exposure: number;
-    t_statistic: number;
-  }>;
+interface FactorData {
+  factor: string;
+  factor_name: string;
+  exposure: number;
+  t_statistic: number;
 }
 
-const defaultData = [
+interface FactorExposureChartProps {
+  portfolioId?: string;
+  data?: FactorData[];
+}
+
+const defaultData: FactorData[] = [
   { factor: 'market', factor_name: 'Market', exposure: 1.05, t_statistic: 15.2 },
   { factor: 'size', factor_name: 'Size', exposure: -0.15, t_statistic: -2.1 },
   { factor: 'value', factor_name: 'Value', exposure: 0.22, t_statistic: 3.4 },
@@ -60,8 +64,59 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
   return null;
 };
 
-export function FactorExposureChart({ data }: FactorExposureChartProps) {
-  const chartData = data || defaultData;
+export function FactorExposureChart({ portfolioId, data }: FactorExposureChartProps) {
+  const [apiData, setApiData] = useState<FactorData[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!portfolioId) return;
+
+    const fetchFactors = async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}/risk/factors/${portfolioId}`,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem('access_token')}`,
+            },
+          }
+        );
+        if (response.ok) {
+          const factorData = await response.json();
+          if (factorData.exposures && Array.isArray(factorData.exposures)) {
+            // Transform API response to chart format
+            const transformedData = factorData.exposures.map((exp: any) => ({
+              factor: exp.factor || exp.name,
+              factor_name: exp.factor_name || exp.name,
+              exposure: exp.exposure || exp.beta || 0,
+              t_statistic: exp.t_statistic || exp.t_stat || 0,
+            }));
+            setApiData(transformedData);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch factor exposures:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchFactors();
+  }, [portfolioId]);
+
+  const chartData = useMemo(() => {
+    if (apiData && apiData.length > 0) return apiData;
+    return data || defaultData;
+  }, [apiData, data]);
+
+  if (loading) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
 
   return (
     <ResponsiveContainer width="100%" height="100%">

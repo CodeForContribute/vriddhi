@@ -350,6 +350,13 @@ class EmailSettings(BaseSettings):
     otp_expiry_seconds: int = 300
     otp_max_attempts: int = 3
 
+    # Email verification settings
+    verification_token_expiry_hours: int = 24
+    require_verification_for_login: bool = False  # Set True in production
+
+    # Password reset settings
+    password_reset_token_expiry_hours: int = 1
+
     @property
     def is_configured(self) -> bool:
         """Check if email provider is properly configured."""
@@ -424,6 +431,34 @@ class BrokerSettings(BaseSettings):
         return bool(self.groww_api_key and self.groww_api_secret)
 
 
+class SmallcaseSettings(BaseSettings):
+    """Smallcase Gateway settings for broker OAuth integration.
+
+    Register at https://gateway.smallcase.com to get credentials.
+    Supports 17+ Indian brokers including Groww, Zerodha, Upstox, etc.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="SMALLCASE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Gateway credentials (obtained from Smallcase)
+    gateway_name: str = ""  # Your unique gateway identifier
+    gateway_secret: str = ""  # API secret for authentication
+    jwt_secret: str = ""  # Secret for signing JWT tokens
+
+    # Callback URL for broker connection
+    callback_url: str = "http://localhost:3000/settings/brokers/callback"
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if Smallcase Gateway is properly configured."""
+        return bool(self.gateway_name and self.gateway_secret and self.jwt_secret)
+
+
 class IndianMarketSettings(BaseSettings):
     """Indian market-specific settings."""
 
@@ -458,7 +493,7 @@ class Settings(BaseSettings):
     )
 
     # Application
-    app_name: str = "Tensor Portfolio"
+    app_name: str = "Vriddhi"
     environment: Literal["development", "staging", "production"] = "development"
     debug: bool = False
     log_level: str = "INFO"
@@ -481,6 +516,7 @@ class Settings(BaseSettings):
     email: EmailSettings = Field(default_factory=EmailSettings)
     brokers: BrokerSettings = Field(default_factory=BrokerSettings)
     groww: GrowwSettings = Field(default_factory=GrowwSettings)
+    smallcase: SmallcaseSettings = Field(default_factory=SmallcaseSettings)
 
     @field_validator("log_level")
     @classmethod

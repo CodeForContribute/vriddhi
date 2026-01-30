@@ -1,7 +1,7 @@
 [project]
-name = "tensor-portfolio"
-version = "0.1.0"
-description = "Tensor Network Portfolio Optimization Platform for Indian Investors"
+name = "vriddhi"
+version = "1.0.0"
+description = "Vriddhi - AI-Powered Portfolio Optimization for Indian Investors"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -78,6 +78,10 @@ dependencies = [
 
     # Email
     "aiosmtplib>=3.0.0",
+
+    # Report generation
+    "weasyprint>=60.0",
+    "openpyxl>=3.1.0",
 ]
 
 [project.optional-dependencies]
