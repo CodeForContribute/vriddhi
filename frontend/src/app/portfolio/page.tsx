@@ -12,6 +12,8 @@ import { AddHoldingModal } from '@/components/portfolio/add-holding-modal';
 import { SyncPanel } from '@/components/portfolio/sync-panel';
 import { ImportModal } from '@/components/portfolio/import-modal';
 import { useToast } from '@/components/ui/toast';
+import { ProductTour } from '@/components/ui/product-tour';
+import { PORTFOLIO_TOUR_ID, portfolioTourSteps } from '@/lib/tour-config';
 import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
@@ -291,6 +293,9 @@ export default function PortfolioPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Product Tour */}
+      <ProductTour tourId={PORTFOLIO_TOUR_ID} steps={portfolioTourSteps} />
+
       {/* Trades Executed Banner */}
       {tradesExecuted && (
         <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 flex items-center justify-between">
@@ -310,59 +315,54 @@ export default function PortfolioPage() {
       )}
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Portfolio</h1>
-          <p className="text-muted-foreground">
+          <h1 className="text-xl sm:text-2xl font-bold">Portfolio</h1>
+          <p className="text-sm text-muted-foreground">
             Manage and track your investments
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
-            <Upload className="h-4 w-4 mr-2" />
-            Import
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+          <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)} className="shrink-0">
+            <Upload className="h-4 w-4 sm:mr-2" />
+            <span className="hidden sm:inline">Import</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={handleSyncClick}
             disabled={isSyncing}
-            className="min-w-[100px]"
+            className="shrink-0"
           >
             {isSyncing ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Syncing...
+                <Loader2 className="h-4 w-4 sm:mr-2 animate-spin" />
+                <span className="hidden sm:inline">Syncing...</span>
               </>
             ) : (
               <>
-                <RefreshCw className="h-4 w-4 mr-2" />
-                Sync
-                {lastSyncTime && (
-                  <span className="ml-1 text-xs text-muted-foreground">
-                    ({formatLastSyncTime(lastSyncTime)})
-                  </span>
-                )}
+                <RefreshCw className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Sync</span>
               </>
             )}
           </Button>
-          <Button size="sm" onClick={() => setShowAddHoldingModal(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            Add Holding
+          <Button size="sm" onClick={() => setShowAddHoldingModal(true)} className="shrink-0">
+            <Plus className="h-4 w-4 sm:mr-2" />
+            <span className="hidden sm:inline">Add Holding</span>
           </Button>
         </div>
       </div>
 
       {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-tour="portfolio-summary">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground">
               Total Invested
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums">
               {formatCurrency(summary.total_invested)}
             </p>
           </CardContent>
@@ -370,16 +370,16 @@ export default function PortfolioPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground">
               Current Value
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums">
               {formatCurrency(summary.current_value)}
             </p>
             <p className={cn(
-              'text-sm',
+              'text-xs sm:text-sm',
               summary.day_change >= 0 ? 'text-positive' : 'text-negative'
             )}>
               {summary.day_change >= 0 ? '+' : ''}
@@ -390,20 +390,20 @@ export default function PortfolioPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground">
               Unrealized P&L
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-0 sm:pt-0">
             <p className={cn(
-              'text-2xl font-bold tabular-nums',
+              'text-lg sm:text-2xl font-bold tabular-nums',
               summary.total_pnl >= 0 ? 'text-positive' : 'text-negative'
             )}>
               {summary.total_pnl >= 0 ? '+' : ''}
               {formatCurrency(summary.total_pnl)}
             </p>
             <p className={cn(
-              'text-sm',
+              'text-xs sm:text-sm',
               summary.total_pnl >= 0 ? 'text-positive' : 'text-negative'
             )}>
               {formatPercent(summary.total_pnl_percent, { showSign: true })}
@@ -413,19 +413,19 @@ export default function PortfolioPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground">
               Realized P&L (YTD)
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-0 sm:pt-0">
             <p className={cn(
-              'text-2xl font-bold tabular-nums',
+              'text-lg sm:text-2xl font-bold tabular-nums',
               summary.realized_pnl_ytd >= 0 ? 'text-positive' : 'text-negative'
             )}>
               {summary.realized_pnl_ytd >= 0 ? '+' : ''}
               {formatCurrency(summary.realized_pnl_ytd)}
             </p>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs sm:text-sm text-muted-foreground">
               Cash: {formatCurrency(summary.cash_balance)}
             </p>
           </CardContent>
@@ -443,64 +443,65 @@ export default function PortfolioPage() {
       />
 
       {/* Charts Row */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Performance</CardTitle>
-            <div className="flex gap-1">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2" data-tour="performance-chart">
+          <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pb-2 sm:pb-6">
+            <CardTitle className="text-base sm:text-lg">Performance</CardTitle>
+            <div className="flex gap-1 overflow-x-auto pb-1 sm:pb-0">
               {periods.map((period) => (
                 <Button
                   key={period}
                   variant={selectedPeriod === period ? 'secondary' : 'ghost'}
                   size="sm"
                   onClick={() => setSelectedPeriod(period)}
+                  className="shrink-0 px-2 sm:px-3"
                 >
                   {period}
                 </Button>
               ))}
             </div>
           </CardHeader>
-          <CardContent className="h-[350px]">
+          <CardContent className="h-[250px] sm:h-[350px]">
             <PerformanceChart period={selectedPeriod} />
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Sector Allocation</CardTitle>
+        <Card data-tour="sector-allocation">
+          <CardHeader className="pb-2 sm:pb-6">
+            <CardTitle className="text-base sm:text-lg">Sector Allocation</CardTitle>
           </CardHeader>
-          <CardContent className="h-[350px]">
+          <CardContent className="h-[250px] sm:h-[350px]">
             <AllocationPieChart type="sector" />
           </CardContent>
         </Card>
       </div>
 
       {/* Holdings Table */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+      <Card data-tour="holdings-table">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
-            <CardTitle>Holdings ({filteredHoldings.length})</CardTitle>
+            <CardTitle className="text-base sm:text-lg">Holdings ({filteredHoldings.length})</CardTitle>
             {hasActiveFilters && (
               <button
                 onClick={clearFilters}
                 className="flex items-center gap-1 text-xs bg-primary/10 text-primary px-2 py-1 rounded-full hover:bg-primary/20"
               >
-                Clear filters
+                Clear
                 <X className="h-3 w-3" />
               </button>
             )}
           </div>
           <div className="flex items-center gap-2">
             {/* Filter Button with Dropdown */}
-            <div className="relative" ref={filterRef}>
+            <div className="relative" ref={filterRef} data-tour="holdings-filter">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setShowFilterMenu(!showFilterMenu)}
                 className={hasActiveFilters ? 'border-primary' : ''}
               >
-                <Filter className="h-4 w-4 mr-2" />
-                Filter
+                <Filter className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Filter</span>
                 {hasActiveFilters && (
                   <span className="ml-1 bg-primary text-primary-foreground rounded-full h-4 w-4 text-xs flex items-center justify-center">
                     {(taxFilter !== 'all' ? 1 : 0) + (pnlFilter !== 'all' ? 1 : 0)}
@@ -555,8 +556,8 @@ export default function PortfolioPage() {
 
             {/* Export Button */}
             <Button variant="outline" size="sm" onClick={handleExport}>
-              <Download className="h-4 w-4 mr-2" />
-              Export
+              <Download className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Export</span>
             </Button>
           </div>
         </CardHeader>

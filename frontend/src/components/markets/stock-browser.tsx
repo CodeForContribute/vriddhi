@@ -88,13 +88,15 @@ export function StockBrowser() {
   };
 
   return (
-    <Card>
+    <Card data-tour="stock-browser">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
         <CardTitle>Browse Stocks</CardTitle>
         <div className="flex items-center gap-2">
-          <StockSearch
-            onSelect={(result) => handleStockClick(result.symbol)}
-          />
+          <div data-tour="stock-search">
+            <StockSearch
+              onSelect={(result) => handleStockClick(result.symbol)}
+            />
+          </div>
           <Button
             variant="outline"
             size="sm"

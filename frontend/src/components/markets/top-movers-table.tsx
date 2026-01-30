@@ -54,7 +54,7 @@ export function TopMoversTable() {
   };
 
   return (
-    <Card>
+    <Card data-tour="top-movers">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
         <CardTitle>Top Movers</CardTitle>
         <div className="flex items-center gap-1 bg-muted rounded-lg p-1">

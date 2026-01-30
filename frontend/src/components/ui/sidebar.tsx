@@ -18,14 +18,14 @@ import { useUIStore } from '@/lib/store';
 import { Button } from './button';
 
 const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Markets', href: '/markets', icon: LineChart },
-  { name: 'Portfolio', href: '/portfolio', icon: Briefcase },
-  { name: 'Optimize', href: '/optimize', icon: TrendingUp },
-  { name: 'Risk Analytics', href: '/risk', icon: Activity },
-  { name: 'Tax Center', href: '/tax', icon: Receipt },
-  { name: 'Brokers', href: '/settings/brokers', icon: Link2 },
-  { name: 'Settings', href: '/settings', icon: Settings },
+  { name: 'Dashboard', href: '/', icon: LayoutDashboard, tourId: 'sidebar-dashboard' },
+  { name: 'Markets', href: '/markets', icon: LineChart, tourId: 'sidebar-markets' },
+  { name: 'Portfolio', href: '/portfolio', icon: Briefcase, tourId: 'sidebar-portfolio' },
+  { name: 'Optimize', href: '/optimize', icon: TrendingUp, tourId: 'sidebar-optimize' },
+  { name: 'Risk Analytics', href: '/risk', icon: Activity, tourId: 'sidebar-risk' },
+  { name: 'Tax Center', href: '/tax', icon: Receipt, tourId: 'sidebar-tax' },
+  { name: 'Brokers', href: '/settings/brokers', icon: Link2, tourId: 'sidebar-brokers' },
+  { name: 'Settings', href: '/settings', icon: Settings, tourId: 'sidebar-settings' },
 ];
 
 export function Sidebar() {
@@ -46,7 +46,7 @@ export function Sidebar() {
             <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
               <TrendingUp className="h-5 w-5 text-primary-foreground" />
             </div>
-            <span className="font-bold">TensorPort</span>
+            <span className="font-bold">Vriddhi</span>
           </Link>
         )}
         <Button
@@ -76,6 +76,7 @@ export function Sidebar() {
             <Link
               key={item.name}
               href={item.href}
+              data-tour={item.tourId}
               className={cn(
                 'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                 isActive
@@ -95,7 +96,7 @@ export function Sidebar() {
       {sidebarOpen && (
         <div className="border-t p-4">
           <p className="text-xs text-muted-foreground">
-            Tensor Portfolio v0.1.0
+            Vriddhi v1.0.0
           </p>
         </div>
       )}

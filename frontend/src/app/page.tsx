@@ -16,6 +16,8 @@ import { PortfolioSummaryChart } from '@/components/charts/portfolio-summary';
 import { AllocationPieChart } from '@/components/charts/allocation-pie';
 import { RegimeIndicator } from '@/components/ui/regime-indicator';
 import { HoldingsTable } from '@/components/portfolio/holdings-table';
+import { ProductTour } from '@/components/ui/product-tour';
+import { dashboardTourSteps, DASHBOARD_TOUR_ID } from '@/lib/tour-config';
 import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
@@ -117,29 +119,38 @@ export default function Dashboard() {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Dashboard</h1>
-          <p className="text-muted-foreground">
+          <h1 className="text-xl sm:text-2xl font-bold">Dashboard</h1>
+          <p className="text-sm text-muted-foreground">
             Welcome back! Here&apos;s your portfolio overview.
           </p>
         </div>
-        <RegimeIndicator regime={regime} isLoading={regimeLoading} />
+        <div data-tour="regime-indicator">
+          <RegimeIndicator regime={regime} isLoading={regimeLoading} />
+        </div>
       </div>
 
+      {/* Product Tour for new users */}
+      <ProductTour
+        tourId={DASHBOARD_TOUR_ID}
+        steps={dashboardTourSteps}
+        onComplete={() => console.log('Tour completed!')}
+      />
+
       {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card className="card-hover">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Card className="card-hover" data-tour="portfolio-value">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Portfolio Value</CardTitle>
             <Wallet className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">
+          <CardContent className="pt-0 sm:pt-0">
+            <div className="text-lg sm:text-2xl font-bold tabular-nums">
               {summaryLoading ? '...' : formatCurrency(summaryData?.current_value ?? 0)}
             </div>
             <div className={cn(
-              "flex items-center text-xs",
+              "flex items-center text-[10px] sm:text-xs",
               isDayPositive ? "text-positive" : "text-negative"
             )}>
               {isDayPositive ? (
@@ -152,7 +163,7 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <Card className="card-hover">
+        <Card className="card-hover" data-tour="total-pnl">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total P&L</CardTitle>
             {isPositive ? (
@@ -177,7 +188,7 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <Card className="card-hover">
+        <Card className="card-hover" data-tour="stcg-ltcg">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">STCG Unrealized</CardTitle>
             <Activity className="h-4 w-4 text-orange-500" />
@@ -231,28 +242,28 @@ export default function Dashboard() {
       )}
 
       {/* Charts Row */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Portfolio Performance</CardTitle>
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2" data-tour="performance-chart">
+          <CardHeader className="pb-2 sm:pb-6">
+            <CardTitle className="text-base sm:text-lg">Portfolio Performance</CardTitle>
           </CardHeader>
-          <CardContent className="h-[350px]">
+          <CardContent className="h-[250px] sm:h-[350px]">
             <PortfolioSummaryChart />
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Asset Allocation</CardTitle>
+        <Card data-tour="allocation-chart">
+          <CardHeader className="pb-2 sm:pb-6">
+            <CardTitle className="text-base sm:text-lg">Asset Allocation</CardTitle>
           </CardHeader>
-          <CardContent className="h-[350px]">
+          <CardContent className="h-[250px] sm:h-[350px]">
             <AllocationPieChart data={holdings} />
           </CardContent>
         </Card>
       </div>
 
       {/* Holdings Table */}
-      <Card>
+      <Card data-tour="holdings-table">
         <CardHeader>
           <CardTitle>Holdings</CardTitle>
         </CardHeader>

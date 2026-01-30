@@ -2,11 +2,14 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock, Activity, Zap } from 'lucide-react';
+import { Bell, Search, User, Moon, Sun, LogOut, Settings, ChevronRight, AlertTriangle, TrendingUp, CheckCircle, RefreshCw, Clock, Activity, Zap, HelpCircle } from 'lucide-react';
 import { Button } from './button';
 import { useUIStore } from '@/lib/store';
 import { SyncPanel } from '@/components/portfolio/sync-panel';
+import { useTour } from '@/components/ui/product-tour';
+import { DASHBOARD_TOUR_ID } from '@/lib/tour-config';
 import { api } from '@/lib/api';
+import { getMarketStatus, getISTTimeString, type MarketStatus } from '@/lib/market-status';
 
 interface Notification {
   id: string;
@@ -24,12 +27,17 @@ export function Header() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const router = useRouter();
+  const { resetTour } = useTour(DASHBOARD_TOUR_ID);
 
   const notificationRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   // Get user from localStorage
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+
+  // Market status
+  const [marketStatus, setMarketStatus] = useState<MarketStatus>(() => getMarketStatus());
+  const [istTime, setIstTime] = useState<string>('');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -38,6 +46,21 @@ export function Header() {
         setUser(JSON.parse(storedUser));
       }
     }
+  }, []);
+
+  // Update market status every minute
+  useEffect(() => {
+    const updateMarketStatus = () => {
+      setMarketStatus(getMarketStatus());
+      setIstTime(getISTTimeString());
+    };
+
+    // Initial update
+    updateMarketStatus();
+
+    // Update every minute
+    const interval = setInterval(updateMarketStatus, 60000);
+    return () => clearInterval(interval);
   }, []);
 
   // Fetch notifications from API
@@ -147,10 +170,18 @@ export function Header() {
       {/* Actions */}
       <div className="flex items-center gap-2">
         {/* Market Status */}
-        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted text-xs">
-          <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
-          <span>Market Open</span>
+        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted text-xs" title={marketStatus.nextEvent}>
+          <span className={`h-2 w-2 rounded-full ${marketStatus.isOpen ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
+          <span>{marketStatus.isOpen ? 'Market Open' : 'Market Closed'}</span>
         </div>
+
+        {/* IST Time */}
+        {istTime && (
+          <div className="hidden lg:flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground">
+            <Clock className="h-3.5 w-3.5" />
+            <span>{istTime}</span>
+          </div>
+        )}
 
         {/* Sync Status (Compact) */}
         <div className="hidden lg:block">
@@ -270,6 +301,16 @@ export function Header() {
                 <p className="text-xs text-muted-foreground">{user?.email || 'user@example.com'}</p>
               </div>
               <div className="py-1">
+                <button
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted"
+                  onClick={() => {
+                    setShowUserMenu(false);
+                    resetTour();
+                  }}
+                >
+                  <HelpCircle className="h-4 w-4" />
+                  Take a Tour
+                </button>
                 <button
                   className="w-full flex items-center justify-between px-3 py-2 text-sm hover:bg-muted"
                   onClick={() => window.location.href = '/settings'}

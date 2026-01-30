@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { IndexCard } from './index-card';
 import { Clock, TrendingUp, TrendingDown } from 'lucide-react';
+import { getMarketStatus as getLocalMarketStatus, getISTTimeString } from '@/lib/market-status';
 
 interface MarketStatus {
   market: string;
@@ -45,6 +46,16 @@ export function MarketOverview() {
       setIndices(indicesRes.data);
     } catch (error) {
       console.error('Failed to fetch market data:', error);
+      // Use local market status as fallback
+      const localStatus = getLocalMarketStatus();
+      setStatus({
+        market: 'NSE',
+        status: localStatus.status === 'pre-market' ? 'pre_open' :
+                localStatus.status === 'post-market' ? 'post_close' :
+                localStatus.isOpen ? 'open' : 'closed',
+        timestamp: new Date().toISOString(),
+        message: localStatus.message,
+      });
     } finally {
       setLoading(false);
     }

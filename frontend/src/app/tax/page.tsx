@@ -18,6 +18,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { TaxLotsTable } from '@/components/portfolio/tax-lots-table';
 import { HarvestingOpportunities } from '@/components/portfolio/harvesting-opportunities';
+import { ProductTour } from '@/components/ui/product-tour';
+import { TAX_TOUR_ID, taxTourSteps } from '@/lib/tour-config';
 import { api } from '@/lib/api';
 import { formatCurrency, formatPercent, cn } from '@/lib/utils';
 
@@ -140,12 +142,15 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
   };
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-4 sm:space-y-6 animate-fade-in">
+      {/* Product Tour */}
+      <ProductTour tourId={TAX_TOUR_ID} steps={taxTourSteps} />
+
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Tax Center</h1>
-          <p className="text-muted-foreground">
+          <h1 className="text-xl sm:text-2xl font-bold">Tax Center</h1>
+          <p className="text-sm text-muted-foreground">
             Track tax lots, harvest losses, and generate reports
           </p>
         </div>
@@ -154,7 +159,7 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
           <div className="relative">
             <button
               onClick={() => setShowYearDropdown(!showYearDropdown)}
-              className="flex items-center gap-2 h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted transition-colors"
+              className="flex items-center gap-1.5 sm:gap-2 h-9 rounded-md border bg-background px-2 sm:px-3 text-xs sm:text-sm hover:bg-muted transition-colors"
             >
               FY {selectedYear}-{(selectedYear + 1).toString().slice(-2)}
               <ChevronDown className={cn(
@@ -168,7 +173,7 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
                   className="fixed inset-0 z-10"
                   onClick={() => setShowYearDropdown(false)}
                 />
-                <div className="absolute right-0 mt-1 w-40 rounded-md border bg-card shadow-lg z-20">
+                <div className="absolute right-0 mt-1 w-36 sm:w-40 rounded-md border bg-card shadow-lg z-20">
                   {years.map((year) => (
                     <button
                       key={year}
@@ -177,7 +182,7 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
                         setShowYearDropdown(false);
                       }}
                       className={cn(
-                        "w-full px-3 py-2 text-sm text-left hover:bg-muted transition-colors first:rounded-t-md last:rounded-b-md",
+                        "w-full px-3 py-2 text-xs sm:text-sm text-left hover:bg-muted transition-colors first:rounded-t-md last:rounded-b-md",
                         selectedYear === year && "bg-primary/10 text-primary font-medium"
                       )}
                     >
@@ -193,24 +198,25 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
           <Button
             onClick={downloadScheduleCG}
             disabled={isDownloading}
+            size="sm"
             className={cn(
               downloadSuccess && "bg-green-600 hover:bg-green-700"
             )}
           >
             {isDownloading ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Generating...
+                <Loader2 className="h-4 w-4 sm:mr-2 animate-spin" />
+                <span className="hidden sm:inline">Generating...</span>
               </>
             ) : downloadSuccess ? (
               <>
-                <Check className="h-4 w-4 mr-2" />
-                Downloaded!
+                <Check className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Downloaded!</span>
               </>
             ) : (
               <>
-                <Download className="h-4 w-4 mr-2" />
-                Download Schedule CG
+                <Download className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Download Schedule CG</span>
               </>
             )}
           </Button>
@@ -218,36 +224,36 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
       </div>
 
       {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-tour="tax-summary">
         <Card className="border-orange-200 dark:border-orange-800">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Clock className="h-4 w-4 text-orange-500" />
-              Unrealized STCG
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground flex items-center gap-1.5 sm:gap-2">
+              <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-orange-500" />
+              <span className="truncate">Unrealized STCG</span>
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums text-positive">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums text-positive">
               +{formatCurrency(gains.unrealized_stcg)}
             </p>
-            <p className="text-xs text-muted-foreground">
-              Potential tax: {formatCurrency(gains.unrealized_stcg * 0.15)}
+            <p className="text-[10px] sm:text-xs text-muted-foreground">
+              Tax: {formatCurrency(gains.unrealized_stcg * 0.15)}
             </p>
           </CardContent>
         </Card>
 
         <Card className="border-green-200 dark:border-green-800">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <CheckCircle className="h-4 w-4 text-green-500" />
-              Unrealized LTCG
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground flex items-center gap-1.5 sm:gap-2">
+              <CheckCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-green-500" />
+              <span className="truncate">Unrealized LTCG</span>
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums text-positive">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums text-positive">
               +{formatCurrency(gains.unrealized_ltcg)}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[10px] sm:text-xs text-muted-foreground">
               After Rs 1.25L exemption
             </p>
           </CardContent>
@@ -255,16 +261,16 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Receipt className="h-4 w-4" />
-              Realized Gains (YTD)
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground flex items-center gap-1.5 sm:gap-2">
+              <Receipt className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="truncate">Realized (YTD)</span>
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums">
               {formatCurrency(gains.realized_stcg_ytd + gains.realized_ltcg_ytd)}
             </p>
-            <div className="text-xs text-muted-foreground space-y-0.5">
+            <div className="text-[10px] sm:text-xs text-muted-foreground space-y-0.5">
               <p>STCG: {formatCurrency(gains.realized_stcg_ytd)}</p>
               <p>LTCG: {formatCurrency(gains.realized_ltcg_ytd)}</p>
             </div>
@@ -273,28 +279,28 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Calendar className="h-4 w-4" />
-              Est. Tax Liability
+            <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground flex items-center gap-1.5 sm:gap-2">
+              <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="truncate">Est. Tax</span>
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold tabular-nums text-negative">
+          <CardContent className="pt-0 sm:pt-0">
+            <p className="text-lg sm:text-2xl font-bold tabular-nums text-negative">
               {formatCurrency(gains.stcg_tax_liability + gains.ltcg_tax_liability)}
             </p>
-            <div className="text-xs text-muted-foreground space-y-0.5">
-              <p>STCG Tax: {formatCurrency(gains.stcg_tax_liability)}</p>
-              <p>LTCG Tax: {formatCurrency(gains.ltcg_tax_liability)}</p>
+            <div className="text-[10px] sm:text-xs text-muted-foreground space-y-0.5">
+              <p>STCG: {formatCurrency(gains.stcg_tax_liability)}</p>
+              <p>LTCG: {formatCurrency(gains.ltcg_tax_liability)}</p>
             </div>
           </CardContent>
         </Card>
       </div>
 
       {/* LTCG Exemption Progress */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">LTCG Exemption Utilization</CardTitle>
-          <CardDescription>
+      <Card data-tour="ltcg-exemption">
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg">LTCG Exemption Utilization</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
             You can realize up to Rs 1.25 lakh in LTCG tax-free each year
           </CardDescription>
         </CardHeader>
@@ -318,46 +324,46 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
       </Card>
 
       {/* Tax Loss Harvesting */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <TrendingDown className="h-5 w-5 text-green-500" />
-            Tax Loss Harvesting Opportunities
+      <Card data-tour="tax-loss-harvesting">
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-green-500" />
+            Tax Loss Harvesting
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Positions with unrealized losses that could offset your gains
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <HarvestingOpportunities opportunities={harvestingOps} />
         </CardContent>
       </Card>
 
       {/* Near LTCG Threshold */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <AlertCircle className="h-5 w-5 text-yellow-500" />
-            Approaching LTCG Threshold
+      <Card data-tour="near-ltcg">
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 sm:h-5 sm:w-5 text-yellow-500" />
+            Approaching LTCG
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Positions within 30 days of becoming LTCG eligible
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <NearLTCGTable />
         </CardContent>
       </Card>
 
       {/* Tax Lots */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Tax Lots</CardTitle>
-          <CardDescription>
+      <Card data-tour="tax-lots">
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg">Tax Lots</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
             Individual purchase lots with holding period and tax status
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <TaxLotsTable lots={taxLots?.lots} />
         </CardContent>
       </Card>

@@ -16,6 +16,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { EfficientFrontierChart } from '@/components/charts/efficient-frontier';
 import { OptimizationResults } from '@/components/portfolio/optimization-results';
+import { ProductTour } from '@/components/ui/product-tour';
+import { OPTIMIZE_TOUR_ID, optimizeTourSteps } from '@/lib/tour-config';
 import { api } from '@/lib/api';
 import { cn, formatPercent } from '@/lib/utils';
 
@@ -130,13 +132,16 @@ export default function OptimizePage() {
   const isComplete = optimizationResult?.status === 'completed';
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-4 sm:space-y-6 animate-fade-in">
+      {/* Product Tour */}
+      <ProductTour tourId={OPTIMIZE_TOUR_ID} steps={optimizeTourSteps} />
+
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Portfolio Optimization</h1>
-          <p className="text-muted-foreground">
-            Optimize your portfolio allocation using advanced algorithms
+          <h1 className="text-xl sm:text-2xl font-bold">Portfolio Optimization</h1>
+          <p className="text-sm text-muted-foreground">
+            Optimize your portfolio using advanced algorithms
           </p>
         </div>
       </div>
@@ -159,46 +164,46 @@ export default function OptimizePage() {
       )}
 
       {/* Main Content */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
         {/* Configuration Panel */}
-        <div className="lg:col-span-1 space-y-6">
+        <div className="lg:col-span-1 space-y-4 sm:space-y-6">
           {/* Method Selection */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Optimization Method</CardTitle>
+          <Card data-tour="optimization-method">
+            <CardHeader className="pb-2 sm:pb-6">
+              <CardTitle className="text-base sm:text-lg">Optimization Method</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-2 sm:space-y-3">
               {optimizationMethods.map((method) => (
                 <button
                   key={method.id}
                   onClick={() => setSelectedMethod(method.id)}
                   className={cn(
-                    'w-full p-3 rounded-lg border text-left transition-all',
+                    'w-full p-2.5 sm:p-3 rounded-lg border text-left transition-all',
                     selectedMethod === method.id
                       ? 'border-primary bg-primary/5'
                       : 'border-border hover:border-primary/50'
                   )}
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex items-start gap-2 sm:gap-3">
                     <method.icon className={cn(
-                      'h-5 w-5 mt-0.5',
+                      'h-4 w-4 sm:h-5 sm:w-5 mt-0.5 shrink-0',
                       selectedMethod === method.id ? 'text-primary' : 'text-muted-foreground'
                     )} />
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{method.name}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        <span className="text-sm sm:text-base font-medium">{method.name}</span>
                         {method.recommended && (
-                          <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded">
+                          <span className="text-[10px] sm:text-xs bg-primary/10 text-primary px-1.5 sm:px-2 py-0.5 rounded">
                             Recommended
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1">
+                      <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 line-clamp-2">
                         {method.description}
                       </p>
                     </div>
                     {selectedMethod === method.id && (
-                      <Check className="h-4 w-4 text-primary" />
+                      <Check className="h-4 w-4 text-primary shrink-0" />
                     )}
                   </div>
                 </button>
@@ -207,25 +212,25 @@ export default function OptimizePage() {
           </Card>
 
           {/* Risk Profile */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Risk Profile</CardTitle>
+          <Card data-tour="risk-profile">
+            <CardHeader className="pb-2 sm:pb-6">
+              <CardTitle className="text-base sm:text-lg">Risk Profile</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5 sm:gap-2">
                 {riskProfiles.map((profile) => (
                   <button
                     key={profile.id}
                     onClick={() => setSelectedRisk(profile.id)}
                     className={cn(
-                      'flex-1 p-3 rounded-lg border text-center transition-all',
+                      'flex-1 p-2 sm:p-3 rounded-lg border text-center transition-all',
                       selectedRisk === profile.id
                         ? 'border-primary bg-primary/5'
                         : 'border-border hover:border-primary/50'
                     )}
                   >
-                    <div className={cn('h-2 w-2 rounded-full mx-auto mb-2', profile.color)} />
-                    <span className="text-sm font-medium">{profile.name}</span>
+                    <div className={cn('h-2 w-2 rounded-full mx-auto mb-1.5 sm:mb-2', profile.color)} />
+                    <span className="text-xs sm:text-sm font-medium">{profile.name}</span>
                   </button>
                 ))}
               </div>
@@ -233,7 +238,7 @@ export default function OptimizePage() {
           </Card>
 
           {/* Advanced Settings */}
-          <Card>
+          <Card data-tour="advanced-settings">
             <CardHeader>
               <button
                 onClick={() => setShowAdvanced(!showAdvanced)}
@@ -290,6 +295,7 @@ export default function OptimizePage() {
             size="lg"
             onClick={() => startOptimization.mutate()}
             disabled={isRunning || startOptimization.isPending || !portfolioId}
+            data-tour="run-optimization"
           >
             {isRunning || startOptimization.isPending ? (
               <>
@@ -306,7 +312,7 @@ export default function OptimizePage() {
         </div>
 
         {/* Results Panel */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-4 sm:space-y-6">
           {/* Progress */}
           {isRunning && (
             <Card>
@@ -334,14 +340,14 @@ export default function OptimizePage() {
           )}
 
           {/* Efficient Frontier */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Efficient Frontier</CardTitle>
-              <CardDescription>
+          <Card data-tour="efficient-frontier">
+            <CardHeader className="pb-2 sm:pb-6">
+              <CardTitle className="text-base sm:text-lg">Efficient Frontier</CardTitle>
+              <CardDescription className="text-xs sm:text-sm">
                 Risk-return tradeoff visualization
               </CardDescription>
             </CardHeader>
-            <CardContent className="h-[350px]">
+            <CardContent className="h-[250px] sm:h-[350px]">
               <EfficientFrontierChart
                 currentPortfolio={isComplete ? optimizationResult?.current_metrics : null}
                 optimizedPortfolio={isComplete ? optimizationResult?.optimized_metrics : null}

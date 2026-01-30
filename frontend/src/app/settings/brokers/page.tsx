@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link2, Check, AlertCircle, ExternalLink, RefreshCw, Upload, FileText, X, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { SmallcaseConnect } from '@/components/brokers/smallcase-connect';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
 
@@ -406,6 +407,19 @@ export default function BrokersPage() {
           </Card>
         ))}
       </div>
+
+      {/* Smallcase Gateway - Multi-Broker OAuth */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Connect via Smallcase Gateway</CardTitle>
+          <CardDescription>
+            Securely connect any of 17+ supported Indian brokers with one click
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SmallcaseConnect />
+        </CardContent>
+      </Card>
 
       {/* Manual Import */}
       <Card>

@@ -447,22 +447,22 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6 animate-fade-in max-w-4xl">
+    <div className="space-y-4 sm:space-y-6 animate-fade-in max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-muted-foreground">
+        <h1 className="text-xl sm:text-2xl font-bold">Settings</h1>
+        <p className="text-sm text-muted-foreground">
           Manage your account preferences and settings
         </p>
       </div>
 
       {/* Profile Settings */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <User className="h-5 w-5" />
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <User className="h-4 w-4 sm:h-5 sm:w-5" />
             Profile
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Update your personal information
           </CardDescription>
         </CardHeader>
@@ -473,48 +473,48 @@ export default function SettingsPage() {
             </div>
           ) : (
             <>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Full Name</label>
+              <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5 sm:space-y-2">
+                  <label className="text-xs sm:text-sm font-medium">Full Name</label>
                   <input
                     type="text"
                     value={profile.fullName}
                     onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
-                    className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                    className="h-9 sm:h-10 w-full rounded-md border bg-background px-3 text-sm"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Email</label>
+                <div className="space-y-1.5 sm:space-y-2">
+                  <label className="text-xs sm:text-sm font-medium">Email</label>
                   <input
                     type="email"
                     value={profile.email}
                     disabled
-                    className="h-10 w-full rounded-md border bg-muted px-3 text-sm cursor-not-allowed"
+                    className="h-9 sm:h-10 w-full rounded-md border bg-muted px-3 text-sm cursor-not-allowed"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Phone</label>
+                <div className="space-y-1.5 sm:space-y-2">
+                  <label className="text-xs sm:text-sm font-medium">Phone</label>
                   <input
                     type="tel"
                     value={profile.phone}
                     onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                     placeholder="+91 98765 43210"
-                    className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                    className="h-9 sm:h-10 w-full rounded-md border bg-background px-3 text-sm"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">PAN Number</label>
+                <div className="space-y-1.5 sm:space-y-2">
+                  <label className="text-xs sm:text-sm font-medium">PAN Number</label>
                   <input
                     type="text"
                     value={profile.panNumber}
                     onChange={(e) => setProfile({ ...profile, panNumber: e.target.value.toUpperCase() })}
                     placeholder="ABCDE1234F"
                     maxLength={10}
-                    className="h-10 w-full rounded-md border bg-background px-3 text-sm uppercase"
+                    className="h-9 sm:h-10 w-full rounded-md border bg-background px-3 text-sm uppercase"
                   />
                 </div>
               </div>
-              <Button onClick={handleSaveProfile} disabled={savingProfile}>
+              <Button onClick={handleSaveProfile} disabled={savingProfile} size="sm">
                 {savingProfile ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -536,41 +536,44 @@ export default function SettingsPage() {
 
       {/* Appearance */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Palette className="h-5 w-5" />
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <Palette className="h-4 w-4 sm:h-5 sm:w-5" />
             Appearance
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Customize how the application looks
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
-            <label className="text-sm font-medium">Theme</label>
-            <div className="flex gap-2">
+          <div className="space-y-3 sm:space-y-4">
+            <label className="text-xs sm:text-sm font-medium">Theme</label>
+            <div className="flex gap-1.5 sm:gap-2">
               <Button
                 variant={theme === 'light' ? 'default' : 'outline'}
                 onClick={() => handleThemeChange('light')}
                 className="flex-1"
+                size="sm"
               >
-                <Sun className="h-4 w-4 mr-2" />
-                Light
+                <Sun className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Light</span>
               </Button>
               <Button
                 variant={theme === 'dark' ? 'default' : 'outline'}
                 onClick={() => handleThemeChange('dark')}
                 className="flex-1"
+                size="sm"
               >
-                <Moon className="h-4 w-4 mr-2" />
-                Dark
+                <Moon className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Dark</span>
               </Button>
               <Button
                 variant={theme === 'system' ? 'default' : 'outline'}
                 onClick={() => handleThemeChange('system')}
                 className="flex-1"
+                size="sm"
               >
-                System
+                <span className="text-xs sm:text-sm">System</span>
               </Button>
             </div>
           </div>
@@ -579,16 +582,16 @@ export default function SettingsPage() {
 
       {/* Notifications */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Bell className="h-5 w-5" />
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
             Notifications
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Choose what notifications you receive
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-3 sm:space-y-4">
           {loadingNotifications ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -628,38 +631,39 @@ export default function SettingsPage() {
 
       {/* Security */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield className="h-5 w-5" />
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <Shield className="h-4 w-4 sm:h-5 sm:w-5" />
             Security
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
             Manage your account security settings
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Change Password</p>
-              <p className="text-sm text-muted-foreground">
-                Update your password regularly for security
+        <CardContent className="space-y-3 sm:space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-medium">Change Password</p>
+              <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                Update your password regularly
               </p>
             </div>
-            <Button variant="outline" onClick={() => setShowPasswordModal(true)}>
+            <Button variant="outline" size="sm" onClick={() => setShowPasswordModal(true)}>
               Change
             </Button>
           </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Two-Factor Authentication</p>
-              <p className="text-sm text-muted-foreground">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-medium">Two-Factor Auth</p>
+              <p className="text-xs sm:text-sm text-muted-foreground truncate">
                 {twoFactorEnabled
-                  ? 'Two-factor authentication is enabled'
-                  : 'Add an extra layer of security to your account'}
+                  ? '2FA is enabled'
+                  : 'Add extra security'}
               </p>
             </div>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => {
                 setShowTwoFactorModal(true);
                 if (!twoFactorEnabled) handleSetupTwoFactor();
@@ -668,15 +672,16 @@ export default function SettingsPage() {
               {twoFactorEnabled ? 'Manage' : 'Enable'}
             </Button>
           </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Active Sessions</p>
-              <p className="text-sm text-muted-foreground">
-                Manage devices where you're logged in
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-medium">Active Sessions</p>
+              <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                Manage logged-in devices
               </p>
             </div>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => {
                 setShowSessionsModal(true);
                 handleLoadSessions();
@@ -690,45 +695,46 @@ export default function SettingsPage() {
 
       {/* Danger Zone */}
       <Card className="border-red-200 dark:border-red-800">
-        <CardHeader>
-          <CardTitle className="text-red-600">Danger Zone</CardTitle>
-          <CardDescription>
+        <CardHeader className="pb-2 sm:pb-6">
+          <CardTitle className="text-base sm:text-lg text-red-600">Danger Zone</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
             Irreversible actions for your account
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Export Data</p>
-              <p className="text-sm text-muted-foreground">
+        <CardContent className="space-y-3 sm:space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-medium">Export Data</p>
+              <p className="text-xs sm:text-sm text-muted-foreground truncate">
                 Download all your portfolio data
               </p>
             </div>
-            <Button variant="outline" onClick={handleExportData} disabled={exporting}>
+            <Button variant="outline" size="sm" onClick={handleExportData} disabled={exporting}>
               {exporting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export
+                  <Download className="h-4 w-4 sm:mr-2" />
+                  <span className="hidden sm:inline">Export</span>
                 </>
               )}
             </Button>
           </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium text-red-600">Delete Account</p>
-              <p className="text-sm text-muted-foreground">
-                Permanently delete your account and all data
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-medium text-red-600">Delete Account</p>
+              <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                Permanently delete account and data
               </p>
             </div>
             <Button
               variant="outline"
-              className="border-red-500 text-red-500 hover:bg-red-50"
+              size="sm"
+              className="border-red-500 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"
               onClick={() => setShowDeleteModal(true)}
             >
-              <Trash2 className="h-4 w-4 mr-2" />
-              Delete
+              <Trash2 className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Delete</span>
             </Button>
           </div>
         </CardContent>
