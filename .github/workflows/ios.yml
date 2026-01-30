@@ -17,11 +17,49 @@ env:
 
 jobs:
   # ==========================================
+  # CHECK IF iOS PROJECT EXISTS
+  # ==========================================
+  check-project:
+    name: Check iOS Project
+    runs-on: ubuntu-latest
+
+    outputs:
+      project_exists: ${{ steps.check.outputs.exists }}
+      has_signing_secrets: ${{ steps.check-secrets.outputs.has_signing }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check if iOS project exists
+        id: check
+        run: |
+          if [ -f "ios/Podfile" ] || [ -f "ios/*.xcodeproj" ] || [ -f "ios/*.xcworkspace" ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "iOS project found"
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "::notice::iOS project not found - skipping iOS CI/CD"
+          fi
+
+      - name: Check if signing secrets are configured
+        id: check-secrets
+        run: |
+          if [ -n "${{ secrets.MATCH_GIT_URL }}" ]; then
+            echo "has_signing=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_signing=false" >> $GITHUB_OUTPUT
+            echo "::notice::iOS signing secrets not configured - deployment will be skipped"
+          fi
+
+  # ==========================================
   # BUILD & TEST
   # ==========================================
   build-and-test:
     name: Build & Test
     runs-on: macos-14
+    needs: check-project
+    if: needs.check-project.outputs.project_exists == 'true'
 
     steps:
       - name: Checkout code
@@ -58,8 +96,12 @@ jobs:
   deploy-testflight:
     name: Deploy to TestFlight
     runs-on: macos-14
-    needs: build-and-test
-    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    needs: [check-project, build-and-test]
+    if: |
+      github.ref == 'refs/heads/develop' &&
+      github.event_name == 'push' &&
+      needs.check-project.outputs.project_exists == 'true' &&
+      needs.check-project.outputs.has_signing_secrets == 'true'
 
     steps:
       - name: Checkout code
@@ -101,8 +143,12 @@ jobs:
   deploy-production:
     name: Deploy to App Store
     runs-on: macos-14
-    needs: build-and-test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [check-project, build-and-test]
+    if: |
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      needs.check-project.outputs.project_exists == 'true' &&
+      needs.check-project.outputs.has_signing_secrets == 'true'
     environment: production
 
     steps:
