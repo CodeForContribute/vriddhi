@@ -11,7 +11,7 @@ import numpy as np
 import structlog
 from scipy.linalg import svd
 
-from tensor_portfolio.core.discretization import ReturnDiscretizer, create_discretizer
+from tensor_portfolio.core.discretization import ReturnDiscretizer
 
 logger = structlog.get_logger(__name__)
 
