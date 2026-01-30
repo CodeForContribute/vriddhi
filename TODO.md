@@ -26,7 +26,6 @@
 
 ### Mobile
 - Android: Kotlin (Jetpack Compose, Room, Retrofit)
-- iOS: Swift (SwiftUI, Combine, CoreData)
 
 ### Infrastructure
 - Docker & Docker Compose
@@ -48,7 +47,7 @@
 - [x] Risk analytics (regime detection, factor models, stress testing)
 - [x] Market data ingestion (Yahoo, NSE, AMFI)
 - [x] Frontend dashboard, holdings, optimization UI
-- [x] Mobile apps scaffolded (iOS/Android)
+- [x] Mobile app scaffolded (Android)
 
 ---
 
@@ -188,13 +187,6 @@
 
 ## Priority 4: Mobile App Completion
 
-### iOS (`ios/`)
-- [ ] Implement certificate pinning with production hashes (`APIClient.swift`)
-- [ ] Complete forgot password flow (`AuthFlowView.swift`)
-- [ ] Implement biometric authentication
-- [ ] Complete portfolio widget (`PortfolioWidget`)
-- [ ] Add offline mode support
-
 ### Android (`android/`)
 - [ ] Review and complete any stub implementations
 - [ ] Add biometric authentication
@@ -269,7 +261,6 @@
 
 ## Security Hardening
 
-- [ ] Complete iOS certificate pinning implementation
 - [ ] Add API input validation review
 - [ ] Implement request signing for sensitive operations
 - [ ] Add audit logging for all financial operations

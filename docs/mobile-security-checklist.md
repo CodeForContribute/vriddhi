@@ -1,5 +1,5 @@
 # Mobile Security Audit Checklist
-## Tensor Portfolio - iOS & Android
+## Tensor Portfolio - Android
 
 This checklist covers security requirements for the Tensor Portfolio mobile applications.
 Complete all items before production release.
@@ -38,8 +38,7 @@ Complete all items before production release.
 ## 2. Data Protection
 
 ### 2.1 Secure Storage
-- [ ] **iOS**: Keychain with `kSecAttrAccessibleAfterFirstUnlock`
-- [ ] **Android**: EncryptedSharedPreferences with AES256-GCM
+- [ ] EncryptedSharedPreferences with AES256-GCM
 - [ ] Sensitive data encrypted at rest
 - [ ] No sensitive data in UserDefaults/SharedPreferences
 - [ ] Database encryption enabled (SQLCipher/encrypted Room)
@@ -83,8 +82,7 @@ Complete all items before production release.
 ## 4. Code Security
 
 ### 4.1 Obfuscation
-- [ ] **iOS**: Enable compiler optimizations
-- [ ] **Android**: ProGuard/R8 enabled with strong rules
+- [ ] ProGuard/R8 enabled with strong rules
 - [ ] Sensitive string encryption
 - [ ] Native code for critical operations
 
@@ -104,14 +102,7 @@ Complete all items before production release.
 
 ## 5. Platform-Specific Security
 
-### 5.1 iOS
-- [ ] App Transport Security (ATS) enforced
-- [ ] Keychain access groups properly configured
-- [ ] No UIWebView usage (only WKWebView)
-- [ ] Pasteboard security (sensitive data expiration)
-- [ ] Data Protection enabled (NSFileProtectionComplete)
-
-### 5.2 Android
+### 5.1 Android
 - [ ] android:allowBackup="false"
 - [ ] android:usesCleartextTraffic="false"
 - [ ] Network security config properly set
@@ -217,7 +208,6 @@ Complete all items before production release.
 | Role | Name | Date | Signature |
 |------|------|------|-----------|
 | Security Lead | | | |
-| iOS Lead | | | |
 | Android Lead | | | |
 | Product Owner | | | |
 
@@ -235,5 +225,4 @@ Complete all items before production release.
 
 - [OWASP MASVS](https://mas.owasp.org/MASVS/)
 - [OWASP MASTG](https://mas.owasp.org/MASTG/)
-- [Apple Platform Security Guide](https://support.apple.com/guide/security/welcome/web)
 - [Android Security Best Practices](https://developer.android.com/topic/security/best-practices)

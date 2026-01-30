@@ -10,7 +10,7 @@
 - `alembic/` + `alembic.ini`: database migrations.
 - `frontend/`: Next.js 14 app (`src/app/`, `src/components/`, `src/lib/`, `tests/`).
 - `docker-compose*.yml`, `Dockerfile.api`, `Dockerfile.worker`: local/dev/prod containers.
-- `android/`, `ios/`, `k8s/`, `monitoring/`, `nginx/`, `docs/`: platform + deployment/supporting assets.
+- `android/`, `k8s/`, `monitoring/`, `nginx/`, `docs/`: platform + deployment/supporting assets.
 
 ## Build, Test, and Development Commands
 

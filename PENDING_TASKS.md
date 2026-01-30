@@ -16,13 +16,6 @@
 
 ## Priority 4: Mobile App Completion
 
-### iOS (`ios/`)
-- [ ] Implement certificate pinning with production hashes (`APIClient.swift`)
-- [ ] Complete forgot password flow (`AuthFlowView.swift`)
-- [ ] Implement biometric authentication
-- [ ] Complete portfolio widget (`PortfolioWidget`)
-- [ ] Add offline mode support
-
 ### Android (`android/`)
 - [x] Review and complete any stub implementations
 - [x] Add biometric authentication
@@ -96,7 +89,6 @@
 ---
 
 ## Security Hardening
-- [ ] Complete iOS certificate pinning implementation
 - [ ] Add API input validation review
 - [ ] Implement request signing for sensitive operations
 - [ ] Add audit logging for all financial operations

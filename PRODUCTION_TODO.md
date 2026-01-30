@@ -163,6 +163,6 @@
 
 ## Notes
 
-- Skip mobile app tasks (Android/iOS)
+- Skip mobile app tasks (Android)
 - Estimated 75-80% production ready
 - Focus on security items first
