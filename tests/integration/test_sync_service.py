@@ -4,7 +4,7 @@ Integration tests for the sync service.
 Tests the portfolio synchronization service with mocked external dependencies.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -13,7 +13,6 @@ import pytest
 
 from tensor_portfolio.api.schemas.sync import (
     PriceSyncResult,
-    SyncStatus,
     SyncType,
 )
 from tensor_portfolio.services.sync_service import SyncService
@@ -167,7 +166,7 @@ class TestSyncServicePriceSync:
 
         # Mock yahoo_client.get_live_price to return prices
         async def mock_get_live_price(symbol, exchange=None):
-            return mock_prices.get(symbol, None)
+            return mock_prices.get(symbol)
 
         with patch.object(
             sync_service.yahoo_client, "get_live_price", AsyncMock(side_effect=mock_get_live_price)
