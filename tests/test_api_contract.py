@@ -36,10 +36,16 @@ FRONTEND_EXPECTED_ROUTES = [
     ("PUT", "/api/v1/portfolio/{portfolio_id}", "Update portfolio"),
     ("DELETE", "/api/v1/portfolio/{portfolio_id}", "Delete portfolio"),
     ("GET", "/api/v1/portfolio/{portfolio_id}/holdings", "Get holdings"),
+    ("POST", "/api/v1/portfolio/{portfolio_id}/holdings", "Import holdings"),
     ("POST", "/api/v1/portfolio/{portfolio_id}/holdings/add", "Add holding"),
-    ("DELETE", "/api/v1/portfolio/{portfolio_id}/holdings/{holding_id}", "Delete holding"),
+    ("POST", "/api/v1/portfolio/{portfolio_id}/holdings/csv", "Import holdings CSV"),
     ("GET", "/api/v1/portfolio/{portfolio_id}/summary", "Get portfolio summary"),
+    ("GET", "/api/v1/portfolio/{portfolio_id}/performance", "Get portfolio performance"),
     ("GET", "/api/v1/portfolio/{portfolio_id}/history", "Get portfolio history"),
+    ("GET", "/api/v1/portfolio/{portfolio_id}/tax-lots", "Get portfolio tax lots"),
+    ("GET", "/api/v1/portfolio/securities/search", "Search securities"),
+    ("GET", "/api/v1/portfolio/securities/{symbol}", "Get security"),
+    ("POST", "/api/v1/portfolio/calculate-charges", "Calculate transaction charges"),
     ("GET", "/api/v1/portfolio/export", "Export all user data"),
 
     # Tax routes (Frontend-compatible)
@@ -94,19 +100,34 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/brokers/{broker}/holdings", "Get broker holdings"),
 
     # Import routes
-    ("POST", "/api/v1/import/parse", "Parse CSV file"),
-    ("POST", "/api/v1/import/holdings/{portfolio_id}", "Import holdings"),
+    ("GET", "/api/v1/import/formats", "Get supported formats"),
     ("POST", "/api/v1/import/{portfolio_id}/preview", "Preview import"),
     ("POST", "/api/v1/import/{portfolio_id}/confirm", "Confirm import"),
+    ("POST", "/api/v1/import/{portfolio_id}/quick-import", "Quick import"),
+    ("GET", "/api/v1/import/template", "Get import template"),
 
     # Notification routes
     ("GET", "/api/v1/notifications/", "List notifications"),
-    ("POST", "/api/v1/notifications/mark-read", "Mark notifications read"),
+    ("GET", "/api/v1/notifications/unread-count", "Get unread count"),
     ("GET", "/api/v1/notifications/preferences", "Get notification preferences"),
     ("PUT", "/api/v1/notifications/preferences", "Update notification preferences"),
+    ("GET", "/api/v1/notifications/{notification_id}", "Get notification"),
+    ("PUT", "/api/v1/notifications/{notification_id}/read", "Mark notification read"),
+    ("PUT", "/api/v1/notifications/{notification_id}/unread", "Mark notification unread"),
+    ("PUT", "/api/v1/notifications/read-all", "Mark all notifications read"),
+    ("DELETE", "/api/v1/notifications/{notification_id}", "Delete notification"),
+    ("GET", "/api/v1/notifications/types/list", "List notification types"),
+    ("POST", "/api/v1/notifications/test", "Send test notification"),
+    ("GET", "/api/v1/notifications/history", "Get notification history"),
+    ("GET", "/api/v1/notifications/health", "Get notification service health"),
+    ("GET", "/api/v1/notifications/channels", "List notification channels"),
+    ("GET", "/api/v1/notifications/categories", "List notification categories"),
 
     # Report routes
-    ("GET", "/api/v1/reports/portfolio/{portfolio_id}", "Generate portfolio report"),
+    ("POST", "/api/v1/reports/portfolio/{portfolio_id}/generate", "Generate portfolio report"),
+    ("GET", "/api/v1/reports/portfolio/{portfolio_id}/download/{report_type}", "Download portfolio report"),
+    ("POST", "/api/v1/reports/schedule", "Schedule recurring report"),
+    ("GET", "/api/v1/reports/types", "List report types"),
 
     # Market routes
     ("GET", "/api/v1/markets/status", "Get market status"),
@@ -130,8 +151,9 @@ FRONTEND_EXPECTED_ROUTES = [
     ("POST", "/api/v1/markets/watchlists/{watchlist_id}/items", "Add watchlist item"),
     ("DELETE", "/api/v1/markets/watchlists/{watchlist_id}/items/{item_id}", "Remove watchlist item"),
 
-    # Health check
-    ("GET", "/api/v1/health", "Health check"),
+    # Health check (at root level, not under /api/v1)
+    ("GET", "/health", "Health check"),
+    ("GET", "/ready", "Readiness check"),
 ]
 
 
@@ -228,7 +250,7 @@ class TestRouteResponseFormats:
 
     def test_health_endpoint(self, client):
         """Test health endpoint returns expected format."""
-        response = client.get("/api/v1/health")
+        response = client.get("/health")
         assert response.status_code == 200
         data = response.json()
         assert "status" in data
