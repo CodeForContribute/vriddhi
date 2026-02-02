@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tensor Portfolio - Data Retention and Archival Script
+Vriddhi - Data Retention and Archival Script
 
 Manages data lifecycle including:
 - Archiving old data to cold storage
@@ -44,13 +44,13 @@ from sqlalchemy.orm import sessionmaker
 # Database connection
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://tensor:tensor@localhost:5432/tensor_portfolio"
+    "postgresql://tensor:tensor@localhost:5432/vriddhi"
 )
 
 # Archive settings
-ARCHIVE_DIR = Path(os.getenv("ARCHIVE_DIR", "/var/archive/tensor-portfolio"))
+ARCHIVE_DIR = Path(os.getenv("ARCHIVE_DIR", "/var/archive/vriddhi"))
 S3_BUCKET = os.getenv("S3_ARCHIVE_BUCKET", "")
-S3_PREFIX = os.getenv("S3_ARCHIVE_PREFIX", "tensor-portfolio/archive")
+S3_PREFIX = os.getenv("S3_ARCHIVE_PREFIX", "vriddhi/archive")
 
 # Retention periods (in days)
 RETENTION_POLICIES = {
@@ -225,7 +225,7 @@ def upload_to_s3(local_path: str, table_name: str) -> bool:
             ExtraArgs={
                 "StorageClass": "GLACIER",
                 "Metadata": {
-                    "source": "tensor-portfolio",
+                    "source": "vriddhi",
                     "table": table_name,
                     "archived_at": datetime.now().isoformat()
                 }
@@ -546,7 +546,7 @@ def generate_retention_report() -> Dict[str, Any]:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Tensor Portfolio Data Retention and Archival"
+        description="Vriddhi Data Retention and Archival"
     )
     parser.add_argument(
         "--action",
@@ -579,7 +579,7 @@ def main():
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
     logger.info("=" * 60)
-    logger.info("Tensor Portfolio Data Archival")
+    logger.info("Vriddhi Data Archival")
     logger.info("=" * 60)
 
     if args.action == "report":

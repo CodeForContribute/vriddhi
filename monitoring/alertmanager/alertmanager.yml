@@ -1,10 +1,10 @@
-# Tensor Portfolio - Alertmanager Configuration
+# Vriddhi - Alertmanager Configuration
 # Routes alerts to appropriate channels based on severity and service
 
 global:
   # SMTP settings for email alerts
   smtp_smarthost: 'smtp.gmail.com:587'
-  smtp_from: 'alerts@tensor-portfolio.com'
+  smtp_from: 'alerts@vriddhi.com'
   smtp_auth_username: '${SMTP_USERNAME}'
   smtp_auth_password: '${SMTP_PASSWORD}'
   smtp_require_tls: true
@@ -107,7 +107,7 @@ receivers:
         actions:
           - type: button
             text: 'View in Grafana'
-            url: 'https://grafana.tensor-portfolio.com/d/tensor-portfolio-api'
+            url: 'https://grafana.vriddhi.com/d/vriddhi-api'
 
   # Slack - Critical alerts
   - name: 'slack-critical'
@@ -178,10 +178,10 @@ receivers:
   # Email - Weekly summary
   - name: 'email-summary'
     email_configs:
-      - to: 'team@tensor-portfolio.com'
+      - to: 'team@vriddhi.com'
         send_resolved: true
         headers:
-          Subject: '[Tensor Portfolio] Alert: {{ .CommonLabels.alertname }}'
+          Subject: '[Vriddhi] Alert: {{ .CommonLabels.alertname }}'
         html: |
           <h2>Alert: {{ .CommonLabels.alertname }}</h2>
           <p><strong>Severity:</strong> {{ .CommonLabels.severity }}</p>

@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from tensor_portfolio.services.import_service import (
+from vriddhi.services.import_service import (
     BrokerFormat,
     ImportedHolding,
     ImportResult,

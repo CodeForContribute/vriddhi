@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - Logout API Route
+ * Vriddhi - Logout API Route
  *
  * Handles logout by clearing authentication cookies.
  */

@@ -1,5 +1,5 @@
 """
-Pytest configuration and fixtures for Tensor Portfolio tests.
+Pytest configuration and fixtures for Vriddhi tests.
 
 Provides fixtures for:
 - Test database setup (async SQLite in-memory)
@@ -25,9 +25,9 @@ from jose import jwt
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from tensor_portfolio.api.main import app
-from tensor_portfolio.config import Settings
-from tensor_portfolio.data.models import (
+from vriddhi.api.main import app
+from vriddhi.config import Settings
+from vriddhi.data.models import (
     Base,
     Exchange,
     Holding,
@@ -678,8 +678,8 @@ def mock_redis():
 @pytest.fixture
 def mock_broker_adapter():
     """Create a mock broker adapter."""
-    from tensor_portfolio.execution.brokers.base import Holding as BrokerHolding
-    from tensor_portfolio.execution.brokers.base import MarketQuote, OrderResponse, OrderStatus
+    from vriddhi.execution.brokers.base import Holding as BrokerHolding
+    from vriddhi.execution.brokers.base import MarketQuote, OrderResponse, OrderStatus
 
     adapter = MagicMock()
     adapter.get_holdings = AsyncMock(

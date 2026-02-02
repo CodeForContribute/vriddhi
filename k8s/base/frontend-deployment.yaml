@@ -1,18 +1,18 @@
 ---
-# Tensor Portfolio - Frontend Deployment
+# Vriddhi - Frontend Deployment
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: frontend
-  namespace: tensor-portfolio
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: frontend
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/name: vriddhi
       app.kubernetes.io/component: frontend
   strategy:
     type: RollingUpdate
@@ -22,10 +22,10 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: tensor-portfolio
+        app.kubernetes.io/name: vriddhi
         app.kubernetes.io/component: frontend
     spec:
-      serviceAccountName: tensor-portfolio
+      serviceAccountName: vriddhi
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -43,7 +43,7 @@ spec:
 
       containers:
         - name: frontend
-          image: tensor-portfolio/frontend:latest
+          image: vriddhi/frontend:latest
           imagePullPolicy: Always
 
           ports:
@@ -53,7 +53,7 @@ spec:
 
           envFrom:
             - configMapRef:
-                name: tensor-portfolio-frontend-config
+                name: vriddhi-frontend-config
 
           env:
             - name: NODE_ENV
@@ -61,7 +61,7 @@ spec:
             - name: NEXT_PUBLIC_SENTRY_DSN
               valueFrom:
                 secretKeyRef:
-                  name: tensor-portfolio-secrets
+                  name: vriddhi-secrets
                   key: SENTRY_DSN
                   optional: true
 
@@ -117,9 +117,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: frontend-service
-  namespace: tensor-portfolio
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: frontend
 spec:
   type: ClusterIP
@@ -129,7 +129,7 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: frontend
 ---
 # Frontend Pod Disruption Budget
@@ -137,10 +137,10 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: frontend-pdb
-  namespace: tensor-portfolio
+  namespace: vriddhi
 spec:
   minAvailable: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/name: vriddhi
       app.kubernetes.io/component: frontend

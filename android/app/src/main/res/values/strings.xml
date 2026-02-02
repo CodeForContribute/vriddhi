@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tensor Portfolio</string>
-    <string name="app_name_debug">Tensor Portfolio (Dev)</string>
+    <string name="app_name">Vriddhi</string>
+    <string name="app_name_debug">Vriddhi (Dev)</string>
 
     <!-- Navigation -->
     <string name="nav_dashboard">Dashboard</string>

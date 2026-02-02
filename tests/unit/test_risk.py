@@ -8,9 +8,9 @@ used for portfolio risk assessment.
 import numpy as np
 import pytest
 
-from tensor_portfolio.risk.covariance import CovarianceEstimator, CovarianceResult, ShrinkageMethod
-from tensor_portfolio.risk.regime_detector import MarketRegime, RegimeDetector, RegimeFeatures
-from tensor_portfolio.risk.tail_risk import RiskMetrics, TailRiskCalculator, VaRMethod
+from vriddhi.risk.covariance import CovarianceEstimator, CovarianceResult, ShrinkageMethod
+from vriddhi.risk.regime_detector import MarketRegime, RegimeDetector, RegimeFeatures
+from vriddhi.risk.tail_risk import RiskMetrics, TailRiskCalculator, VaRMethod
 
 
 class TestTailRiskCalculator:

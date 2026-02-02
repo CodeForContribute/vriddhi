@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Tensor Portfolio - Database Backup Script
+# Vriddhi - Database Backup Script
 #
 # Creates compressed backups of the PostgreSQL database with:
 # - Full database dump (pg_dump)
@@ -21,20 +21,20 @@ set -euo pipefail
 # Database settings (override via environment variables)
 DB_HOST="${POSTGRES_HOST:-localhost}"
 DB_PORT="${POSTGRES_PORT:-5432}"
-DB_NAME="${POSTGRES_DB:-tensor_portfolio}"
+DB_NAME="${POSTGRES_DB:-vriddhi}"
 DB_USER="${POSTGRES_USER:-tensor}"
 PGPASSWORD="${POSTGRES_PASSWORD:-}"
 export PGPASSWORD
 
 # Backup settings
-BACKUP_DIR="${BACKUP_DIR:-/var/backups/tensor-portfolio}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/vriddhi}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 WAL_ARCHIVE_DIR="${WAL_ARCHIVE_DIR:-${BACKUP_DIR}/wal}"
 
 # S3/Cloud settings
 ENABLE_S3_UPLOAD="${ENABLE_S3_UPLOAD:-false}"
 S3_BUCKET="${S3_BUCKET:-}"
-S3_PREFIX="${S3_PREFIX:-tensor-portfolio/backups}"
+S3_PREFIX="${S3_PREFIX:-vriddhi/backups}"
 
 # Notification settings
 SLACK_WEBHOOK="${SLACK_WEBHOOK:-}"
@@ -72,13 +72,13 @@ send_notification() {
 
         curl -s -X POST "$SLACK_WEBHOOK" \
             -H 'Content-type: application/json' \
-            -d "{\"attachments\":[{\"color\":\"$color\",\"title\":\"Database Backup: ${status^^}\",\"text\":\"$message\",\"footer\":\"Tensor Portfolio Backup\",\"ts\":$(date +%s)}]}" \
+            -d "{\"attachments\":[{\"color\":\"$color\",\"title\":\"Database Backup: ${status^^}\",\"text\":\"$message\",\"footer\":\"Vriddhi Backup\",\"ts\":$(date +%s)}]}" \
             > /dev/null 2>&1 || true
     fi
 
     # Email notification (requires mailx)
     if [[ -n "$EMAIL_RECIPIENT" ]] && command -v mail &> /dev/null; then
-        echo "$message" | mail -s "Tensor Portfolio Backup: ${status^^}" "$EMAIL_RECIPIENT" || true
+        echo "$message" | mail -s "Vriddhi Backup: ${status^^}" "$EMAIL_RECIPIENT" || true
     fi
 }
 
@@ -338,7 +338,7 @@ main() {
     mkdir -p "$BACKUP_DIR"
 
     log_info "========================================="
-    log_info "Tensor Portfolio Database Backup"
+    log_info "Vriddhi Database Backup"
     log_info "========================================="
     log_info "Backup type: $backup_type"
     log_info "Timestamp: $TIMESTAMP"

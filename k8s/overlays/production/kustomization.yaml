@@ -1,11 +1,11 @@
-# Tensor Portfolio - Production Overlay
+# Vriddhi - Production Overlay
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 metadata:
-  name: tensor-portfolio-production
+  name: vriddhi-production
 
-namespace: tensor-portfolio
+namespace: vriddhi
 
 # Base resources
 resources:
@@ -17,11 +17,11 @@ commonLabels:
 
 # Production images with specific tags
 images:
-  - name: tensor-portfolio/api
-    newName: your-registry.azurecr.io/tensor-portfolio-api
+  - name: vriddhi/api
+    newName: your-registry.azurecr.io/vriddhi-api
     newTag: v1.0.0
-  - name: tensor-portfolio/frontend
-    newName: your-registry.azurecr.io/tensor-portfolio-frontend
+  - name: vriddhi/frontend
+    newName: your-registry.azurecr.io/vriddhi-frontend
     newTag: v1.0.0
 
 # Production patches
@@ -82,7 +82,7 @@ patches:
 
 # ConfigMap overrides for production
 configMapGenerator:
-  - name: tensor-portfolio-config
+  - name: vriddhi-config
     behavior: merge
     literals:
       - ENVIRONMENT=production
@@ -92,7 +92,7 @@ configMapGenerator:
 
 # Secret patches (use external secrets in real production)
 secretGenerator:
-  - name: tensor-portfolio-secrets
+  - name: vriddhi-secrets
     behavior: merge
     literals:
       - ENVIRONMENT=production

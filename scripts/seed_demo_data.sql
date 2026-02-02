@@ -7,10 +7,10 @@
 -- 3. Verifying frontend and backend integration
 --
 -- Usage:
---   psql -h localhost -U postgres -d tensor_portfolio -f scripts/seed_demo_data.sql
+--   psql -h localhost -U postgres -d vriddhi -f scripts/seed_demo_data.sql
 --
 -- Demo User Credentials:
---   Email: demo@tensorportfolio.com
+--   Email: demo@vriddhi.com
 --   Password: Demo@123456
 -- ============================================================================
 
@@ -53,7 +53,7 @@ CASCADE;
 INSERT INTO users (id, email, hashed_password, full_name, tax_slab, is_active, is_verified, created_at)
 VALUES (
     'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
-    'demo@tensorportfolio.com',
+    'demo@vriddhi.com',
     '$2b$12$T4khmoJ.J9Y/6FLltUK5HOTluxeSueTT4a12q/GkXtNqPtYFfEK4a', -- Demo@123456
     'Demo User',
     '30%',
@@ -480,7 +480,7 @@ COMMIT;
 -- ============================================================================
 -- Run these to verify the seed data:
 
--- SELECT 'Users' as table_name, COUNT(*) as count FROM users WHERE email = 'demo@tensorportfolio.com'
+-- SELECT 'Users' as table_name, COUNT(*) as count FROM users WHERE email = 'demo@vriddhi.com'
 -- UNION ALL SELECT 'Portfolios', COUNT(*) FROM portfolios WHERE user_id = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'
 -- UNION ALL SELECT 'Holdings', COUNT(*) FROM holdings WHERE portfolio_id = 'b1b2c3d4-e5f6-7890-abcd-ef1234567890'
 -- UNION ALL SELECT 'Tax Lots', COUNT(*) FROM tax_lots WHERE portfolio_id = 'b1b2c3d4-e5f6-7890-abcd-ef1234567890'

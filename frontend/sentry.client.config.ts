@@ -1,4 +1,4 @@
-// Tensor Portfolio - Sentry Client Configuration
+// Vriddhi - Sentry Client Configuration
 // Frontend error tracking and performance monitoring
 
 import * as Sentry from "@sentry/nextjs";
@@ -10,7 +10,7 @@ Sentry.init({
 
   // Environment and release
   environment: process.env.NEXT_PUBLIC_ENVIRONMENT || "development",
-  release: `tensor-portfolio-frontend@${process.env.NEXT_PUBLIC_VERSION || "1.0.0"}`,
+  release: `vriddhi-frontend@${process.env.NEXT_PUBLIC_VERSION || "1.0.0"}`,
 
   // Performance monitoring
   tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1.0,
@@ -104,7 +104,7 @@ Sentry.init({
 
   // Only track errors from our domain
   allowUrls: [
-    /tensor-portfolio\.com/,
+    /vriddhi\.com/,
     /localhost/,
     /127\.0\.0\.1/,
   ],

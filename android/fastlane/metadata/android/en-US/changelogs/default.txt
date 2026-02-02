@@ -1,6 +1,6 @@
 What's New in Version 1.0:
 
-• Launch of Tensor Portfolio app
+• Launch of Vriddhi app
 • Connect your Zerodha, Upstox, or Groww account
 • AI-powered portfolio optimization
 • Comprehensive tax tracking (STCG/LTCG)

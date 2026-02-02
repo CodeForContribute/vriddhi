@@ -1,7 +1,7 @@
 # Mobile Security Audit Checklist
-## Tensor Portfolio - Android
+## Vriddhi - Android
 
-This checklist covers security requirements for the Tensor Portfolio mobile applications.
+This checklist covers security requirements for the Vriddhi mobile applications.
 Complete all items before production release.
 
 ---

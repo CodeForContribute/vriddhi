@@ -45,7 +45,7 @@ class TestMPSFitting:
 
     def test_mps_initialization(self):
         """Test MPS initialization with correct dimensions."""
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(num_assets=4, physical_dim=15, bond_dim=8)
 
@@ -55,7 +55,7 @@ class TestMPSFitting:
 
     def test_mps_fitting(self, historical_returns):
         """Test MPS fitting to historical data."""
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=historical_returns.shape[1],
@@ -70,7 +70,7 @@ class TestMPSFitting:
 
     def test_mps_tensor_shapes(self, historical_returns):
         """Test that MPS tensors have correct shapes."""
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.mps import MatrixProductState
 
         physical_dim = 20
         mps = MatrixProductState(
@@ -95,7 +95,7 @@ class TestMPSFitting:
 
     def test_mps_normalization(self, historical_returns):
         """Test that fitted MPS is properly normalized."""
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=historical_returns.shape[1],
@@ -146,8 +146,8 @@ class TestDMRGOptimizer:
 
     def test_dmrg_optimizer_initialization(self, sample_returns):
         """Test DMRG optimizer initialization."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
@@ -163,8 +163,8 @@ class TestDMRGOptimizer:
 
     def test_dmrg_optimization(self, sample_returns):
         """Test DMRG optimization convergence."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         # Fit MPS
         mps = MatrixProductState(
@@ -184,8 +184,8 @@ class TestDMRGOptimizer:
 
     def test_dmrg_truncation_error(self, sample_returns):
         """Test DMRG truncation error calculation."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
@@ -203,8 +203,8 @@ class TestDMRGOptimizer:
 
     def test_portfolio_weights_constraints(self, sample_returns):
         """Test that optimized weights satisfy basic constraints."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
@@ -226,8 +226,8 @@ class TestDMRGOptimizer:
 
     def test_risk_return_tradeoff(self, sample_returns):
         """Test that higher risk aversion leads to lower volatility."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         mps = MatrixProductState(
             num_assets=sample_returns.shape[1],
@@ -298,7 +298,7 @@ class TestTaxAwareOptimization:
 
     def test_tax_lot_tracker_basics(self, holdings_with_lots):
         """Test TaxLotTracker basic functionality."""
-        from tensor_portfolio.tax.lot_tracker import LotSource, TaxLot, TaxLotTracker
+        from vriddhi.tax.lot_tracker import LotSource, TaxLot, TaxLotTracker
 
         portfolio_id = uuid4()
         tracker = TaxLotTracker(portfolio_id=portfolio_id)
@@ -320,7 +320,7 @@ class TestTaxAwareOptimization:
 
     def test_ltcg_eligibility(self):
         """Test LTCG eligibility calculation."""
-        from tensor_portfolio.tax.lot_tracker import TaxLot
+        from vriddhi.tax.lot_tracker import TaxLot
 
         # Old lot (more than 12 months)
         old_lot = TaxLot(
@@ -434,8 +434,8 @@ class TestEndToEndPipeline:
     @pytest.mark.asyncio
     async def test_full_optimization_flow(self, sample_portfolio, market_data):
         """Test complete optimization flow from data to trades."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         symbols = list(market_data.keys())
         returns_matrix = np.column_stack([market_data[s] for s in symbols])
@@ -468,8 +468,8 @@ class TestEndToEndPipeline:
     @pytest.mark.asyncio
     async def test_optimization_result_metrics(self, sample_portfolio, market_data):
         """Test that optimization returns expected metrics."""
-        from tensor_portfolio.core.dmrg_optimizer import DMRGOptimizer
-        from tensor_portfolio.core.mps import MatrixProductState
+        from vriddhi.core.dmrg_optimizer import DMRGOptimizer
+        from vriddhi.core.mps import MatrixProductState
 
         symbols = list(market_data.keys())
         returns_matrix = np.column_stack([market_data[s] for s in symbols])

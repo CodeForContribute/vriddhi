@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 # Import the FastAPI app
-from tensor_portfolio.api.main import app
+from vriddhi.api.main import app
 
 
 # All API endpoints that the frontend expects
@@ -311,7 +311,7 @@ def generate_api_report():
         python -c "from tests.test_api_contract import generate_api_report; generate_api_report()"
     """
     from fastapi.testclient import TestClient
-    from tensor_portfolio.api.main import app
+    from vriddhi.api.main import app
 
     client = TestClient(app)
     backend_routes = get_backend_routes(client)

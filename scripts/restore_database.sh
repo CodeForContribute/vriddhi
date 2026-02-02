@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Tensor Portfolio - Database Restore Script
+# Vriddhi - Database Restore Script
 #
 # Restores PostgreSQL database from backup with:
 # - Full restore from pg_dump
@@ -21,13 +21,13 @@ set -euo pipefail
 # Database settings
 DB_HOST="${POSTGRES_HOST:-localhost}"
 DB_PORT="${POSTGRES_PORT:-5432}"
-DB_NAME="${POSTGRES_DB:-tensor_portfolio}"
+DB_NAME="${POSTGRES_DB:-vriddhi}"
 DB_USER="${POSTGRES_USER:-tensor}"
 PGPASSWORD="${POSTGRES_PASSWORD:-}"
 export PGPASSWORD
 
 # Backup settings
-BACKUP_DIR="${BACKUP_DIR:-/var/backups/tensor-portfolio}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/vriddhi}"
 WAL_ARCHIVE_DIR="${WAL_ARCHIVE_DIR:-${BACKUP_DIR}/wal}"
 
 # Logging
@@ -375,7 +375,7 @@ show_usage() {
     echo "Environment variables:"
     echo "  POSTGRES_HOST     - Database host (default: localhost)"
     echo "  POSTGRES_PORT     - Database port (default: 5432)"
-    echo "  POSTGRES_DB       - Database name (default: tensor_portfolio)"
+    echo "  POSTGRES_DB       - Database name (default: vriddhi)"
     echo "  POSTGRES_USER     - Database user (default: tensor)"
     echo "  POSTGRES_PASSWORD - Database password"
 }
@@ -435,7 +435,7 @@ main() {
     mkdir -p "$(dirname "$LOG_FILE")"
 
     log_info "========================================="
-    log_info "Tensor Portfolio Database Restore"
+    log_info "Vriddhi Database Restore"
     log_info "========================================="
 
     check_prerequisites

@@ -1,8 +1,8 @@
-# Tensor Portfolio ProGuard Rules
+# Vriddhi ProGuard Rules
 
 # Keep all data classes used for API serialization
--keepclassmembers class com.tensorportfolio.data.network.** { *; }
--keepclassmembers class com.tensorportfolio.domain.entities.** { *; }
+-keepclassmembers class com.vriddhi.data.network.** { *; }
+-keepclassmembers class com.vriddhi.domain.entities.** { *; }
 
 # Moshi
 -keepclasseswithmembers class * {
@@ -59,7 +59,7 @@
 -dontwarn androidx.compose.**
 
 # Keep application class
--keep class com.tensorportfolio.TensorPortfolioApp { *; }
+-keep class com.vriddhi.VriddhiApp { *; }
 
 # Crashlytics
 -keepattributes *Annotation*

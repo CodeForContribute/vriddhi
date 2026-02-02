@@ -1,10 +1,10 @@
 -- =============================================================================
--- Tensor Portfolio - TimescaleDB Optimization Script
+-- Vriddhi - TimescaleDB Optimization Script
 --
 -- Configures compression, continuous aggregates, and retention policies
 -- for optimal time-series data management.
 --
--- Run with: psql -d tensor_portfolio -f optimize_timescale.sql
+-- Run with: psql -d vriddhi -f optimize_timescale.sql
 -- =============================================================================
 
 -- Verify TimescaleDB is loaded

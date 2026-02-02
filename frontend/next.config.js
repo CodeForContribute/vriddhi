@@ -98,8 +98,8 @@ const nextConfig = {
   // Image optimization
   images: {
     domains: [
-      'tensor-portfolio.com',
-      'cdn.tensor-portfolio.com',
+      'vriddhi.com',
+      'cdn.vriddhi.com',
       'images.unsplash.com',
     ],
     formats: ['image/avif', 'image/webp'],
@@ -166,7 +166,7 @@ const nextConfig = {
             {
               source: '/:path*',
               has: [{ type: 'header', key: 'x-forwarded-proto', value: 'http' }],
-              destination: 'https://tensor-portfolio.com/:path*',
+              destination: 'https://vriddhi.com/:path*',
               permanent: true,
             },
           ]
@@ -268,8 +268,8 @@ const sentryWebpackPluginOptions = {
   silent: true,
 
   // Organization and project from Sentry
-  org: process.env.SENTRY_ORG || 'tensor-portfolio',
-  project: process.env.SENTRY_PROJECT || 'tensor-portfolio-frontend',
+  org: process.env.SENTRY_ORG || 'vriddhi',
+  project: process.env.SENTRY_PROJECT || 'vriddhi-frontend',
 
   // Auth token for uploading source maps
   authToken: process.env.SENTRY_AUTH_TOKEN,

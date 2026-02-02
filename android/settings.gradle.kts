@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TensorPortfolio"
+rootProject.name = "Vriddhi"
 include(":app")

@@ -1,6 +1,8 @@
-# Tensor Network Portfolio Optimization Platform
+# Vriddhi - AI-Powered Portfolio Optimization
 
 A production-grade portfolio optimization platform for Indian retail investors using tensor network methods (Matrix Product States) as the core mathematical engine.
+
+> **Vriddhi** (वृद्धि) - Sanskrit for "growth" or "prosperity"
 
 ## Features
 
@@ -69,7 +71,7 @@ pip install -e ".[dev]"
 alembic upgrade head
 
 # Start API server
-uvicorn tensor_portfolio.api.main:app --reload --port 8000
+uvicorn vriddhi.api.main:app --reload --port 8000
 ```
 
 **Frontend:**
@@ -81,14 +83,14 @@ npm run dev
 
 **Celery Worker (for background jobs):**
 ```bash
-celery -A tensor_portfolio.workers.celery_app worker --loglevel=info
+celery -A vriddhi.workers.celery_app worker --loglevel=info
 ```
 
 ## Project Structure
 
 ```
-tensor-portfolio/
-├── src/tensor_portfolio/
+vriddhi/
+├── src/vriddhi/
 │   ├── api/          # FastAPI routes and endpoints
 │   ├── core/         # Core tensor network optimization logic
 │   ├── data/         # Data fetching and processing
@@ -125,10 +127,10 @@ Copy `.env.example` to `.env` and configure:
 pytest
 
 # Run with coverage
-pytest --cov=tensor_portfolio
+pytest --cov=vriddhi
 
 # Type checking
-mypy src/tensor_portfolio
+mypy src/vriddhi
 
 # Linting
 ruff check src/

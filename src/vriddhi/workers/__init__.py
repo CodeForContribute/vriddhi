@@ -1,0 +1,21 @@
+"""
+Background Workers.
+
+Celery-based background task processing for:
+- Portfolio optimization
+- Data synchronization
+- Report generation
+"""
+
+from vriddhi.workers.celery_app import celery_app
+from vriddhi.workers.data_sync import sync_fii_dii, sync_nav, sync_prices
+from vriddhi.workers.optimization import run_backtest, run_optimization
+
+__all__ = [
+    "celery_app",
+    "run_optimization",
+    "run_backtest",
+    "sync_prices",
+    "sync_nav",
+    "sync_fii_dii",
+]

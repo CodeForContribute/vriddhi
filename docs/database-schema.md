@@ -1,6 +1,6 @@
-# Tensor Portfolio - Database Schema Documentation
+# Vriddhi - Database Schema Documentation
 
-This document provides comprehensive documentation of the Tensor Portfolio database schema, built on PostgreSQL with TimescaleDB for time-series data.
+This document provides comprehensive documentation of the Vriddhi database schema, built on PostgreSQL with TimescaleDB for time-series data.
 
 ## Table of Contents
 

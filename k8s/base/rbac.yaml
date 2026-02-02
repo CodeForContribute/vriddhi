@@ -1,19 +1,19 @@
 ---
-# Tensor Portfolio - Service Account
+# Vriddhi - Service Account
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: tensor-portfolio
-  namespace: tensor-portfolio
+  name: vriddhi
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
 ---
 # Role for application pods
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: tensor-portfolio-role
-  namespace: tensor-portfolio
+  name: vriddhi-role
+  namespace: vriddhi
 rules:
   # Allow reading configmaps and secrets
   - apiGroups: [""]
@@ -34,13 +34,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: tensor-portfolio-rolebinding
-  namespace: tensor-portfolio
+  name: vriddhi-rolebinding
+  namespace: vriddhi
 subjects:
   - kind: ServiceAccount
-    name: tensor-portfolio
-    namespace: tensor-portfolio
+    name: vriddhi
+    namespace: vriddhi
 roleRef:
   kind: Role
-  name: tensor-portfolio-role
+  name: vriddhi-role
   apiGroup: rbac.authorization.k8s.io

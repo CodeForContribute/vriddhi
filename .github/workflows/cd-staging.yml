@@ -1,4 +1,4 @@
-# Tensor Portfolio - Continuous Deployment to Staging
+# Vriddhi - Continuous Deployment to Staging
 # Runs when code is merged to develop branch
 
 name: Deploy to Staging
@@ -144,7 +144,7 @@ jobs:
           FRONTEND_IMAGE: ${{ needs.build-and-push.outputs.frontend_image }}
         run: |
           ssh $STAGING_USER@$STAGING_HOST << 'EOF'
-            cd /opt/tensor-portfolio
+            cd /opt/vriddhi
 
             # Pull latest images
             docker compose -f docker-compose.yml -f docker-compose.staging.yml pull
@@ -165,10 +165,10 @@ jobs:
       - name: Run smoke tests
         run: |
           # Basic health check
-          curl -f https://staging.tensor-portfolio.example.com/health
+          curl -f https://staging.vriddhi.example.com/health
 
           # API health
-          curl -f https://staging.tensor-portfolio.example.com/api/v1/health
+          curl -f https://staging.vriddhi.example.com/api/v1/health
 
       - name: Notify deployment
         if: always()
@@ -213,6 +213,6 @@ jobs:
 
       - name: Run API integration tests
         env:
-          API_URL: https://staging.tensor-portfolio.example.com
+          API_URL: https://staging.vriddhi.example.com
         run: |
           pytest tests/staging/ -v --tb=short || true

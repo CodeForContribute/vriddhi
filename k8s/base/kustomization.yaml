@@ -1,15 +1,15 @@
-# Tensor Portfolio - Kustomize Base
+# Vriddhi - Kustomize Base
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 metadata:
-  name: tensor-portfolio-base
+  name: vriddhi-base
 
-namespace: tensor-portfolio
+namespace: vriddhi
 
 # Common labels
 commonLabels:
-  app.kubernetes.io/name: tensor-portfolio
+  app.kubernetes.io/name: vriddhi
   app.kubernetes.io/managed-by: kustomize
 
 resources:
@@ -25,9 +25,9 @@ resources:
 
 # Images (to be overridden in overlays)
 images:
-  - name: tensor-portfolio/api
-    newName: your-registry/tensor-portfolio-api
+  - name: vriddhi/api
+    newName: your-registry/vriddhi-api
     newTag: latest
-  - name: tensor-portfolio/frontend
-    newName: your-registry/tensor-portfolio-frontend
+  - name: vriddhi/frontend
+    newName: your-registry/vriddhi-frontend
     newTag: latest

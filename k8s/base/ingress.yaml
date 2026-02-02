@@ -1,13 +1,13 @@
 ---
-# Tensor Portfolio - Ingress Configuration
+# Vriddhi - Ingress Configuration
 # Using NGINX Ingress Controller
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: tensor-portfolio-ingress
-  namespace: tensor-portfolio
+  name: vriddhi-ingress
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: ingress
   annotations:
     # NGINX Ingress annotations
@@ -29,7 +29,7 @@ metadata:
 
     # CORS
     nginx.ingress.kubernetes.io/enable-cors: "true"
-    nginx.ingress.kubernetes.io/cors-allow-origin: "https://tensor-portfolio.com"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://vriddhi.com"
     nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, PATCH, OPTIONS"
     nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization"
 
@@ -47,13 +47,13 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - tensor-portfolio.com
-        - www.tensor-portfolio.com
-        - api.tensor-portfolio.com
-      secretName: tensor-portfolio-tls
+        - vriddhi.com
+        - www.vriddhi.com
+        - api.vriddhi.com
+      secretName: vriddhi-tls
   rules:
     # API subdomain
-    - host: api.tensor-portfolio.com
+    - host: api.vriddhi.com
       http:
         paths:
           - path: /
@@ -65,7 +65,7 @@ spec:
                   number: 8000
 
     # Main domain - frontend
-    - host: tensor-portfolio.com
+    - host: vriddhi.com
       http:
         paths:
           - path: /api
@@ -84,7 +84,7 @@ spec:
                   number: 3000
 
     # WWW redirect handled by frontend
-    - host: www.tensor-portfolio.com
+    - host: www.vriddhi.com
       http:
         paths:
           - path: /
@@ -99,15 +99,15 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: tensor-portfolio-cert
-  namespace: tensor-portfolio
+  name: vriddhi-cert
+  namespace: vriddhi
 spec:
-  secretName: tensor-portfolio-tls
+  secretName: vriddhi-tls
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
-  commonName: tensor-portfolio.com
+  commonName: vriddhi.com
   dnsNames:
-    - tensor-portfolio.com
-    - www.tensor-portfolio.com
-    - api.tensor-portfolio.com
+    - vriddhi.com
+    - www.vriddhi.com
+    - api.vriddhi.com

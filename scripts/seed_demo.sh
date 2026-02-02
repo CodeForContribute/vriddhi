@@ -14,7 +14,7 @@
 #
 # Environment Variables:
 #   DATABASE_URL - PostgreSQL connection string
-#                  Default: postgresql://postgres:postgres@localhost:5432/tensor_portfolio
+#                  Default: postgresql://postgres:postgres@localhost:5432/vriddhi
 # ============================================================================
 
 set -e
@@ -27,7 +27,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Default database URL
-DATABASE_URL="${DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/tensor_portfolio}"
+DATABASE_URL="${DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/vriddhi}"
 
 # Parse command line arguments
 VERIFY_ONLY=false
@@ -93,7 +93,7 @@ if $VERIFY_ONLY; then
     echo ""
 
     psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -c "
-        SELECT 'Users' as table_name, COUNT(*) as count FROM users WHERE email = 'demo@tensorportfolio.com'
+        SELECT 'Users' as table_name, COUNT(*) as count FROM users WHERE email = 'demo@vriddhi.com'
         UNION ALL SELECT 'Portfolios', COUNT(*) FROM portfolios WHERE user_id = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'
         UNION ALL SELECT 'Holdings', COUNT(*) FROM holdings WHERE portfolio_id = 'b1b2c3d4-e5f6-7890-abcd-ef1234567890'
         UNION ALL SELECT 'Tax Lots', COUNT(*) FROM tax_lots WHERE portfolio_id = 'b1b2c3d4-e5f6-7890-abcd-ef1234567890'
@@ -118,17 +118,17 @@ if $CLEAN_ONLY; then
     echo -e "${YELLOW}Cleaning demo data...${NC}"
 
     psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -c "
-        DELETE FROM notifications WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com');
-        DELETE FROM watchlist_items WHERE watchlist_id IN (SELECT id FROM watchlists WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com'));
-        DELETE FROM watchlists WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com');
-        DELETE FROM trades WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com'));
-        DELETE FROM tax_lots WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com'));
-        DELETE FROM holdings WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com'));
-        DELETE FROM optimization_runs WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com'));
-        DELETE FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com');
-        DELETE FROM broker_connections WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com');
-        DELETE FROM device_tokens WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@tensorportfolio.com');
-        DELETE FROM users WHERE email = 'demo@tensorportfolio.com';
+        DELETE FROM notifications WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com');
+        DELETE FROM watchlist_items WHERE watchlist_id IN (SELECT id FROM watchlists WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com'));
+        DELETE FROM watchlists WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com');
+        DELETE FROM trades WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com'));
+        DELETE FROM tax_lots WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com'));
+        DELETE FROM holdings WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com'));
+        DELETE FROM optimization_runs WHERE portfolio_id IN (SELECT id FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com'));
+        DELETE FROM portfolios WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com');
+        DELETE FROM broker_connections WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com');
+        DELETE FROM device_tokens WHERE user_id IN (SELECT id FROM users WHERE email = 'demo@vriddhi.com');
+        DELETE FROM users WHERE email = 'demo@vriddhi.com';
     " 2>/dev/null
 
     echo -e "${GREEN}Demo data cleaned!${NC}"
@@ -147,7 +147,7 @@ echo -e "${GREEN}   Demo data seeded successfully!${NC}"
 echo -e "${GREEN}============================================${NC}"
 echo ""
 echo -e "Demo User Credentials:"
-echo -e "  Email:    ${YELLOW}demo@tensorportfolio.com${NC}"
+echo -e "  Email:    ${YELLOW}demo@vriddhi.com${NC}"
 echo -e "  Password: ${YELLOW}Demo@123456${NC}"
 echo ""
 echo -e "To verify the data, run:"

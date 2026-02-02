@@ -1,6 +1,6 @@
-# Tensor Portfolio - Performance Baselines
+# Vriddhi - Performance Baselines
 
-This document defines the performance baselines, SLOs (Service Level Objectives), and benchmarking procedures for the Tensor Portfolio platform.
+This document defines the performance baselines, SLOs (Service Level Objectives), and benchmarking procedures for the Vriddhi platform.
 
 ## Table of Contents
 
@@ -178,8 +178,8 @@ This document defines the performance baselines, SLOs (Service Level Objectives)
 
 ```
 Local:      http://localhost:8000
-Staging:    https://staging-api.tensor-portfolio.com
-Production: https://api.tensor-portfolio.com (read-only tests)
+Staging:    https://staging-api.vriddhi.com
+Production: https://api.vriddhi.com (read-only tests)
 ```
 
 ### Running Load Tests

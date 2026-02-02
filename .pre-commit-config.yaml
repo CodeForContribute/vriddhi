@@ -1,4 +1,4 @@
-# Tensor Portfolio - Pre-commit Configuration
+# Vriddhi - Pre-commit Configuration
 # Install: pip install pre-commit && pre-commit install
 
 repos:

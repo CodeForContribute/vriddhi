@@ -1,11 +1,11 @@
 ---
-# Tensor Portfolio - Kubernetes Namespace
+# Vriddhi - Kubernetes Namespace
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: tensor-portfolio
+  name: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: namespace
     environment: production
 ---
@@ -13,8 +13,8 @@ metadata:
 apiVersion: v1
 kind: ResourceQuota
 metadata:
-  name: tensor-portfolio-quota
-  namespace: tensor-portfolio
+  name: vriddhi-quota
+  namespace: vriddhi
 spec:
   hard:
     requests.cpu: "8"
@@ -30,8 +30,8 @@ spec:
 apiVersion: v1
 kind: LimitRange
 metadata:
-  name: tensor-portfolio-limits
-  namespace: tensor-portfolio
+  name: vriddhi-limits
+  namespace: vriddhi
 spec:
   limits:
     - default:
@@ -47,7 +47,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-ingress
-  namespace: tensor-portfolio
+  namespace: vriddhi
 spec:
   podSelector: {}
   policyTypes:
@@ -58,7 +58,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-internal
-  namespace: tensor-portfolio
+  namespace: vriddhi
 spec:
   podSelector: {}
   policyTypes:
@@ -67,4 +67,4 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: tensor-portfolio
+              kubernetes.io/metadata.name: vriddhi

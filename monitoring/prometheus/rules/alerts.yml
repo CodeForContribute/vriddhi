@@ -1,4 +1,4 @@
-# Tensor Portfolio - Prometheus Alerting Rules
+# Vriddhi - Prometheus Alerting Rules
 
 groups:
   # ==========================================================================
@@ -13,7 +13,7 @@ groups:
         for: 5m
         labels:
           severity: critical
-          service: tensor-portfolio-api
+          service: vriddhi-api
         annotations:
           summary: "High error rate detected"
           description: "Error rate is {{ $value | humanizePercentage }} (threshold: 5%)"
@@ -25,17 +25,17 @@ groups:
         for: 5m
         labels:
           severity: warning
-          service: tensor-portfolio-api
+          service: vriddhi-api
         annotations:
           summary: "High API latency detected"
           description: "95th percentile latency for {{ $labels.endpoint }} is {{ $value | humanizeDuration }}"
 
       - alert: APIDown
-        expr: up{job="tensor-portfolio-api"} == 0
+        expr: up{job="vriddhi-api"} == 0
         for: 1m
         labels:
           severity: critical
-          service: tensor-portfolio-api
+          service: vriddhi-api
         annotations:
           summary: "API instance is down"
           description: "API instance {{ $labels.instance }} has been down for more than 1 minute"
@@ -45,7 +45,7 @@ groups:
         for: 5m
         labels:
           severity: warning
-          service: tensor-portfolio-api
+          service: vriddhi-api
         annotations:
           summary: "Too many open connections"
           description: "{{ $value }} requests currently in progress"
@@ -62,7 +62,7 @@ groups:
         for: 15m
         labels:
           severity: warning
-          service: tensor-portfolio-optimizer
+          service: vriddhi-optimizer
         annotations:
           summary: "High optimization failure rate"
           description: "{{ $value | humanizePercentage }} of optimizations are failing"
@@ -74,7 +74,7 @@ groups:
         for: 30m
         labels:
           severity: warning
-          service: tensor-portfolio-optimizer
+          service: vriddhi-optimizer
         annotations:
           summary: "Slow optimization detected"
           description: "95th percentile optimization time is {{ $value | humanizeDuration }}"

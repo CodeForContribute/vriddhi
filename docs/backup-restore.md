@@ -1,8 +1,8 @@
-# Tensor Portfolio - Backup and Restore Procedures
+# Vriddhi - Backup and Restore Procedures
 
 ## Overview
 
-This document describes the backup, restore, and data retention procedures for the Tensor Portfolio application. Following these procedures ensures data safety, compliance with regulatory requirements, and quick recovery in case of failures.
+This document describes the backup, restore, and data retention procedures for the Vriddhi application. Following these procedures ensures data safety, compliance with regulatory requirements, and quick recovery in case of failures.
 
 ## Table of Contents
 
@@ -51,10 +51,10 @@ This document describes the backup, restore, and data retention procedures for t
 ```bash
 export POSTGRES_HOST=localhost
 export POSTGRES_PORT=5432
-export POSTGRES_DB=tensor_portfolio
+export POSTGRES_DB=vriddhi
 export POSTGRES_USER=tensor
 export POSTGRES_PASSWORD=your_secure_password
-export BACKUP_DIR=/var/backups/tensor-portfolio
+export BACKUP_DIR=/var/backups/vriddhi
 export BACKUP_RETENTION_DAYS=30
 export ENABLE_S3_UPLOAD=true
 export S3_BUCKET=your-backup-bucket
@@ -65,20 +65,20 @@ export S3_BUCKET=your-backup-bucket
 ```bash
 # Add to crontab (crontab -e)
 # Daily full backup at 2 AM
-0 2 * * * /opt/tensor-portfolio/scripts/backup_database.sh full --upload >> /var/log/tensor-backup.log 2>&1
+0 2 * * * /opt/vriddhi/scripts/backup_database.sh full --upload >> /var/log/tensor-backup.log 2>&1
 
 # Weekly schema backup on Sunday at 3 AM
-0 3 * * 0 /opt/tensor-portfolio/scripts/backup_database.sh schema >> /var/log/tensor-backup.log 2>&1
+0 3 * * 0 /opt/vriddhi/scripts/backup_database.sh schema >> /var/log/tensor-backup.log 2>&1
 ```
 
 3. **Verify backup automation:**
 
 ```bash
 # Check last backup
-ls -la /var/backups/tensor-portfolio/latest_full.dump
+ls -la /var/backups/vriddhi/latest_full.dump
 
 # Check backup logs
-tail -f /var/backups/tensor-portfolio/backup.log
+tail -f /var/backups/vriddhi/backup.log
 ```
 
 ### Monitoring Backup Health
@@ -112,7 +112,7 @@ Set up alerts for:
 ./scripts/backup_database.sh table trades
 
 # Backup with custom output
-pg_dump -h localhost -U tensor -d tensor_portfolio \
+pg_dump -h localhost -U tensor -d vriddhi \
     -t trades -t tax_lots \
     -Fc -f /backup/trades_taxlots.dump
 ```
@@ -126,10 +126,10 @@ Before any deployment or migration:
 ./scripts/backup_database.sh full
 
 # Verify backup
-./scripts/restore_database.sh /var/backups/tensor-portfolio/latest_full.dump verify
+./scripts/restore_database.sh /var/backups/vriddhi/latest_full.dump verify
 
 # Document backup location
-echo "Pre-deployment backup: $(readlink /var/backups/tensor-portfolio/latest_full.dump)"
+echo "Pre-deployment backup: $(readlink /var/backups/vriddhi/latest_full.dump)"
 ```
 
 ---
@@ -153,20 +153,20 @@ echo "Pre-deployment backup: $(readlink /var/backups/tensor-portfolio/latest_ful
 
 ```bash
 # 1. Stop application
-systemctl stop tensor-portfolio
+systemctl stop vriddhi
 
 # 2. Rename databases
-psql -U postgres -c "ALTER DATABASE tensor_portfolio RENAME TO tensor_portfolio_old"
-psql -U postgres -c "ALTER DATABASE tensor_restored RENAME TO tensor_portfolio"
+psql -U postgres -c "ALTER DATABASE vriddhi RENAME TO vriddhi_old"
+psql -U postgres -c "ALTER DATABASE tensor_restored RENAME TO vriddhi"
 
 # 3. Verify
-psql -U tensor -d tensor_portfolio -c "SELECT count(*) FROM users"
+psql -U tensor -d vriddhi -c "SELECT count(*) FROM users"
 
 # 4. Start application
-systemctl start tensor-portfolio
+systemctl start vriddhi
 
 # 5. If successful, drop old database after verification period
-# psql -U postgres -c "DROP DATABASE tensor_portfolio_old"
+# psql -U postgres -c "DROP DATABASE vriddhi_old"
 ```
 
 ### Table-Specific Restore
@@ -176,7 +176,7 @@ systemctl start tensor-portfolio
 ./scripts/restore_database.sh /path/to/backup.dump table trades
 
 # Restore from SQL dump
-psql -U tensor -d tensor_portfolio < trades_backup.sql
+psql -U tensor -d vriddhi < trades_backup.sql
 ```
 
 ### Emergency Restore Checklist
@@ -206,7 +206,7 @@ psql -U tensor -d tensor_portfolio < trades_backup.sql
 -- postgresql.conf
 wal_level = replica
 archive_mode = on
-archive_command = '/opt/tensor-portfolio/scripts/backup_database.sh wal %p %f'
+archive_command = '/opt/vriddhi/scripts/backup_database.sh wal %p %f'
 ```
 
 ### Recovery Steps
@@ -233,7 +233,7 @@ touch /var/lib/postgresql/14/main/recovery.signal
 
 # Add to postgresql.conf
 cat >> /var/lib/postgresql/14/main/postgresql.conf << EOF
-restore_command = 'cp /var/backups/tensor-portfolio/wal/%f %p'
+restore_command = 'cp /var/backups/vriddhi/wal/%f %p'
 recovery_target_time = '2024-01-15 14:30:00+05:30'
 recovery_target_action = 'promote'
 EOF
@@ -246,7 +246,7 @@ systemctl start postgresql
 
 6. **Verify recovery:**
 ```bash
-psql -U tensor -d tensor_portfolio -c "SELECT max(created_at) FROM audit_logs"
+psql -U tensor -d vriddhi -c "SELECT max(created_at) FROM audit_logs"
 ```
 
 ---
@@ -338,10 +338,10 @@ python scripts/archive_old_data.py --action gdpr-delete --user-id USER_UUID --ha
 ```bash
 # On standby server or new instance
 # 1. Restore from S3
-aws s3 cp s3://backup-bucket/tensor-portfolio/backups/latest.dump /tmp/
+aws s3 cp s3://backup-bucket/vriddhi/backups/latest.dump /tmp/
 
 # 2. Restore database
-./scripts/restore_database.sh /tmp/latest.dump --target-db tensor_portfolio
+./scripts/restore_database.sh /tmp/latest.dump --target-db vriddhi
 
 # 3. Update DNS/load balancer to point to new server
 ```
@@ -369,7 +369,7 @@ aws s3 cp s3://backup-bucket/tensor-portfolio/backups/latest.dump /tmp/
 ./scripts/backup_database.sh full
 
 # 2. Restore to test database
-./scripts/restore_database.sh /var/backups/tensor-portfolio/latest_full.dump \
+./scripts/restore_database.sh /var/backups/vriddhi/latest_full.dump \
     --target-db tensor_test_restore
 
 # 3. Verify row counts
@@ -412,10 +412,10 @@ psql -U postgres -c "DROP DATABASE tensor_test_restore"
 
 ```bash
 # List all backups
-ls -la /var/backups/tensor-portfolio/
+ls -la /var/backups/vriddhi/
 
 # Check backup size
-du -sh /var/backups/tensor-portfolio/*
+du -sh /var/backups/vriddhi/*
 
 # Verify backup integrity
 pg_restore -l /path/to/backup.dump | head -20
@@ -445,6 +445,6 @@ psql -c "SELECT * FROM timescaledb_information.continuous_aggregates"
 
 ### Contact Information
 
-- **On-Call DBA**: dba-oncall@tensor-portfolio.com
-- **Infrastructure Team**: infra@tensor-portfolio.com
+- **On-Call DBA**: dba-oncall@vriddhi.com
+- **Infrastructure Team**: infra@vriddhi.com
 - **Emergency Hotline**: +91-XXX-XXX-XXXX

@@ -1,18 +1,18 @@
 ---
-# Tensor Portfolio - Celery Worker Deployment
+# Vriddhi - Celery Worker Deployment
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: worker
-  namespace: tensor-portfolio
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: worker
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/name: vriddhi
       app.kubernetes.io/component: worker
   strategy:
     type: RollingUpdate
@@ -22,14 +22,14 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: tensor-portfolio
+        app.kubernetes.io/name: vriddhi
         app.kubernetes.io/component: worker
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9808"
         prometheus.io/path: "/metrics"
     spec:
-      serviceAccountName: tensor-portfolio
+      serviceAccountName: vriddhi
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -47,12 +47,12 @@ spec:
 
       containers:
         - name: worker
-          image: tensor-portfolio/api:latest
+          image: vriddhi/api:latest
           imagePullPolicy: Always
           command: ["celery"]
           args:
             - "-A"
-            - "tensor_portfolio.tasks"
+            - "vriddhi.tasks"
             - "worker"
             - "--loglevel=info"
             - "--concurrency=4"
@@ -66,9 +66,9 @@ spec:
 
           envFrom:
             - configMapRef:
-                name: tensor-portfolio-config
+                name: vriddhi-config
             - secretRef:
-                name: tensor-portfolio-secrets
+                name: vriddhi-secrets
 
           env:
             - name: DATABASE_URL
@@ -92,7 +92,7 @@ spec:
               command:
                 - celery
                 - "-A"
-                - "tensor_portfolio.tasks"
+                - "vriddhi.tasks"
                 - "inspect"
                 - "ping"
                 - "-d"
@@ -124,25 +124,25 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: celery-beat
-  namespace: tensor-portfolio
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: celery-beat
 spec:
   replicas: 1  # Only one beat instance allowed
   selector:
     matchLabels:
-      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/name: vriddhi
       app.kubernetes.io/component: celery-beat
   strategy:
     type: Recreate  # Ensure only one instance at a time
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: tensor-portfolio
+        app.kubernetes.io/name: vriddhi
         app.kubernetes.io/component: celery-beat
     spec:
-      serviceAccountName: tensor-portfolio
+      serviceAccountName: vriddhi
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -150,20 +150,20 @@ spec:
 
       containers:
         - name: beat
-          image: tensor-portfolio/api:latest
+          image: vriddhi/api:latest
           imagePullPolicy: Always
           command: ["celery"]
           args:
             - "-A"
-            - "tensor_portfolio.tasks"
+            - "vriddhi.tasks"
             - "beat"
             - "--loglevel=info"
 
           envFrom:
             - configMapRef:
-                name: tensor-portfolio-config
+                name: vriddhi-config
             - secretRef:
-                name: tensor-portfolio-secrets
+                name: vriddhi-secrets
 
           env:
             - name: DATABASE_URL
@@ -204,10 +204,10 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: worker-pdb
-  namespace: tensor-portfolio
+  namespace: vriddhi
 spec:
   minAvailable: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: tensor-portfolio
+      app.kubernetes.io/name: vriddhi
       app.kubernetes.io/component: worker

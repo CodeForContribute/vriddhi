@@ -9,7 +9,7 @@ This script tests:
 4. Fetching positions and funds
 
 Usage:
-    cd /Users/raushrak/Documents/personal-projects/tensor-portfolio
+    cd /Users/raushrak/Documents/personal-projects/vriddhi
     python scripts/test_groww_api.py
 
 Make sure to set BROKER_GROWW_API_KEY and BROKER_GROWW_API_SECRET in .env file.
@@ -50,8 +50,8 @@ def print_holding(holding, index: int) -> None:
 
 async def test_groww_api():
     """Main test function for Groww API integration."""
-    from tensor_portfolio.config import settings
-    from tensor_portfolio.execution.brokers.groww import GrowwAdapter, create_groww_adapter
+    from vriddhi.config import settings
+    from vriddhi.execution.brokers.groww import GrowwAdapter, create_groww_adapter
 
     print_header("Groww API Integration Test")
 
@@ -158,7 +158,7 @@ async def test_groww_api():
         print_header("Testing Quote Fetch (Public API)")
 
         try:
-            from tensor_portfolio.execution.brokers.base import Exchange
+            from vriddhi.execution.brokers.base import Exchange
 
             test_symbol = "RELIANCE"
             quote = await adapter.get_quote(test_symbol, Exchange.NSE)

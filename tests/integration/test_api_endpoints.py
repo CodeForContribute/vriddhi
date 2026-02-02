@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from tensor_portfolio.api.main import app
+from vriddhi.api.main import app
 
 # =============================================================================
 # Health Check Tests
@@ -45,7 +45,7 @@ class TestHealthEndpoints:
     @pytest.mark.asyncio
     async def test_ready_check_with_mocked_services(self, mock_redis):
         """Test /ready endpoint with mocked database and Redis."""
-        from tensor_portfolio.api import dependencies
+        from vriddhi.api import dependencies
 
         # Mock database engine
         mock_engine = MagicMock()

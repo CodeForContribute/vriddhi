@@ -37,7 +37,7 @@ test.describe('Authentication', () => {
     await page.goto('/login');
 
     // Fill in demo credentials
-    await page.getByLabel(/email/i).fill('demo@tensor-portfolio.com');
+    await page.getByLabel(/email/i).fill('demo@vriddhi.com');
     await page.getByLabel(/password/i).fill('demo123');
     await page.getByRole('button', { name: /sign in/i }).click();
 
@@ -51,7 +51,7 @@ test.describe('Authentication', () => {
   test('should logout successfully', async ({ page }) => {
     // First login
     await page.goto('/login');
-    await page.getByLabel(/email/i).fill('demo@tensor-portfolio.com');
+    await page.getByLabel(/email/i).fill('demo@vriddhi.com');
     await page.getByLabel(/password/i).fill('demo123');
     await page.getByRole('button', { name: /sign in/i }).click();
 

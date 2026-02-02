@@ -1,4 +1,4 @@
-# Tensor Portfolio Celery Worker Dockerfile
+# Vriddhi Celery Worker Dockerfile
 FROM python:3.11-slim-bookworm as base
 
 # Set environment variables
@@ -47,4 +47,4 @@ COPY --chown=appuser:appgroup src ./src
 USER appuser
 
 # Run Celery worker
-CMD ["celery", "-A", "tensor_portfolio.workers.celery_app", "worker", "--loglevel=info", "--concurrency=4"]
+CMD ["celery", "-A", "vriddhi.workers.celery_app", "worker", "--loglevel=info", "--concurrency=4"]

@@ -1,4 +1,4 @@
-# Tensor Portfolio Frontend - Production Dockerfile
+# Vriddhi Frontend - Production Dockerfile
 # Multi-stage build for optimized production image
 
 # =============================================================================
@@ -38,8 +38,8 @@ ARG NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_ENVIRONMENT=production
 ARG NEXT_PUBLIC_VERSION=1.0.0
 ARG SENTRY_AUTH_TOKEN
-ARG SENTRY_ORG=tensor-portfolio
-ARG SENTRY_PROJECT=tensor-portfolio-frontend
+ARG SENTRY_ORG=vriddhi
+ARG SENTRY_PROJECT=vriddhi-frontend
 
 # Set environment variables from build args
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL

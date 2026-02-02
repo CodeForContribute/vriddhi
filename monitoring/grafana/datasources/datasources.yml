@@ -1,4 +1,4 @@
-# Tensor Portfolio - Grafana Datasources Configuration
+# Vriddhi - Grafana Datasources Configuration
 # Auto-provision datasources for Prometheus and Loki
 
 apiVersion: 1

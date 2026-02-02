@@ -1,4 +1,4 @@
--- Tensor Portfolio Database Initialization
+-- Vriddhi Database Initialization
 -- This script runs when PostgreSQL container starts
 
 -- Enable TimescaleDB extension
@@ -14,7 +14,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 -- Types are created automatically by model definitions
 
 -- Grant permissions (if using different roles)
--- GRANT ALL PRIVILEGES ON DATABASE tensor_portfolio TO tensor_user;
+-- GRANT ALL PRIVILEGES ON DATABASE vriddhi TO tensor_user;
 
 -- Performance tuning for time-series workloads
 ALTER SYSTEM SET shared_preload_libraries = 'timescaledb';

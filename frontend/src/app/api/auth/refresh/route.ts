@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - Token Refresh API Route
+ * Vriddhi - Token Refresh API Route
  *
  * Handles token refresh using httpOnly cookies.
  */

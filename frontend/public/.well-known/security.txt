@@ -1,13 +1,13 @@
-# Tensor Portfolio Security Contact
+# Vriddhi Security Contact
 # https://securitytxt.org/
 
-Contact: mailto:security@tensor-portfolio.com
+Contact: mailto:security@vriddhi.com
 Expires: 2025-12-31T23:59:59.000Z
-Encryption: https://tensor-portfolio.com/.well-known/pgp-key.txt
-Acknowledgments: https://tensor-portfolio.com/security/hall-of-fame
+Encryption: https://vriddhi.com/.well-known/pgp-key.txt
+Acknowledgments: https://vriddhi.com/security/hall-of-fame
 Preferred-Languages: en
-Canonical: https://tensor-portfolio.com/.well-known/security.txt
-Policy: https://tensor-portfolio.com/security/policy
+Canonical: https://vriddhi.com/.well-known/security.txt
+Policy: https://vriddhi.com/security/policy
 
 # We appreciate responsible disclosure and will acknowledge
 # security researchers who report valid vulnerabilities.

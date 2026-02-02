@@ -1,6 +1,6 @@
-# Tensor Portfolio - Troubleshooting Guide
+# Vriddhi - Troubleshooting Guide
 
-This guide helps diagnose and resolve common issues with the Tensor Portfolio platform.
+This guide helps diagnose and resolve common issues with the Vriddhi platform.
 
 ## Table of Contents
 
@@ -29,29 +29,29 @@ curl -s http://localhost:8000/health | jq .
 curl -s http://localhost:8000/health/ready | jq .
 
 # Database connectivity
-docker compose exec db psql -U tensor_user -d tensor_portfolio -c "SELECT 1;"
+docker compose exec db psql -U tensor_user -d vriddhi -c "SELECT 1;"
 
 # Redis connectivity
 docker compose exec redis redis-cli ping
 
 # Worker status
-docker compose exec worker celery -A tensor_portfolio.workers.celery_app inspect active
+docker compose exec worker celery -A vriddhi.workers.celery_app inspect active
 ```
 
 ### Kubernetes Quick Checks
 
 ```bash
 # Pod status
-kubectl get pods -n tensor-portfolio
+kubectl get pods -n vriddhi
 
 # Recent events
-kubectl get events -n tensor-portfolio --sort-by='.lastTimestamp' | tail -20
+kubectl get events -n vriddhi --sort-by='.lastTimestamp' | tail -20
 
 # Resource usage
-kubectl top pods -n tensor-portfolio
+kubectl top pods -n vriddhi
 
 # Check logs for errors
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio --tail=100 | grep -i error
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi --tail=100 | grep -i error
 ```
 
 ---
@@ -69,13 +69,13 @@ kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio --tail=100 |
 
 ```bash
 # Check pod status
-kubectl get pods -n tensor-portfolio
+kubectl get pods -n vriddhi
 
 # Look for crash loops
-kubectl get pods -n tensor-portfolio | grep -E "CrashLoop|Error"
+kubectl get pods -n vriddhi | grep -E "CrashLoop|Error"
 
 # Check recent events
-kubectl get events -n tensor-portfolio --field-selector type=Warning
+kubectl get events -n vriddhi --field-selector type=Warning
 ```
 
 **Common Causes & Solutions:**
@@ -83,19 +83,19 @@ kubectl get events -n tensor-portfolio --field-selector type=Warning
 1. **Pods not ready**
    ```bash
    # Check why pods aren't ready
-   kubectl describe pod <pod-name> -n tensor-portfolio
+   kubectl describe pod <pod-name> -n vriddhi
 
    # Look at readiness probe failures
-   kubectl logs <pod-name> -n tensor-portfolio | grep -i "readiness"
+   kubectl logs <pod-name> -n vriddhi | grep -i "readiness"
    ```
 
 2. **Resource limits exceeded**
    ```bash
    # Check resource usage
-   kubectl top pods -n tensor-portfolio
+   kubectl top pods -n vriddhi
 
    # Increase limits if needed
-   kubectl patch deployment api -n tensor-portfolio -p \
+   kubectl patch deployment api -n vriddhi -p \
      '{"spec":{"template":{"spec":{"containers":[{"name":"api","resources":{"limits":{"memory":"4Gi"}}}]}}}}'
    ```
 
@@ -115,11 +115,11 @@ kubectl get events -n tensor-portfolio --field-selector type=Warning
 
 ```bash
 # Check response times
-curl -w "@curl-format.txt" -o /dev/null -s https://api.tensor-portfolio.com/health
+curl -w "@curl-format.txt" -o /dev/null -s https://api.vriddhi.com/health
 
 # Check database query times
-kubectl exec -it deploy/api -n tensor-portfolio -- python -c "
-from tensor_portfolio.database import engine
+kubectl exec -it deploy/api -n vriddhi -- python -c "
+from vriddhi.database import engine
 import time
 start = time.time()
 with engine.connect() as conn:
@@ -128,14 +128,14 @@ print(f'DB latency: {(time.time()-start)*1000:.2f}ms')
 "
 
 # Check Redis latency
-kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli --latency
+kubectl exec -it deploy/redis -n vriddhi -- redis-cli --latency
 ```
 
 **Solutions:**
 
 1. **Scale horizontally**
    ```bash
-   kubectl scale deployment/api --replicas=8 -n tensor-portfolio
+   kubectl scale deployment/api --replicas=8 -n vriddhi
    ```
 
 2. **Check slow queries**
@@ -149,7 +149,7 @@ kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli --latency
 
 3. **Clear Redis cache**
    ```bash
-   kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli FLUSHDB
+   kubectl exec -it deploy/redis -n vriddhi -- redis-cli FLUSHDB
    ```
 
 ---
@@ -165,14 +165,14 @@ kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli --latency
 
 ```bash
 # Check error logs
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   --since=10m | grep -i error | sort | uniq -c | sort -rn | head -20
 
 # Check Sentry for grouped errors
-# Visit: https://sentry.io/organizations/tensor-portfolio/issues/
+# Visit: https://sentry.io/organizations/vriddhi/issues/
 
 # Check HTTP status codes
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   --since=10m | grep -oE 'status_code=[0-9]+' | sort | uniq -c
 ```
 
@@ -201,15 +201,15 @@ kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
 
 ```bash
 # Check auth logs
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   | grep -i "auth\|token\|jwt"
 
 # Verify JWT secret is set
-kubectl get secret tensor-portfolio-secrets -n tensor-portfolio -o jsonpath='{.data.JWT_SECRET_KEY}' | base64 -d | wc -c
+kubectl get secret vriddhi-secrets -n vriddhi -o jsonpath='{.data.JWT_SECRET_KEY}' | base64 -d | wc -c
 # Should be > 32 characters
 
 # Test token validation
-curl -X POST https://api.tensor-portfolio.com/api/v1/auth/verify \
+curl -X POST https://api.vriddhi.com/api/v1/auth/verify \
   -H "Authorization: Bearer <token>"
 ```
 
@@ -218,19 +218,19 @@ curl -X POST https://api.tensor-portfolio.com/api/v1/auth/verify \
 1. **JWT secret mismatch between pods**
    ```bash
    # Ensure all pods have same secret
-   kubectl rollout restart deployment/api -n tensor-portfolio
+   kubectl rollout restart deployment/api -n vriddhi
    ```
 
 2. **Token expiration too short**
    ```bash
    # Check token lifetime in config
-   kubectl get configmap tensor-portfolio-config -n tensor-portfolio -o yaml | grep JWT
+   kubectl get configmap vriddhi-config -n vriddhi -o yaml | grep JWT
    ```
 
 3. **Clock skew between services**
    ```bash
    # Check system time on pods
-   kubectl exec -it deploy/api -n tensor-portfolio -- date
+   kubectl exec -it deploy/api -n vriddhi -- date
    ```
 
 ---
@@ -246,11 +246,11 @@ curl -X POST https://api.tensor-portfolio.com/api/v1/auth/verify \
 
 ```bash
 # Check rate limit headers
-curl -I https://api.tensor-portfolio.com/api/v1/portfolio/summary \
+curl -I https://api.vriddhi.com/api/v1/portfolio/summary \
   -H "Authorization: Bearer <token>"
 
 # Check Redis rate limit keys
-kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli KEYS "rate_limit:*" | head -20
+kubectl exec -it deploy/redis -n vriddhi -- redis-cli KEYS "rate_limit:*" | head -20
 ```
 
 **Solutions:**
@@ -270,7 +270,7 @@ kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli KEYS "rate_limit:
 
 3. **Clear rate limit counters**
    ```bash
-   kubectl exec -it deploy/redis -n tensor-portfolio -- \
+   kubectl exec -it deploy/redis -n vriddhi -- \
      redis-cli KEYS "rate_limit:*" | xargs redis-cli DEL
    ```
 
@@ -287,12 +287,12 @@ kubectl exec -it deploy/redis -n tensor-portfolio -- redis-cli KEYS "rate_limit:
 
 ```bash
 # Check CORS headers
-curl -I -X OPTIONS https://api.tensor-portfolio.com/api/v1/health \
-  -H "Origin: https://tensor-portfolio.com" \
+curl -I -X OPTIONS https://api.vriddhi.com/api/v1/health \
+  -H "Origin: https://vriddhi.com" \
   -H "Access-Control-Request-Method: GET"
 
 # Look for:
-# Access-Control-Allow-Origin: https://tensor-portfolio.com
+# Access-Control-Allow-Origin: https://vriddhi.com
 # Access-Control-Allow-Methods: GET, POST, PUT, DELETE
 ```
 
@@ -302,8 +302,8 @@ curl -I -X OPTIONS https://api.tensor-portfolio.com/api/v1/health \
    ```python
    # In config.py or environment
    CORS_ORIGINS = [
-       "https://tensor-portfolio.com",
-       "https://www.tensor-portfolio.com",
+       "https://vriddhi.com",
+       "https://www.vriddhi.com",
    ]
    ```
 
@@ -312,7 +312,7 @@ curl -I -X OPTIONS https://api.tensor-portfolio.com/api/v1/health \
    # In ingress.yaml
    annotations:
      nginx.ingress.kubernetes.io/enable-cors: "true"
-     nginx.ingress.kubernetes.io/cors-allow-origin: "https://tensor-portfolio.com"
+     nginx.ingress.kubernetes.io/cors-allow-origin: "https://vriddhi.com"
    ```
 
 ---
@@ -330,18 +330,18 @@ curl -I -X OPTIONS https://api.tensor-portfolio.com/api/v1/health \
 
 ```bash
 # Check current connections
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c \
-  "SELECT count(*) FROM pg_stat_activity WHERE datname = 'tensor_portfolio';"
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c \
+  "SELECT count(*) FROM pg_stat_activity WHERE datname = 'vriddhi';"
 
 # Check connection by state
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c \
-  "SELECT state, count(*) FROM pg_stat_activity WHERE datname = 'tensor_portfolio' GROUP BY state;"
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c \
+  "SELECT state, count(*) FROM pg_stat_activity WHERE datname = 'vriddhi' GROUP BY state;"
 
 # Check max connections
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c "SHOW max_connections;"
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c "SHOW max_connections;"
 ```
 
 **Solutions:**
@@ -350,7 +350,7 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
    ```sql
    SELECT pg_terminate_backend(pid)
    FROM pg_stat_activity
-   WHERE datname = 'tensor_portfolio'
+   WHERE datname = 'vriddhi'
      AND state = 'idle'
      AND state_change < NOW() - INTERVAL '10 minutes';
    ```
@@ -358,11 +358,11 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
 2. **Increase max connections**
    ```bash
    # Update PostgreSQL config
-   kubectl exec -it deploy/db -n tensor-portfolio -- \
+   kubectl exec -it deploy/db -n vriddhi -- \
      psql -U tensor_user -c "ALTER SYSTEM SET max_connections = 300;"
 
    # Restart database (causes brief downtime)
-   kubectl rollout restart statefulset/db -n tensor-portfolio
+   kubectl rollout restart statefulset/db -n vriddhi
    ```
 
 3. **Reduce application pool size**
@@ -385,19 +385,19 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
 
 ```bash
 # Find currently running slow queries
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c \
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c \
   "SELECT pid, now() - query_start AS duration, query
    FROM pg_stat_activity
    WHERE state = 'active' AND query_start < NOW() - INTERVAL '5 seconds'
    ORDER BY duration DESC;"
 
 # Check slow query log
-kubectl logs deploy/db -n tensor-portfolio | grep "duration:" | tail -20
+kubectl logs deploy/db -n vriddhi | grep "duration:" | tail -20
 
 # Analyze specific query
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c \
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c \
   "EXPLAIN ANALYZE SELECT * FROM holdings WHERE portfolio_id = '...';"
 ```
 
@@ -434,18 +434,18 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
 
 ```bash
 # Check disk usage
-kubectl exec -it deploy/db -n tensor-portfolio -- df -h /var/lib/postgresql/data
+kubectl exec -it deploy/db -n vriddhi -- df -h /var/lib/postgresql/data
 
 # Check table sizes
-kubectl exec -it deploy/db -n tensor-portfolio -- \
-  psql -U tensor_user -d tensor_portfolio -c \
+kubectl exec -it deploy/db -n vriddhi -- \
+  psql -U tensor_user -d vriddhi -c \
   "SELECT relname, pg_size_pretty(pg_total_relation_size(relid))
    FROM pg_catalog.pg_statio_user_tables
    ORDER BY pg_total_relation_size(relid) DESC
    LIMIT 10;"
 
 # Check WAL size
-kubectl exec -it deploy/db -n tensor-portfolio -- \
+kubectl exec -it deploy/db -n vriddhi -- \
   du -sh /var/lib/postgresql/data/pg_wal/
 ```
 
@@ -470,7 +470,7 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
 4. **Expand disk (cloud)**
    ```bash
    # AWS RDS
-   aws rds modify-db-instance --db-instance-identifier tensor-portfolio \
+   aws rds modify-db-instance --db-instance-identifier vriddhi \
      --allocated-storage 200
    ```
 
@@ -489,34 +489,34 @@ kubectl exec -it deploy/db -n tensor-portfolio -- \
 
 ```bash
 # Check queue length
-kubectl exec -it deploy/redis -n tensor-portfolio -- \
+kubectl exec -it deploy/redis -n vriddhi -- \
   redis-cli LLEN celery
 
 # Check active workers
-kubectl exec -it deploy/worker -n tensor-portfolio -- \
-  celery -A tensor_portfolio.workers.celery_app inspect active
+kubectl exec -it deploy/worker -n vriddhi -- \
+  celery -A vriddhi.workers.celery_app inspect active
 
 # Check worker status
-kubectl exec -it deploy/worker -n tensor-portfolio -- \
-  celery -A tensor_portfolio.workers.celery_app inspect stats
+kubectl exec -it deploy/worker -n vriddhi -- \
+  celery -A vriddhi.workers.celery_app inspect stats
 ```
 
 **Solutions:**
 
 1. **Restart workers**
    ```bash
-   kubectl rollout restart deployment/worker -n tensor-portfolio
+   kubectl rollout restart deployment/worker -n vriddhi
    ```
 
 2. **Purge stuck queue**
    ```bash
-   kubectl exec -it deploy/worker -n tensor-portfolio -- \
-     celery -A tensor_portfolio.workers.celery_app purge
+   kubectl exec -it deploy/worker -n vriddhi -- \
+     celery -A vriddhi.workers.celery_app purge
    ```
 
 3. **Scale workers**
    ```bash
-   kubectl scale deployment/worker --replicas=6 -n tensor-portfolio
+   kubectl scale deployment/worker --replicas=6 -n vriddhi
    ```
 
 ---
@@ -532,10 +532,10 @@ kubectl exec -it deploy/worker -n tensor-portfolio -- \
 
 ```bash
 # Check pod status
-kubectl describe pod -l app.kubernetes.io/component=worker -n tensor-portfolio | grep -A5 "State:"
+kubectl describe pod -l app.kubernetes.io/component=worker -n vriddhi | grep -A5 "State:"
 
 # Check memory usage
-kubectl top pods -l app.kubernetes.io/component=worker -n tensor-portfolio
+kubectl top pods -l app.kubernetes.io/component=worker -n vriddhi
 ```
 
 **Solutions:**
@@ -573,13 +573,13 @@ kubectl top pods -l app.kubernetes.io/component=worker -n tensor-portfolio
 
 ```bash
 # Check frontend pod logs
-kubectl logs -l app.kubernetes.io/component=frontend -n tensor-portfolio --tail=100
+kubectl logs -l app.kubernetes.io/component=frontend -n vriddhi --tail=100
 
 # Check for build issues
-kubectl exec -it deploy/frontend -n tensor-portfolio -- ls -la .next/
+kubectl exec -it deploy/frontend -n vriddhi -- ls -la .next/
 
 # Check nginx logs
-kubectl logs -l app.kubernetes.io/component=nginx -n tensor-portfolio | grep -i error
+kubectl logs -l app.kubernetes.io/component=nginx -n vriddhi | grep -i error
 ```
 
 **Solutions:**
@@ -592,12 +592,12 @@ kubectl logs -l app.kubernetes.io/component=nginx -n tensor-portfolio | grep -i 
    ```bash
    docker compose build --no-cache frontend
    docker compose push frontend
-   kubectl rollout restart deployment/frontend -n tensor-portfolio
+   kubectl rollout restart deployment/frontend -n vriddhi
    ```
 
 3. **Check environment variables**
    ```bash
-   kubectl exec -it deploy/frontend -n tensor-portfolio -- env | grep NEXT
+   kubectl exec -it deploy/frontend -n vriddhi -- env | grep NEXT
    ```
 
 ---
@@ -613,27 +613,27 @@ kubectl logs -l app.kubernetes.io/component=nginx -n tensor-portfolio | grep -i 
 
 ```bash
 # Check API service
-kubectl get svc api-service -n tensor-portfolio
+kubectl get svc api-service -n vriddhi
 
 # Test internal connectivity
-kubectl exec -it deploy/frontend -n tensor-portfolio -- \
+kubectl exec -it deploy/frontend -n vriddhi -- \
   curl -s http://api-service:8000/health
 
 # Check ingress
-kubectl describe ingress tensor-portfolio-ingress -n tensor-portfolio
+kubectl describe ingress vriddhi-ingress -n vriddhi
 ```
 
 **Solutions:**
 
 1. **Check service selector matches pod labels**
    ```bash
-   kubectl get pods -l app.kubernetes.io/component=api -n tensor-portfolio --show-labels
-   kubectl get svc api-service -n tensor-portfolio -o yaml | grep selector -A5
+   kubectl get pods -l app.kubernetes.io/component=api -n vriddhi --show-labels
+   kubectl get svc api-service -n vriddhi -o yaml | grep selector -A5
    ```
 
 2. **Verify network policies**
    ```bash
-   kubectl get networkpolicies -n tensor-portfolio
+   kubectl get networkpolicies -n vriddhi
    ```
 
 ---
@@ -646,10 +646,10 @@ kubectl describe ingress tensor-portfolio-ingress -n tensor-portfolio
 
 ```bash
 # Identify high CPU pods
-kubectl top pods -n tensor-portfolio --sort-by=cpu
+kubectl top pods -n vriddhi --sort-by=cpu
 
 # Check what's consuming CPU
-kubectl exec -it <pod-name> -n tensor-portfolio -- top -bn1 | head -20
+kubectl exec -it <pod-name> -n vriddhi -- top -bn1 | head -20
 ```
 
 **Solutions:**
@@ -663,7 +663,7 @@ kubectl exec -it <pod-name> -n tensor-portfolio -- top -bn1 | head -20
 
 2. **Scale horizontally**
    ```bash
-   kubectl scale deployment/api --replicas=10 -n tensor-portfolio
+   kubectl scale deployment/api --replicas=10 -n vriddhi
    ```
 
 ---
@@ -679,10 +679,10 @@ kubectl exec -it <pod-name> -n tensor-portfolio -- top -bn1 | head -20
 
 ```bash
 # Track memory over time
-watch -n 10 "kubectl top pods -n tensor-portfolio"
+watch -n 10 "kubectl top pods -n vriddhi"
 
 # Get memory profile
-kubectl exec -it deploy/api -n tensor-portfolio -- python -c "
+kubectl exec -it deploy/api -n vriddhi -- python -c "
 import tracemalloc
 tracemalloc.start()
 # ... run some operations
@@ -717,15 +717,15 @@ for stat in snapshot.statistics('lineno')[:10]:
 
 ```bash
 # API errors
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   --since=1h | grep -i "error\|exception\|traceback" | head -50
 
 # Group errors by type
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   --since=1h | grep -oE '"error":"[^"]*"' | sort | uniq -c | sort -rn
 
 # Find specific request
-kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
+kubectl logs -l app.kubernetes.io/component=api -n vriddhi \
   --since=1h | grep "correlation_id=abc123"
 ```
 
@@ -733,13 +733,13 @@ kubectl logs -l app.kubernetes.io/component=api -n tensor-portfolio \
 
 ```logql
 # Error rate over time
-sum(rate({namespace="tensor-portfolio", level="error"}[5m])) by (service)
+sum(rate({namespace="vriddhi", level="error"}[5m])) by (service)
 
 # Slow requests
-{namespace="tensor-portfolio"} |= "duration" | json | duration > 1000
+{namespace="vriddhi"} |= "duration" | json | duration > 1000
 
 # Authentication failures
-{namespace="tensor-portfolio", service="api"} |= "authentication failed"
+{namespace="vriddhi", service="api"} |= "authentication failed"
 ```
 
 ---

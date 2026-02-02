@@ -1,4 +1,4 @@
-// Top-level build file for Tensor Portfolio Android app
+// Top-level build file for Vriddhi Android app
 plugins {
     id("com.android.application") version "8.13.0" apply false
     id("com.android.library") version "8.13.0" apply false

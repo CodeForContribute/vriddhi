@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - API Proxy Route
+ * Vriddhi - API Proxy Route
  *
  * Proxies requests to the backend API, automatically including
  * authentication tokens from httpOnly cookies.

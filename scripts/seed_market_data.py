@@ -22,11 +22,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
-from tensor_portfolio.config import settings
-from tensor_portfolio.data.models import (
+from vriddhi.config import settings
+from vriddhi.data.models import (
     Base, Security, SecurityType, Exchange, Price, MutualFundNAV, FIIDIIFlow
 )
-from tensor_portfolio.data.ingestion.yahoo_client import YahooFinanceClient
+from vriddhi.data.ingestion.yahoo_client import YahooFinanceClient
 
 
 # NIFTY 50 stocks with sector info

@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-- `src/tensor_portfolio/`: Python backend (FastAPI) and core math/finance modules.
+- `src/vriddhi/`: Python backend (FastAPI) and core math/finance modules.
   - `api/`: routes, schemas, middleware
   - `core/`: tensor-network optimization (MPS/MPO/DMRG)
   - `risk/`, `tax/`, `execution/`, `services/`, `workers/`: domain modules and Celery tasks
@@ -15,8 +15,8 @@
 ## Build, Test, and Development Commands
 
 - **Docker (recommended):** `cp .env.example .env` then `docker-compose up -d` (add `--profile frontend` / `--profile dev` as needed).
-- **Backend (local):** `pip install -e ".[dev]"` then `alembic upgrade head` then `uvicorn tensor_portfolio.api.main:app --reload --port 8000`.
-- **Worker:** `celery -A tensor_portfolio.workers.celery_app worker --loglevel=info`.
+- **Backend (local):** `pip install -e ".[dev]"` then `alembic upgrade head` then `uvicorn vriddhi.api.main:app --reload --port 8000`.
+- **Worker:** `celery -A vriddhi.workers.celery_app worker --loglevel=info`.
 - **Frontend:** `cd frontend && npm ci && npm run dev` (build with `npm run build`).
 - **Lint/type checks:** `pre-commit run -a` (or `ruff check src/ tests/`, `ruff format`, `mypy src/`; frontend: `npm run lint`, `npm run type-check`).
 

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 # Import the module being tested
-from tensor_portfolio.core.mps import MatrixProductState, MPSConfig
+from vriddhi.core.mps import MatrixProductState, MPSConfig
 
 
 class TestMPSConfig:

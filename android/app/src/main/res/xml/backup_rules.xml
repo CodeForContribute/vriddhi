@@ -8,5 +8,5 @@
 
     <!-- Database is not included by default, but explicitly exclude for clarity -->
     <include domain="database" path="."/>
-    <exclude domain="database" path="tensor_portfolio.db"/>
+    <exclude domain="database" path="vriddhi.db"/>
 </full-backup-content>

@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
-    {name = "Tensor Portfolio Team"}
+    {name = "Vriddhi Team"}
 ]
 keywords = ["portfolio", "optimization", "tensor-network", "finance", "india"]
 classifiers = [
@@ -107,20 +107,20 @@ gpu = [
 ]
 
 [project.scripts]
-tensor-portfolio = "tensor_portfolio.api.main:run"
-tp-worker = "tensor_portfolio.workers.celery_app:main"
+vriddhi = "vriddhi.api.main:run"
+tp-worker = "vriddhi.workers.celery_app:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/tensor_portfolio"]
+packages = ["src/vriddhi"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-v --cov=tensor_portfolio --cov-report=term-missing --cov-report=html"
+addopts = "-v --cov=vriddhi --cov-report=term-missing --cov-report=html"
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
@@ -214,12 +214,12 @@ ignore = [
 "tests/**/*.py" = ["ARG", "B017"]  # Unused arguments common in fixtures, blind assertions in tests
 
 [tool.ruff.lint.isort]
-known-first-party = ["tensor_portfolio"]
+known-first-party = ["vriddhi"]
 
 [tool.isort]
 profile = "black"
 line_length = 100
-known_first_party = ["tensor_portfolio"]
+known_first_party = ["vriddhi"]
 skip_gitignore = true
 
 [tool.black]
@@ -227,7 +227,7 @@ line-length = 100
 target-version = ["py311"]
 
 [tool.coverage.run]
-source = ["src/tensor_portfolio"]
+source = ["src/vriddhi"]
 branch = true
 
 [tool.coverage.report]

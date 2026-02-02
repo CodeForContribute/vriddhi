@@ -1,4 +1,4 @@
-# Tensor Portfolio - Pending Tasks Checklist
+# Vriddhi - Pending Tasks Checklist
 
 **Last Updated:** 2026-01-25
 

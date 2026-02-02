@@ -1,6 +1,6 @@
-# Tensor Portfolio - Security Policy & Guidelines
+# Vriddhi - Security Policy & Guidelines
 
-This document outlines the security policies, practices, and guidelines for the Tensor Portfolio platform.
+This document outlines the security policies, practices, and guidelines for the Vriddhi platform.
 
 ## Table of Contents
 
@@ -195,7 +195,7 @@ encrypted_pan = encryptor.encrypt(pan_number)
 
 Users can request deletion via:
 1. Self-service: Settings → Delete Account
-2. Email: privacy@tensor-portfolio.com
+2. Email: privacy@vriddhi.com
 
 **Deletion Process:**
 1. Verify identity
@@ -261,7 +261,7 @@ result = await db.execute(
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: https:; "
     "font-src 'self' https://fonts.gstatic.com; "
-    "connect-src 'self' https://api.tensor-portfolio.com; "
+    "connect-src 'self' https://api.vriddhi.com; "
     "frame-ancestors 'none'; "
     "form-action 'self';"
 )
@@ -401,18 +401,18 @@ spec:
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
-  name: tensor-portfolio-secrets
+  name: vriddhi-secrets
 spec:
   refreshInterval: 1h
   secretStoreRef:
     name: aws-secrets-manager
     kind: SecretStore
   target:
-    name: tensor-portfolio-secrets
+    name: vriddhi-secrets
   data:
   - secretKey: JWT_SECRET_KEY
     remoteRef:
-      key: tensor-portfolio/jwt-secret
+      key: vriddhi/jwt-secret
 ```
 
 ---

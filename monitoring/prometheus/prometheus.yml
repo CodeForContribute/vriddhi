@@ -1,4 +1,4 @@
-# Tensor Portfolio - Prometheus Configuration
+# Vriddhi - Prometheus Configuration
 # Scrape and store metrics from all services
 
 global:
@@ -6,7 +6,7 @@ global:
   evaluation_interval: 15s
   external_labels:
     environment: production
-    service: tensor-portfolio
+    service: vriddhi
 
 # Alertmanager configuration
 alerting:
@@ -28,8 +28,8 @@ scrape_configs:
     metrics_path: /metrics
     scheme: http
 
-  # Tensor Portfolio API
-  - job_name: 'tensor-portfolio-api'
+  # Vriddhi API
+  - job_name: 'vriddhi-api'
     static_configs:
       - targets: ['api:8000']
     metrics_path: /metrics
@@ -42,8 +42,8 @@ scrape_configs:
         regex: '([^:]+):\d+'
         replacement: '${1}'
 
-  # Tensor Portfolio API (multiple replicas)
-  - job_name: 'tensor-portfolio-api-replicas'
+  # Vriddhi API (multiple replicas)
+  - job_name: 'vriddhi-api-replicas'
     dns_sd_configs:
       - names:
           - 'tasks.api'

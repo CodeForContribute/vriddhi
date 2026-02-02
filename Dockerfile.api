@@ -1,4 +1,4 @@
-# Tensor Portfolio API Server Dockerfile
+# Vriddhi API Server Dockerfile
 FROM python:3.11-slim-bookworm as base
 
 # Set environment variables
@@ -57,4 +57,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
 # Run the application
-CMD ["uvicorn", "tensor_portfolio.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+CMD ["uvicorn", "vriddhi.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]

@@ -1,9 +1,9 @@
 /**
- * Tensor Portfolio - K6 Load Testing Script
+ * Vriddhi - K6 Load Testing Script
  *
  * Run with: k6 run tests/load/load_test.js
  * Run with options: k6 run --vus 50 --duration 5m tests/load/load_test.js
- * Run with environment: k6 run -e BASE_URL=https://api.tensor-portfolio.com tests/load/load_test.js
+ * Run with environment: k6 run -e BASE_URL=https://api.vriddhi.com tests/load/load_test.js
  */
 
 import http from 'k6/http';
@@ -438,7 +438,7 @@ function htmlReport(data) {
   return `<!DOCTYPE html>
 <html>
 <head>
-  <title>Tensor Portfolio Load Test Results</title>
+  <title>Vriddhi Load Test Results</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 40px; background: #f5f5f5; }
     .container { max-width: 1200px; margin: 0 auto; }
@@ -458,7 +458,7 @@ function htmlReport(data) {
 </head>
 <body>
   <div class="container">
-    <h1>Tensor Portfolio Load Test Results</h1>
+    <h1>Vriddhi Load Test Results</h1>
     <p>Generated: ${new Date().toISOString()}</p>
 
     <div class="grid">

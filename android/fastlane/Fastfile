@@ -1,4 +1,4 @@
-# Tensor Portfolio Android Fastlane Configuration
+# Vriddhi Android Fastlane Configuration
 # https://docs.fastlane.tools
 
 default_platform(:android)

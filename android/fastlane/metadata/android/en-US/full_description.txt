@@ -1,4 +1,4 @@
-Tensor Portfolio is an AI-powered investment portfolio optimization app designed specifically for Indian investors. Connect your Zerodha, Upstox, or Groww account and get personalized, tax-efficient recommendations to maximize your returns.
+Vriddhi is an AI-powered investment portfolio optimization app designed specifically for Indian investors. Connect your Zerodha, Upstox, or Groww account and get personalized, tax-efficient recommendations to maximize your returns.
 
 KEY FEATURES:
 
@@ -36,7 +36,7 @@ KEY FEATURES:
 
 WHY TENSOR PORTFOLIO?
 
-Unlike generic portfolio trackers, Tensor Portfolio uses advanced AI to understand your unique financial situation and Indian tax laws. Our optimization engine considers:
+Unlike generic portfolio trackers, Vriddhi uses advanced AI to understand your unique financial situation and Indian tax laws. Our optimization engine considers:
 • Your risk tolerance and investment horizon
 • Indian capital gains tax implications (STCG/LTCG)
 • Market regime and factor exposures
@@ -45,4 +45,4 @@ Unlike generic portfolio trackers, Tensor Portfolio uses advanced AI to understa
 Get started today and take control of your investment portfolio!
 
 DISCLAIMER:
-Tensor Portfolio is not a registered investment advisor. The recommendations provided are for informational purposes only and should not be considered as financial advice. Always consult a qualified financial advisor before making investment decisions.
+Vriddhi is not a registered investment advisor. The recommendations provided are for informational purposes only and should not be considered as financial advice. Always consult a qualified financial advisor before making investment decisions.

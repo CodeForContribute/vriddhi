@@ -11,7 +11,7 @@ We release patches for security vulnerabilities for the following versions:
 
 ## Reporting a Vulnerability
 
-We take the security of Tensor Portfolio seriously. If you believe you have found a security vulnerability, please report it to us as described below.
+We take the security of Vriddhi seriously. If you believe you have found a security vulnerability, please report it to us as described below.
 
 ### How to Report
 
@@ -19,7 +19,7 @@ We take the security of Tensor Portfolio seriously. If you believe you have foun
 
 Instead, please report them via email to:
 
-**security@tensor-portfolio.com**
+**security@vriddhi.com**
 
 You should receive a response within 48 hours. If for some reason you do not, please follow up via email to ensure we received your original message.
 
@@ -104,7 +104,7 @@ Security updates are released as soon as possible after a vulnerability is confi
 5. Public disclosure after users have had time to update
 
 Subscribe to our security mailing list for updates:
-- Email: security-announce@tensor-portfolio.com
+- Email: security-announce@vriddhi.com
 
 ## Bug Bounty Program
 
@@ -113,8 +113,8 @@ We do not currently have a formal bug bounty program, but we recognize security 
 ## Contact
 
 For security concerns, contact:
-- Email: security@tensor-portfolio.com
+- Email: security@vriddhi.com
 - PGP Key: [Available on request]
 
 For general inquiries:
-- Email: support@tensor-portfolio.com
+- Email: support@vriddhi.com

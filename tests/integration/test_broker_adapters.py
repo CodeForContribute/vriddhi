@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import aiohttp
 import pytest
 
-from tensor_portfolio.execution.brokers.base import (
+from vriddhi.execution.brokers.base import (
     AuthToken,
     BrokerType,
     Exchange,
@@ -30,7 +30,7 @@ class TestZerodhaAdapter:
     @pytest.fixture
     def zerodha_adapter(self):
         """Create a Zerodha adapter instance."""
-        from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+        from vriddhi.execution.brokers.zerodha import ZerodhaAdapter
 
         return ZerodhaAdapter(api_key="test_api_key", api_secret="test_api_secret")
 
@@ -177,7 +177,7 @@ class TestUpstoxAdapter:
     @pytest.fixture
     def upstox_adapter(self):
         """Create an Upstox adapter instance."""
-        from tensor_portfolio.execution.brokers.upstox import UpstoxAdapter
+        from vriddhi.execution.brokers.upstox import UpstoxAdapter
 
         # Uses api_key and api_secret, not client_id/client_secret
         return UpstoxAdapter(api_key="test_api_key", api_secret="test_api_secret")
@@ -242,7 +242,7 @@ class TestGrowwAdapter:
     @pytest.fixture
     def groww_adapter(self):
         """Create a Groww adapter instance (paper trading mode)."""
-        from tensor_portfolio.execution.brokers.groww import GrowwAdapter
+        from vriddhi.execution.brokers.groww import GrowwAdapter
 
         return GrowwAdapter(paper_trading=True)
 
@@ -421,7 +421,7 @@ class TestBrokerErrorHandling:
     @pytest.fixture
     def zerodha_adapter(self):
         """Create a Zerodha adapter instance."""
-        from tensor_portfolio.execution.brokers.zerodha import ZerodhaAdapter
+        from vriddhi.execution.brokers.zerodha import ZerodhaAdapter
 
         return ZerodhaAdapter(api_key="test_api_key", api_secret="test_api_secret")
 

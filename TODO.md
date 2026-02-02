@@ -1,4 +1,4 @@
-# Tensor Portfolio - Implementation Todo List
+# Vriddhi - Implementation Todo List
 
 ## Project Overview
 
@@ -54,7 +54,7 @@
 ## Priority 1: Critical Issues (COMPLETED)
 
 ### 1.1 Health Check Implementation ✅
-- **File:** `src/tensor_portfolio/api/main.py`
+- **File:** `src/vriddhi/api/main.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Implemented actual PostgreSQL connection check using `SELECT 1`
@@ -63,7 +63,7 @@
   - [x] Logs warnings when health checks fail
 
 ### 1.2 Mobile Trade Execution - Real Prices ✅
-- **File:** `src/tensor_portfolio/api/routes/mobile.py`
+- **File:** `src/vriddhi/api/routes/mobile.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Fetches market price from database (latest Price record)
@@ -73,7 +73,7 @@
   - [x] Returns error if price cannot be determined
 
 ### 1.3 Sync Service Database Persistence ✅
-- **File:** `src/tensor_portfolio/services/sync_service.py`
+- **File:** `src/vriddhi/services/sync_service.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Replaced mock data with actual database queries for holdings
@@ -86,7 +86,7 @@
 ## Priority 2: High-Priority Features (PARTIALLY COMPLETED)
 
 ### 2.1 DMRG Truncation Error Calculation ✅
-- **File:** `src/tensor_portfolio/core/dmrg_optimizer.py`
+- **File:** `src/vriddhi/core/dmrg_optimizer.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Added `compute_truncation_error()` method using SVD analysis
@@ -110,7 +110,7 @@
 - [ ] `cancel_order()` - Requires official API
 
 ### 2.3 Broker CSV Parsers ✅
-- **File:** `src/tensor_portfolio/services/import_service.py`
+- **File:** `src/vriddhi/services/import_service.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Angel One CSV parser (was already implemented)
@@ -135,7 +135,7 @@
 ## Priority 3: Medium-Priority Features (COMPLETED)
 
 ### 3.1 Report Generation Service ✅
-- **File:** `src/tensor_portfolio/services/report_service.py`
+- **File:** `src/vriddhi/services/report_service.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Implement tax report PDF generation (Schedule CG format)
@@ -145,7 +145,7 @@
   - [x] Create report template system with HTML rendering
 
 ### 3.2 Email/SMS Notification Services ✅
-- **File:** `src/tensor_portfolio/services/notification_service.py`
+- **File:** `src/vriddhi/services/notification_service.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Complete email service integration (SMTP provider)
@@ -155,7 +155,7 @@
   - [x] Add quiet hours and digest functionality
 
 ### 3.3 Real-time WebSocket Support ✅
-- **File:** `src/tensor_portfolio/services/websocket_service.py`, `src/tensor_portfolio/api/routes/websocket.py`
+- **File:** `src/vriddhi/services/websocket_service.py`, `src/vriddhi/api/routes/websocket.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Implement WebSocket endpoint for live prices (`/ws/prices`)
@@ -165,7 +165,7 @@
   - [x] Channel-based subscription system
 
 ### 3.4 Risk Analytics Placeholders ✅
-- **File:** `src/tensor_portfolio/api/routes/risk.py`
+- **File:** `src/vriddhi/api/routes/risk.py`
 - **Status:** COMPLETED
 - **Implementation:**
   - [x] Replace placeholder metrics with actual calculations

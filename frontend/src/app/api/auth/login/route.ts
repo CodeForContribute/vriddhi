@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - Login API Route
+ * Vriddhi - Login API Route
  *
  * Handles authentication and sets httpOnly cookies for secure token storage.
  */

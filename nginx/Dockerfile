@@ -1,4 +1,4 @@
-# Tensor Portfolio - Nginx Docker Image
+# Vriddhi - Nginx Docker Image
 FROM nginx:1.25-alpine
 
 # Install certbot for Let's Encrypt

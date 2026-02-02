@@ -1,8 +1,8 @@
-# Tensor Portfolio - Data Retention Policy
+# Vriddhi - Data Retention Policy
 
 ## Overview
 
-This document outlines the data retention policies for Tensor Portfolio, ensuring compliance with regulatory requirements (including Indian tax laws and GDPR) while maintaining operational efficiency.
+This document outlines the data retention policies for Vriddhi, ensuring compliance with regulatory requirements (including Indian tax laws and GDPR) while maintaining operational efficiency.
 
 ## Purpose
 
@@ -145,7 +145,7 @@ After the retention period expires and data is archived:
 
 ```bash
 # Verify archives exist
-ls -la /var/archive/tensor-portfolio/{table}/
+ls -la /var/archive/vriddhi/{table}/
 
 # Delete from database
 python scripts/archive_old_data.py --action delete --table {table}
@@ -309,6 +309,6 @@ This policy is reviewed:
 
 For questions about this policy:
 
-- **Data Protection Officer**: dpo@tensor-portfolio.com
-- **Compliance Team**: compliance@tensor-portfolio.com
-- **GDPR Requests**: privacy@tensor-portfolio.com
+- **Data Protection Officer**: dpo@vriddhi.com
+- **Compliance Team**: compliance@vriddhi.com
+- **GDPR Requests**: privacy@vriddhi.com

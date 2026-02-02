@@ -11,8 +11,8 @@ from uuid import uuid4
 
 import pytest
 
-from tensor_portfolio.tax.fifo import FIFOEngine
-from tensor_portfolio.tax.lot_tracker import LotSource, LotStatus, TaxEvent, TaxLot, TaxLotTracker
+from vriddhi.tax.fifo import FIFOEngine
+from vriddhi.tax.lot_tracker import LotSource, LotStatus, TaxEvent, TaxLot, TaxLotTracker
 
 
 class TestTaxLot:

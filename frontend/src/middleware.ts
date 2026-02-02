@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - Next.js Middleware
+ * Vriddhi - Next.js Middleware
  *
  * Handles authentication, redirects, and request preprocessing
  * at the edge before requests reach the application.

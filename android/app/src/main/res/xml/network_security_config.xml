@@ -2,7 +2,7 @@
 <network-security-config>
     <!-- Production configuration with certificate pinning -->
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">api.tensorportfolio.com</domain>
+        <domain includeSubdomains="true">api.vriddhi.com</domain>
         <pin-set expiration="2026-01-01">
             <!-- Primary pin - replace with actual certificate pin -->
             <pin digest="SHA-256">BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=</pin>

@@ -1,6 +1,6 @@
-# Tensor Portfolio - System Architecture
+# Vriddhi - System Architecture
 
-This document describes the architecture of the Tensor Portfolio platform, a tensor network-based portfolio optimization system designed for Indian investors.
+This document describes the architecture of the Vriddhi platform, a tensor network-based portfolio optimization system designed for Indian investors.
 
 ## Table of Contents
 
@@ -17,7 +17,7 @@ This document describes the architecture of the Tensor Portfolio platform, a ten
 
 ## Overview
 
-Tensor Portfolio is a quantitative portfolio management platform that leverages tensor network methods (MPS, MPO, DMRG) for portfolio optimization. The system provides:
+Vriddhi is a quantitative portfolio management platform that leverages tensor network methods (MPS, MPO, DMRG) for portfolio optimization. The system provides:
 
 - **Portfolio Optimization**: Using tensor network algorithms for efficient optimization
 - **Risk Management**: Multi-factor risk models with regime detection
@@ -127,7 +127,7 @@ frontend/
 The backend API is built with FastAPI, providing REST endpoints and WebSocket support.
 
 ```
-src/tensor_portfolio/
+src/vriddhi/
 ├── api/
 │   ├── main.py               # FastAPI application
 │   ├── routes/               # API route handlers
@@ -169,7 +169,7 @@ Manages portfolio state, holdings, and positions.
 Implements tensor network optimization algorithms.
 
 ```
-src/tensor_portfolio/core/
+src/vriddhi/core/
 ├── tensor/
 │   ├── mps.py               # Matrix Product State
 │   ├── mpo.py               # Matrix Product Operator
@@ -193,7 +193,7 @@ src/tensor_portfolio/core/
 Provides risk analytics and regime detection.
 
 ```
-src/tensor_portfolio/core/risk/
+src/vriddhi/core/risk/
 ├── factor_model.py          # Multi-factor risk model
 ├── regime_detector.py       # Market regime classification
 ├── var_calculator.py        # Value at Risk
@@ -204,7 +204,7 @@ src/tensor_portfolio/core/risk/
 Manages tax lots and optimization.
 
 ```
-src/tensor_portfolio/core/tax/
+src/vriddhi/core/tax/
 ├── tax_lot.py               # Tax lot tracking
 ├── fifo.py                  # FIFO accounting
 ├── harvest.py               # Tax loss harvesting
@@ -216,7 +216,7 @@ src/tensor_portfolio/core/tax/
 Celery workers handle async and scheduled tasks.
 
 ```
-src/tensor_portfolio/workers/
+src/vriddhi/workers/
 ├── celery_app.py            # Celery configuration
 ├── tasks/
 │   ├── optimization.py      # Optimization tasks
@@ -493,7 +493,7 @@ Request → Redis Cache → Database
 │                    Kubernetes Cluster                        │
 ├─────────────────────────────────────────────────────────────┤
 │  ┌─────────────────────────────────────────────────────┐    │
-│  │                  tensor-portfolio namespace          │    │
+│  │                  vriddhi namespace          │    │
 │  │  ┌─────────┐  ┌─────────┐  ┌─────────┐             │    │
 │  │  │API Pods │  │Worker   │  │Frontend │             │    │
 │  │  │(3-20)   │  │Pods(2-8)│  │Pods(2-6)│             │    │

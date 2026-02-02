@@ -18,7 +18,7 @@ docker-compose up -d
 # From project root
 source venv/bin/activate  # or: python -m venv venv && source venv/bin/activate
 pip install -e ".[dev]"
-uvicorn tensor_portfolio.api.main:app --reload --port 8000
+uvicorn vriddhi.api.main:app --reload --port 8000
 ```
 
 ### Frontend (Next.js)
@@ -33,7 +33,7 @@ npm run dev
 
 ```bash
 source venv/bin/activate
-celery -A tensor_portfolio.workers.celery_app worker --loglevel=info
+celery -A vriddhi.workers.celery_app worker --loglevel=info
 ```
 
 ---

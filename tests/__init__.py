@@ -1,3 +1,3 @@
 """
-Tensor Portfolio Test Suite.
+Vriddhi Test Suite.
 """

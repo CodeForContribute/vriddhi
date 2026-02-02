@@ -1,4 +1,4 @@
-# Tensor Portfolio - Monitoring Stack
+# Vriddhi - Monitoring Stack
 # Prometheus, Grafana, Loki, Alertmanager, and supporting services
 
 version: "3.8"
@@ -215,7 +215,7 @@ services:
     container_name: tensor-postgres-exporter
     restart: unless-stopped
     environment:
-      - DATA_SOURCE_NAME=${POSTGRES_EXPORTER_DSN:-postgresql://postgres:postgres@postgres:5432/tensor_portfolio?sslmode=disable}
+      - DATA_SOURCE_NAME=${POSTGRES_EXPORTER_DSN:-postgresql://postgres:postgres@postgres:5432/vriddhi?sslmode=disable}
     ports:
       - "9187:9187"
     networks:

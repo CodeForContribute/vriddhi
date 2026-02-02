@@ -1,5 +1,5 @@
 /**
- * Tensor Portfolio - Frontend Health Check API
+ * Vriddhi - Frontend Health Check API
  *
  * Returns health status for the frontend application.
  * Used by container orchestrators for health probes.
@@ -14,7 +14,7 @@ export async function GET() {
 
   return NextResponse.json({
     status: 'healthy',
-    service: 'tensor-portfolio-frontend',
+    service: 'vriddhi-frontend',
     version: process.env.NEXT_PUBLIC_VERSION || '1.0.0',
     environment: process.env.NEXT_PUBLIC_ENVIRONMENT || 'development',
     timestamp: new Date().toISOString(),

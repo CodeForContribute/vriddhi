@@ -60,7 +60,7 @@
       "pluginVersion": "10.0.0",
       "targets": [
         {
-          "expr": "up{job=\"tensor-portfolio-api\"}",
+          "expr": "up{job=\"vriddhi-api\"}",
           "legendFormat": "API Status"
         }
       ],
@@ -407,13 +407,13 @@
   "refresh": "30s",
   "schemaVersion": 38,
   "style": "dark",
-  "tags": ["tensor-portfolio", "api"],
+  "tags": ["vriddhi", "api"],
   "templating": { "list": [] },
   "time": { "from": "now-6h", "to": "now" },
   "timepicker": {},
   "timezone": "Asia/Kolkata",
-  "title": "Tensor Portfolio - API Overview",
-  "uid": "tensor-portfolio-api",
+  "title": "Vriddhi - API Overview",
+  "uid": "vriddhi-api",
   "version": 1,
   "weekStart": ""
 }

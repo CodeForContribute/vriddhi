@@ -1,4 +1,4 @@
-# Tensor Portfolio - Promtail Configuration
+# Vriddhi - Promtail Configuration
 # Ships logs from containers to Loki
 
 server:
@@ -10,7 +10,7 @@ positions:
 
 clients:
   - url: http://loki:3100/loki/api/v1/push
-    tenant_id: tensor-portfolio
+    tenant_id: vriddhi
     batchwait: 1s
     batchsize: 1048576
     timeout: 10s

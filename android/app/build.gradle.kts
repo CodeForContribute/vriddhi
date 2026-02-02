@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.tensorportfolio"
+    namespace = "com.vriddhi"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.tensorportfolio"
+        applicationId = "com.vriddhi"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
@@ -29,7 +29,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            buildConfigField("String", "API_BASE_URL", "\"https://api.tensorportfolio.com/v1/\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://api.vriddhi.com/v1/\"")
         }
         debug {
             isMinifyEnabled = false

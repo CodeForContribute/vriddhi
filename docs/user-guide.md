@@ -1,6 +1,6 @@
-# Tensor Portfolio - User Guide
+# Vriddhi - User Guide
 
-Welcome to Tensor Portfolio, an advanced portfolio optimization platform designed for Indian investors. This guide will help you get started and make the most of the platform.
+Welcome to Vriddhi, an advanced portfolio optimization platform designed for Indian investors. This guide will help you get started and make the most of the platform.
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@ Welcome to Tensor Portfolio, an advanced portfolio optimization platform designe
 
 ### Creating an Account
 
-1. Visit [tensor-portfolio.com](https://tensor-portfolio.com)
+1. Visit [vriddhi.com](https://vriddhi.com)
 2. Click **Sign Up**
 3. Enter your email address and create a password
 4. Verify your email address
@@ -132,7 +132,7 @@ When you buy or sell:
 
 ### Understanding Tensor Network Optimization
 
-Tensor Portfolio uses advanced mathematical techniques (tensor networks) to optimize your portfolio. This approach:
+Vriddhi uses advanced mathematical techniques (tensor networks) to optimize your portfolio. This approach:
 
 - Handles complex constraints efficiently
 - Considers tax implications
@@ -452,8 +452,8 @@ A: Chrome, Firefox, Safari, Edge (latest versions).
 
 ### Support Channels
 
-- **Email**: support@tensor-portfolio.com
-- **Help Center**: help.tensor-portfolio.com
+- **Email**: support@vriddhi.com
+- **Help Center**: help.vriddhi.com
 - **In-app Chat**: Click the chat icon (bottom right)
 
 ### Response Times
@@ -468,7 +468,7 @@ A: Chrome, Firefox, Safari, Edge (latest versions).
 
 We love hearing from users! Submit feedback:
 - In-app: Click **Feedback** in menu
-- Email: feedback@tensor-portfolio.com
+- Email: feedback@vriddhi.com
 
 ---
 

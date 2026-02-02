@@ -18,7 +18,7 @@
 - [ ] Document secrets management procedure
 
 ### 2. Authentication Security
-- [ ] Remove dev mode JWT bypass in `src/tensor_portfolio/api/routes/auth.py:177-199`
+- [ ] Remove dev mode JWT bypass in `src/vriddhi/api/routes/auth.py:177-199`
 - [ ] Remove dev mode password validation bypass in `auth.py:231-234`
 - [ ] Implement token blacklisting for logout
 - [ ] Add token rotation on refresh

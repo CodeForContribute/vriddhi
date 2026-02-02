@@ -8,16 +8,16 @@
       }
     },
     "staging": {
-      "baseUrl": "https://staging-api.tensor-portfolio.com",
+      "baseUrl": "https://staging-api.vriddhi.com",
       "testUser": {
-        "email": "loadtest@tensor-portfolio.com",
+        "email": "loadtest@vriddhi.com",
         "password": "${STAGING_TEST_PASSWORD}"
       }
     },
     "production": {
-      "baseUrl": "https://api.tensor-portfolio.com",
+      "baseUrl": "https://api.vriddhi.com",
       "testUser": {
-        "email": "loadtest@tensor-portfolio.com",
+        "email": "loadtest@vriddhi.com",
         "password": "${PROD_TEST_PASSWORD}"
       }
     }

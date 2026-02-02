@@ -1,4 +1,4 @@
-// Tensor Portfolio - Sentry Server Configuration
+// Vriddhi - Sentry Server Configuration
 // Server-side error tracking for Next.js API routes and SSR
 
 import * as Sentry from "@sentry/nextjs";
@@ -10,7 +10,7 @@ Sentry.init({
 
   // Environment and release
   environment: process.env.NEXT_PUBLIC_ENVIRONMENT || "development",
-  release: `tensor-portfolio-frontend@${process.env.NEXT_PUBLIC_VERSION || "1.0.0"}`,
+  release: `vriddhi-frontend@${process.env.NEXT_PUBLIC_VERSION || "1.0.0"}`,
 
   // Performance monitoring (lower for server-side)
   tracesSampleRate: process.env.NODE_ENV === "production" ? 0.05 : 1.0,

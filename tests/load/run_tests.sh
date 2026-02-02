@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tensor Portfolio - Load Test Runner
+# Vriddhi - Load Test Runner
 # Usage: ./run_tests.sh [scenario] [environment]
 # Examples:
 #   ./run_tests.sh                    # Run default (quick, local)
@@ -22,10 +22,10 @@ case "$ENVIRONMENT" in
     BASE_URL="http://localhost:8000"
     ;;
   staging)
-    BASE_URL="${STAGING_API_URL:-https://staging-api.tensor-portfolio.com}"
+    BASE_URL="${STAGING_API_URL:-https://staging-api.vriddhi.com}"
     ;;
   production)
-    BASE_URL="${PROD_API_URL:-https://api.tensor-portfolio.com}"
+    BASE_URL="${PROD_API_URL:-https://api.vriddhi.com}"
     ;;
   *)
     echo "Unknown environment: $ENVIRONMENT"
@@ -71,7 +71,7 @@ case "$SCENARIO" in
 esac
 
 echo "========================================"
-echo "Tensor Portfolio Load Test"
+echo "Vriddhi Load Test"
 echo "========================================"
 echo "Scenario:    $SCENARIO"
 echo "Environment: $ENVIRONMENT"

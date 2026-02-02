@@ -11,11 +11,11 @@ from uuid import uuid4
 
 import pytest
 
-from tensor_portfolio.api.schemas.sync import (
+from vriddhi.api.schemas.sync import (
     PriceSyncResult,
     SyncType,
 )
-from tensor_portfolio.services.sync_service import SyncService
+from vriddhi.services.sync_service import SyncService
 
 
 class TestSyncServiceUnit:

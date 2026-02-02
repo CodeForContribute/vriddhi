@@ -1,12 +1,12 @@
 ---
-# Tensor Portfolio - Application Configuration
+# Vriddhi - Application Configuration
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: tensor-portfolio-config
-  namespace: tensor-portfolio
+  name: vriddhi-config
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: config
 data:
   # Application settings
@@ -22,7 +22,7 @@ data:
   # Database settings (non-sensitive)
   POSTGRES_HOST: "postgres-service"
   POSTGRES_PORT: "5432"
-  POSTGRES_DB: "tensor_portfolio"
+  POSTGRES_DB: "vriddhi"
   POSTGRES_POOL_SIZE: "20"
   POSTGRES_MAX_OVERFLOW: "10"
   POSTGRES_SSL_MODE: "require"
@@ -43,7 +43,7 @@ data:
   ENABLE_RATE_LIMITING: "true"
 
   # CORS settings
-  CORS_ORIGINS: "https://tensor-portfolio.com,https://www.tensor-portfolio.com"
+  CORS_ORIGINS: "https://vriddhi.com,https://www.vriddhi.com"
 
   # Timezone
   TZ: "Asia/Kolkata"
@@ -52,13 +52,13 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: tensor-portfolio-frontend-config
-  namespace: tensor-portfolio
+  name: vriddhi-frontend-config
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: frontend-config
 data:
-  NEXT_PUBLIC_API_URL: "https://api.tensor-portfolio.com"
+  NEXT_PUBLIC_API_URL: "https://api.vriddhi.com"
   NEXT_PUBLIC_ENVIRONMENT: "production"
   NEXT_TELEMETRY_DISABLED: "1"
 ---
@@ -67,9 +67,9 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: nginx-config
-  namespace: tensor-portfolio
+  namespace: vriddhi
   labels:
-    app.kubernetes.io/name: tensor-portfolio
+    app.kubernetes.io/name: vriddhi
     app.kubernetes.io/component: nginx-config
 data:
   nginx.conf: |
