@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import structlog
 
+from vriddhi.tax import rules
 from vriddhi.tax.classification import SecurityTaxCategory, TaxClassifier, TaxType
 from vriddhi.tax.fifo import FIFOEngine
 from vriddhi.tax.harvesting import HarvestingSummary, TaxHarvester
@@ -192,8 +193,10 @@ class TaxAwareOptimizer:
                 cost_basis=Decimal("0"),
                 capital_gain=quantity * current_price,
                 tax_type=TaxType.STCG_EQUITY,
-                estimated_tax=quantity * current_price * Decimal("0.15"),
-                after_tax_proceeds=quantity * current_price * Decimal("0.85"),
+                estimated_tax=quantity * current_price * rules.equity_stcg_rate(sale_date),
+                after_tax_proceeds=(
+                    quantity * current_price * (Decimal("1") - rules.equity_stcg_rate(sale_date))
+                ),
                 lots_affected=[],
                 is_ltcg=False,
                 holding_period_days=0,
@@ -350,8 +353,9 @@ class TaxAwareOptimizer:
 
         # Calculate exemption utilization
         ltcg_used = sum(t.capital_gain for t in trade_impacts if t.is_ltcg and t.capital_gain > 0)
+        exemption_limit = self.classifier.ltcg_exemption_for(sale_date)
         exemption_remaining = max(
-            self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd,
+            exemption_limit - self.classifier.ltcg_exemption_used_ytd,
             Decimal("0"),
         )
 
@@ -366,7 +370,7 @@ class TaxAwareOptimizer:
             trade_impacts=trade_impacts,
             total_tax_cost=total_tax,
             tax_savings_vs_naive=tax_savings,
-            ltcg_exemption_utilized=min(ltcg_used, self.classifier.ltcg_exemption),
+            ltcg_exemption_utilized=min(ltcg_used, exemption_limit),
             ltcg_exemption_remaining=exemption_remaining,
             harvest_opportunities_used=[],
             recommendations=recommendations,
@@ -477,7 +481,8 @@ class TaxAwareOptimizer:
 
         # Recommendation: Prefer LTCG sells if exemption available
         exemption_remaining = (
-            self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
+            self.classifier.ltcg_exemption_for(sale_date)
+            - self.classifier.ltcg_exemption_used_ytd
         )
         if exemption_remaining > 0 and ltcg_sells:
             recommendations.append(
@@ -624,12 +629,13 @@ class TaxAwareOptimizer:
         # Strategy 1: FIFO (required)
         fifo_tax = Decimal("0")
         if fifo_result.stcg_amount > 0:
-            fifo_tax += fifo_result.stcg_amount * Decimal("0.15")
+            fifo_tax += fifo_result.stcg_amount * rules.equity_stcg_rate(sale_date)
         if fifo_result.ltcg_amount > 0:
             taxable_ltcg = max(
-                fifo_result.ltcg_amount - self.classifier.ltcg_exemption, Decimal("0")
+                fifo_result.ltcg_amount - self.classifier.ltcg_exemption_for(sale_date),
+                Decimal("0"),
             )
-            fifo_tax += taxable_ltcg * Decimal("0.10")
+            fifo_tax += taxable_ltcg * rules.equity_ltcg_rate(sale_date)
 
         # Hypothetical: Sell LTCG lots first
         sorted_ltcg_first = sorted(lots, key=lambda l: not l.is_ltcg_eligible(sale_date))
@@ -690,10 +696,12 @@ class TaxAwareOptimizer:
 
         tax = Decimal("0")
         if stcg > 0:
-            tax += stcg * Decimal("0.15")
+            tax += stcg * rules.equity_stcg_rate(sale_date)
         if ltcg > 0:
-            taxable = max(ltcg - self.classifier.ltcg_exemption, Decimal("0"))
-            tax += taxable * Decimal("0.10")
+            taxable = max(
+                ltcg - self.classifier.ltcg_exemption_for(sale_date), Decimal("0")
+            )
+            tax += taxable * rules.equity_ltcg_rate(sale_date)
 
         return {
             "stcg": str(stcg),
@@ -763,7 +771,8 @@ class TaxAwareOptimizer:
 
         if days_to_fy_end <= 90:
             exemption_remaining = (
-                self.classifier.ltcg_exemption - self.classifier.ltcg_exemption_used_ytd
+                self.classifier.ltcg_exemption_for(today)
+                - self.classifier.ltcg_exemption_used_ytd
             )
             recommendations.append(
                 {

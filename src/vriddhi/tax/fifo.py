@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import structlog
 
+from vriddhi.tax import rules
 from vriddhi.tax.lot_tracker import LotSource, TaxEvent, TaxLot
 
 logger = structlog.get_logger(__name__)
@@ -141,17 +142,17 @@ class FIFOEngine:
     When securities are sold, the oldest lots are matched first.
     """
 
-    # LTCG holding period for equity (12 months)
-    EQUITY_LTCG_HOLDING_MONTHS = 12
-    # LTCG holding period for debt (36 months, pre-2023 rule)
-    DEBT_LTCG_HOLDING_MONTHS = 36
-
     def __init__(self, holding_period_months: int = 12):
         """
         Initialize FIFO engine.
 
         Args:
-            holding_period_months: Months required for LTCG classification
+            holding_period_months: Months required for LTCG classification.
+                Defaults to 12, correct for listed securities under every
+                regime. For non-equity assets resolve the period from
+                ``vriddhi.tax.rules.required_holding_months`` rather than
+                assuming a fixed value -- the 36-month bucket was abolished
+                on 2024-07-23.
         """
         self.holding_period_months = holding_period_months
         self.logger = logger.bind(component="FIFOEngine")
@@ -254,10 +255,13 @@ class FIFOEngine:
 
             tax_event = TaxEvent(
                 lot_id=lot.id,
+                security_id=lot.security_id,
+                symbol=lot.symbol,
                 sale_date=sale_date,
                 quantity_sold=quantity_from_lot,
                 sale_price=sale_price,
                 sale_proceeds=sale_proceeds,
+                acquisition_date=lot.purchase_date,
                 cost_basis_used=cost_basis,
                 effective_cost_per_unit=effective_cost_per_unit,
                 gain_loss=gain_loss,
@@ -265,6 +269,7 @@ class FIFOEngine:
                 tax_type="ltcg" if is_ltcg else "stcg",
                 holding_period_days=holding_days,
                 grandfathering_applied=lot.fmv_grandfathering is not None,
+                jan_31_2018_fmv=lot.fmv_grandfathering,
             )
             result.tax_events.append(tax_event)
 
@@ -431,18 +436,16 @@ class FIFOEngine:
             symbol=lots[0].symbol if lots else "",
         )
 
-        # Estimate tax (simplified - actual rates applied in classification module)
-        stcg_rate = Decimal("0.15")  # 15% STCG
-        ltcg_rate = Decimal("0.10")  # 10% LTCG
-
+        # Rates resolve per transfer date -- waiting across 2024-07-23 changes
+        # them, so each leg is priced under its own regime.
         current_tax = (
-            max(current_result.stcg_amount, Decimal("0")) * stcg_rate
-            + max(current_result.ltcg_amount, Decimal("0")) * ltcg_rate
+            max(current_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(today)
+            + max(current_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(today)
         )
 
         future_tax = (
-            max(future_result.stcg_amount, Decimal("0")) * stcg_rate
-            + max(future_result.ltcg_amount, Decimal("0")) * ltcg_rate
+            max(future_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(future_date)
+            + max(future_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(future_date)
         )
 
         return {

@@ -1,62 +1,36 @@
 """
 Tax Classification for Indian Capital Gains.
 
-Implements STCG/LTCG classification rules for different security types
-with correct tax rates for FY 2024-25.
+Classifies gains as STCG/LTCG per security type and computes the resulting tax.
+
+All rates, exemption limits and holding periods are resolved by DATE OF
+TRANSFER through :mod:`vriddhi.tax.rules`. This module holds no rate literals.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from enum import Enum
 
 import structlog
+
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory, TaxType
 
 logger = structlog.get_logger(__name__)
 
 
-class TaxType(Enum):
-    """Tax classification types."""
-
-    STCG_EQUITY = "stcg_equity"  # 15% flat
-    LTCG_EQUITY = "ltcg_equity"  # 10% above exemption
-    STCG_DEBT = "stcg_debt"  # Slab rate
-    LTCG_DEBT = "ltcg_debt"  # Slab rate (post Apr 2023)
-    STCG_OTHER = "stcg_other"  # Slab rate
-    LTCG_OTHER = "ltcg_other"  # 20% with indexation (legacy)
-    EXEMPT = "exempt"  # No tax
+def _pct(rate: Decimal) -> str:
+    """Format a decimal rate as a percentage without trailing zeros."""
+    return f"{(rate * 100).normalize():f}"
 
 
-class SecurityTaxCategory(Enum):
-    """Security categories for tax treatment."""
-
-    # Equity and equity-oriented
-    LISTED_EQUITY = "listed_equity"  # Direct stocks on NSE/BSE
-    EQUITY_MF = "equity_mf"  # Equity mutual funds (>65% equity)
-    EQUITY_ETF = "equity_etf"  # Equity ETFs
-    HYBRID_MF_EQUITY = "hybrid_mf_equity"  # Hybrid funds (>=65% equity)
-
-    # Debt and debt-oriented
-    DEBT_MF = "debt_mf"  # Debt mutual funds
-    DEBT_ETF = "debt_etf"  # Debt ETFs (like Bharat Bond)
-    HYBRID_MF_DEBT = "hybrid_mf_debt"  # Hybrid funds (<65% equity)
-    LIQUID_MF = "liquid_mf"  # Liquid/money market funds
-
-    # Special categories
-    GOLD_ETF = "gold_etf"  # Gold ETFs
-    GOLD_MF = "gold_mf"  # Gold mutual funds
-    REIT = "reit"  # Real Estate Investment Trusts
-    INVIT = "invit"  # Infrastructure Investment Trusts
-    SGS = "sgs"  # Sovereign Gold Bonds
-
-    # Government securities
-    GSEC = "gsec"  # Government securities
-    SDL = "sdl"  # State development loans
-    TBILL = "tbill"  # Treasury bills
-
-    # Other
-    UNLISTED_EQUITY = "unlisted_equity"  # Pre-IPO, unlisted shares
-    FOREIGN_EQUITY = "foreign_equity"  # US stocks, etc.
+# Re-exported for backwards compatibility; canonical home is vriddhi.tax.types.
+__all__ = [
+    "SecurityTaxCategory",
+    "TaxType",
+    "TaxCalculation",
+    "TaxClassifier",
+]
 
 
 @dataclass
@@ -102,34 +76,18 @@ class TaxClassifier:
     """
     Tax classifier for Indian capital gains.
 
-    Implements rules as per Income Tax Act for FY 2024-25.
+    Every rate, exemption limit and holding period is resolved by date of
+    transfer via :mod:`vriddhi.tax.rules`. A portfolio sold across the
+    2024-07-23 boundary is taxed under two different regimes, correctly, by the
+    same classifier instance.
 
-    Tax Rates (FY 2024-25):
-    - Equity STCG: 15% (holding < 12 months)
-    - Equity LTCG: 10% above Rs 1.25 lakh exemption (holding >= 12 months)
-    - Debt MF (purchased after Apr 1, 2023): Taxed at slab rate, no LTCG benefit
-    - Debt MF (purchased before Apr 1, 2023): LTCG 20% with indexation if held > 36 months
+    The LTCG exemption is tracked per financial year on the instance, so callers
+    computing a full-year liability should feed sales in chronological order and
+    call :meth:`reset_exemption_tracking` between financial years.
     """
 
-    # Holding periods for LTCG eligibility (in months)
-    EQUITY_LTCG_HOLDING = 12
-    DEBT_LTCG_HOLDING = 36  # Pre-2023 rule
-    UNLISTED_LTCG_HOLDING = 24
-    GOLD_LTCG_HOLDING = 36
-
-    # Tax rates (FY 2024-25)
-    EQUITY_STCG_RATE = Decimal("0.15")  # 15%
-    EQUITY_LTCG_RATE = Decimal("0.10")  # 10%
-    DEBT_LTCG_RATE = Decimal("0.20")  # 20% with indexation (pre-2023 purchases)
-
-    # Exemption limit for LTCG (Rs 1.25 lakh for FY 2024-25)
-    LTCG_EXEMPTION_LIMIT = Decimal("125000")
-
-    # Date when debt MF rules changed
-    DEBT_RULE_CHANGE_DATE = date(2023, 4, 1)
-
-    # Cess rate
-    CESS_RATE = Decimal("0.04")  # 4% health and education cess
+    #: Date when specified mutual fund (s.50AA) rules took effect.
+    DEBT_RULE_CHANGE_DATE = rules.DEBT_MF_SLAB_ONLY_FROM
 
     def __init__(
         self,
@@ -140,10 +98,12 @@ class TaxClassifier:
         Initialize tax classifier.
 
         Args:
-            ltcg_exemption_limit: Override default LTCG exemption (for testing)
-            user_slab_rate: User's income tax slab rate for debt taxation
+            ltcg_exemption_limit: Override the statutory LTCG exemption. Leave
+                as None in production -- the limit is regime-dependent and
+                resolves from the transfer date. Intended for tests only.
+            user_slab_rate: User's income tax slab rate for debt/other taxation
         """
-        self.ltcg_exemption = ltcg_exemption_limit or self.LTCG_EXEMPTION_LIMIT
+        self._exemption_override = ltcg_exemption_limit
         self.user_slab_rate = user_slab_rate or Decimal("0.30")  # Default 30% slab
         self.ltcg_exemption_used_ytd = Decimal("0")
         self.logger = logger.bind(component="TaxClassifier")
@@ -152,38 +112,30 @@ class TaxClassifier:
         """Reset exemption tracking for new financial year."""
         self.ltcg_exemption_used_ytd = Decimal("0")
 
-    def get_holding_period_for_ltcg(self, category: SecurityTaxCategory) -> int:
+    def ltcg_exemption_for(self, transfer_date: date) -> Decimal:
+        """LTCG exemption applicable to a transfer on ``transfer_date``."""
+        if self._exemption_override is not None:
+            return self._exemption_override
+        return rules.equity_ltcg_exemption(transfer_date)
+
+    def get_holding_period_for_ltcg(
+        self,
+        category: SecurityTaxCategory,
+        transfer_date: date | None = None,
+    ) -> int:
         """
         Get required holding period for LTCG in months.
 
         Args:
             category: Security tax category
+            transfer_date: Date of transfer; holding periods changed on
+                2024-07-23. Defaults to today.
 
         Returns:
             Holding period in months
         """
-        equity_categories = {
-            SecurityTaxCategory.LISTED_EQUITY,
-            SecurityTaxCategory.EQUITY_MF,
-            SecurityTaxCategory.EQUITY_ETF,
-            SecurityTaxCategory.HYBRID_MF_EQUITY,
-            SecurityTaxCategory.REIT,
-            SecurityTaxCategory.INVIT,
-        }
-
-        gold_categories = {
-            SecurityTaxCategory.GOLD_ETF,
-            SecurityTaxCategory.GOLD_MF,
-        }
-
-        if category in equity_categories:
-            return self.EQUITY_LTCG_HOLDING
-        elif category in gold_categories:
-            return self.GOLD_LTCG_HOLDING
-        elif category == SecurityTaxCategory.UNLISTED_EQUITY:
-            return self.UNLISTED_LTCG_HOLDING
-        else:
-            return self.DEBT_LTCG_HOLDING
+        regime = rules.resolve_regime(transfer_date or date.today())
+        return rules.required_holding_months(category, regime)
 
     def classify_gain(
         self,
@@ -202,11 +154,9 @@ class TaxClassifier:
         Returns:
             Tax type classification
         """
-        holding_days = (sale_date - purchase_date).days
-        holding_months = holding_days // 30  # Approximate
-
-        required_holding = self.get_holding_period_for_ltcg(security_category)
-        is_long_term = holding_months >= required_holding
+        # Calendar-accurate: an asset bought 2024-01-15 turns long-term on
+        # 2025-01-15, not after an approximate 360-day year.
+        is_long_term = rules.is_long_term(security_category, purchase_date, sale_date)
 
         # Equity-oriented securities
         if security_category in {
@@ -219,19 +169,17 @@ class TaxClassifier:
         }:
             return TaxType.LTCG_EQUITY if is_long_term else TaxType.STCG_EQUITY
 
-        # Debt securities (post Apr 2023)
+        # Debt securities
         if security_category in {
             SecurityTaxCategory.DEBT_MF,
             SecurityTaxCategory.DEBT_ETF,
             SecurityTaxCategory.HYBRID_MF_DEBT,
             SecurityTaxCategory.LIQUID_MF,
         }:
-            if purchase_date >= self.DEBT_RULE_CHANGE_DATE:
-                # New rule: Always taxed at slab rate
+            if rules.is_slab_only_debt(security_category, purchase_date):
+                # s.50AA: specified mutual funds are always short-term.
                 return TaxType.STCG_DEBT
-            else:
-                # Old rule: LTCG with indexation if held > 36 months
-                return TaxType.LTCG_DEBT if is_long_term else TaxType.STCG_DEBT
+            return TaxType.LTCG_DEBT if is_long_term else TaxType.STCG_DEBT
 
         # Gold
         if security_category in {
@@ -268,8 +216,10 @@ class TaxClassifier:
         tax_type: TaxType,
         security_category: SecurityTaxCategory,
         holding_days: int,
+        sale_date: date,
         apply_exemption: bool = True,
         track_exemption: bool = True,
+        surcharge_rate: Decimal | None = None,
     ) -> TaxCalculation:
         """
         Compute tax on a capital gain.
@@ -279,14 +229,24 @@ class TaxClassifier:
             tax_type: Classification (STCG/LTCG)
             security_category: Security category
             holding_days: Days held
+            sale_date: Date of transfer. Determines which regime's rates apply --
+                a transfer on 2024-07-22 is taxed differently from one on
+                2024-07-23.
             apply_exemption: Whether to apply LTCG exemption
             track_exemption: Whether to track exemption usage for YTD
+            surcharge_rate: Applicable surcharge rate, if known. Capped at the
+                statutory ceiling for special-rate gains. Defaults to zero,
+                which understates liability for high-income taxpayers.
 
         Returns:
             TaxCalculation with full breakdown
         """
         notes = []
-        holding_months = holding_days // 30
+        regime = rules.resolve_regime(sale_date)
+        # Recover the purchase date so months can be counted on the calendar
+        # rather than in approximate 30-day blocks.
+        purchase_date = sale_date - timedelta(days=holding_days)
+        holding_months = rules.holding_period_months(purchase_date, sale_date)
 
         # Handle losses
         if gain <= 0:
@@ -311,17 +271,21 @@ class TaxClassifier:
         taxable_gain = gain
         tax_rate = Decimal("0")
 
-        # Determine tax rate and apply exemptions
+        # Determine tax rate and apply exemptions. All rates come from the
+        # regime in force on the date of transfer.
         if tax_type == TaxType.STCG_EQUITY:
-            tax_rate = self.EQUITY_STCG_RATE
-            notes.append("Equity STCG taxed at 15%")
+            tax_rate = regime.stcg_equity_rate
+            notes.append(
+                f"Equity STCG taxed at {_pct(tax_rate)}% "
+                f"(s.{regime.stcg_section}, {regime.name})"
+            )
 
         elif tax_type == TaxType.LTCG_EQUITY:
-            tax_rate = self.EQUITY_LTCG_RATE
+            tax_rate = regime.ltcg_equity_rate
 
-            # Apply Rs 1.25 lakh exemption
             if apply_exemption:
-                remaining_exemption = self.ltcg_exemption - self.ltcg_exemption_used_ytd
+                limit = self.ltcg_exemption_for(sale_date)
+                remaining_exemption = max(Decimal("0"), limit - self.ltcg_exemption_used_ytd)
                 exemption_used = min(gain, remaining_exemption)
                 taxable_gain = gain - exemption_used
 
@@ -329,26 +293,39 @@ class TaxClassifier:
                     self.ltcg_exemption_used_ytd += exemption_used
 
                 if exemption_used > 0:
-                    notes.append(f"LTCG exemption applied: Rs {exemption_used:,.2f}")
+                    notes.append(
+                        f"LTCG exemption applied: Rs {exemption_used:,.2f} "
+                        f"(annual limit Rs {limit:,.0f})"
+                    )
 
-            notes.append("Equity LTCG taxed at 10%")
+            notes.append(
+                f"Equity LTCG taxed at {_pct(tax_rate)}% "
+                f"(s.{regime.ltcg_section}, {regime.name})"
+            )
 
         elif tax_type == TaxType.STCG_DEBT:
             tax_rate = self.user_slab_rate
-            notes.append(f"Debt STCG taxed at slab rate ({self.user_slab_rate * 100}%)")
+            notes.append(f"Debt STCG taxed at slab rate ({_pct(self.user_slab_rate)}%)")
 
         elif tax_type == TaxType.LTCG_DEBT:
-            # Pre-Apr 2023 debt with indexation
-            tax_rate = self.DEBT_LTCG_RATE
-            notes.append("Debt LTCG taxed at 20% with indexation benefit")
+            tax_rate = regime.ltcg_other_rate
+            if regime.indexation_available:
+                notes.append(
+                    f"Debt LTCG taxed at {_pct(tax_rate)}% with indexation benefit"
+                )
+            else:
+                notes.append(
+                    f"Debt LTCG taxed at {_pct(tax_rate)}% "
+                    "(indexation withdrawn from 2024-07-23)"
+                )
 
         elif tax_type == TaxType.STCG_OTHER:
             tax_rate = self.user_slab_rate
-            notes.append(f"Other STCG taxed at slab rate ({self.user_slab_rate * 100}%)")
+            notes.append(f"Other STCG taxed at slab rate ({_pct(self.user_slab_rate)}%)")
 
         elif tax_type == TaxType.LTCG_OTHER:
-            tax_rate = self.DEBT_LTCG_RATE
-            notes.append("Other LTCG taxed at 20%")
+            tax_rate = regime.ltcg_other_rate
+            notes.append(f"Other LTCG taxed at {_pct(tax_rate)}%")
 
         elif tax_type == TaxType.EXEMPT:
             notes.append("Gain is tax-exempt")
@@ -372,11 +349,27 @@ class TaxClassifier:
         # Calculate tax
         tax_amount = (taxable_gain * tax_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        # Calculate cess (4% on tax)
-        cess = (tax_amount * self.CESS_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        # Surcharge, capped at the statutory ceiling for special-rate gains.
+        # Depends on the taxpayer's total income, so callers must supply it;
+        # zero is assumed otherwise.
+        if surcharge_rate is not None and surcharge_rate > 0:
+            capped = rules.cap_surcharge(surcharge_rate, sale_date)
+            surcharge = (tax_amount * capped).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if capped < surcharge_rate:
+                notes.append(
+                    f"Surcharge capped at {_pct(capped)}% for special-rate gains"
+                )
+            else:
+                notes.append(f"Surcharge: {_pct(capped)}%")
+        else:
+            surcharge = Decimal("0")
 
-        # Surcharge calculation (simplified - actual depends on total income)
-        surcharge = Decimal("0")
+        # Cess is levied on tax plus surcharge.
+        cess = ((tax_amount + surcharge) * regime.cess_rate).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
 
         total_tax = tax_amount + surcharge + cess
 
@@ -385,7 +378,7 @@ class TaxClassifier:
         if gain > 0:
             effective_rate = (total_tax / gain).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
-        notes.append("Health & Education Cess: 4%")
+        notes.append(f"Health & Education Cess: {_pct(regime.cess_rate)}%")
 
         return TaxCalculation(
             tax_type=tax_type,
@@ -434,6 +427,7 @@ class TaxClassifier:
             tax_type=tax_type,
             security_category=security_category,
             holding_days=holding_days,
+            sale_date=sale_date,
             apply_exemption=True,
             track_exemption=False,  # Don't track for estimates
         )
@@ -477,32 +471,51 @@ class TaxClassifier:
         # Default to listed equity
         return SecurityTaxCategory.LISTED_EQUITY
 
-    def get_exemption_status(self) -> dict:
-        """Get current LTCG exemption usage status."""
+    def get_exemption_status(self, as_of: date | None = None) -> dict:
+        """
+        Get current LTCG exemption usage status.
+
+        Args:
+            as_of: Date whose regime sets the exemption limit. Defaults to today.
+        """
+        limit = self.ltcg_exemption_for(as_of or date.today())
+        remaining = max(Decimal("0"), limit - self.ltcg_exemption_used_ytd)
+        utilization = (
+            (self.ltcg_exemption_used_ytd / limit * 100).quantize(Decimal("0.01"))
+            if limit > 0
+            else Decimal("0")
+        )
         return {
-            "total_exemption_limit": str(self.ltcg_exemption),
+            "total_exemption_limit": str(limit),
             "exemption_used_ytd": str(self.ltcg_exemption_used_ytd),
-            "exemption_remaining": str(self.ltcg_exemption - self.ltcg_exemption_used_ytd),
-            "utilization_percentage": str(
-                (self.ltcg_exemption_used_ytd / self.ltcg_exemption * 100).quantize(Decimal("0.01"))
-            ),
+            "exemption_remaining": str(remaining),
+            "utilization_percentage": str(utilization),
         }
 
-    def summarize_tax_rules(self, security_category: SecurityTaxCategory) -> dict:
+    def summarize_tax_rules(
+        self,
+        security_category: SecurityTaxCategory,
+        as_of: date | None = None,
+    ) -> dict:
         """
         Get tax rules summary for a security category.
 
         Args:
             security_category: Security category
+            as_of: Date whose regime should be described. Defaults to today.
 
         Returns:
             Dictionary with applicable rules
         """
-        holding_period = self.get_holding_period_for_ltcg(security_category)
+        as_of = as_of or date.today()
+        regime = rules.resolve_regime(as_of)
+        holding_period = self.get_holding_period_for_ltcg(security_category, as_of)
 
-        rules = {
+        summary = {
             "security_category": security_category.value,
             "ltcg_holding_period_months": holding_period,
+            "regime": regime.name,
+            "as_of": as_of.isoformat(),
         }
 
         if security_category in {
@@ -511,13 +524,14 @@ class TaxClassifier:
             SecurityTaxCategory.EQUITY_ETF,
             SecurityTaxCategory.HYBRID_MF_EQUITY,
         }:
-            rules.update(
+            summary.update(
                 {
-                    "stcg_rate": "15%",
-                    "ltcg_rate": "10%",
-                    "ltcg_exemption": f"Rs {self.ltcg_exemption:,.0f}",
+                    "stcg_rate": f"{_pct(regime.stcg_equity_rate)}%",
+                    "ltcg_rate": f"{_pct(regime.ltcg_equity_rate)}%",
+                    "ltcg_exemption": f"Rs {self.ltcg_exemption_for(as_of):,.0f}",
                     "grandfathering": "Applicable for pre-31-Jan-2018 purchases",
                     "indexation": "Not applicable",
+                    "section": f"s.{regime.stcg_section} / s.{regime.ltcg_section}",
                 }
             )
         elif security_category in {
@@ -525,18 +539,29 @@ class TaxClassifier:
             SecurityTaxCategory.DEBT_ETF,
             SecurityTaxCategory.LIQUID_MF,
         }:
-            rules.update(
+            indexation = (
+                "Only for pre-Apr-2023 purchases"
+                if regime.indexation_available
+                else "Withdrawn from 2024-07-23"
+            )
+            summary.update(
                 {
                     "stcg_rate": "As per income tax slab",
-                    "ltcg_rate": "As per slab (post Apr-2023) / 20% with indexation (pre Apr-2023)",
+                    "ltcg_rate": (
+                        f"As per slab (units acquired on/after 1-Apr-2023) / "
+                        f"{_pct(regime.ltcg_other_rate)}% otherwise"
+                    ),
                     "ltcg_exemption": "Not applicable",
                     "grandfathering": "Not applicable",
-                    "indexation": "Only for pre-Apr-2023 purchases",
-                    "note": "Debt MFs purchased after Apr 1, 2023 have no LTCG benefit",
+                    "indexation": indexation,
+                    "note": (
+                        "Specified mutual funds (s.50AA) acquired on/after "
+                        "1-Apr-2023 have no long-term benefit"
+                    ),
                 }
             )
         elif security_category == SecurityTaxCategory.SGS:
-            rules.update(
+            summary.update(
                 {
                     "stcg_rate": "As per income tax slab",
                     "ltcg_rate": "Exempt if held to maturity",
@@ -546,4 +571,4 @@ class TaxClassifier:
                 }
             )
 
-        return rules
+        return summary

@@ -7,14 +7,15 @@ from decimal import Decimal
 from enum import Enum
 from typing import Literal
 
+from vriddhi.tax import rules
 from pydantic import BaseModel, Field
 
 
 class OptimizationMethod(str, Enum):
     """Optimization method types."""
 
-    MPS = "mps"  # Matrix Product State (tensor network)
-    MEAN_VARIANCE = "mean_variance"  # Classic Markowitz
+    MEAN_VARIANCE = "mean_variance"  # Classic Markowitz -- the default
+    MPS = "mps"  # Matrix Product State (tensor network) -- opt-in, experimental
     RISK_PARITY = "risk_parity"
     MIN_VARIANCE = "min_variance"
     MAX_SHARPE = "max_sharpe"
@@ -67,15 +68,21 @@ class OptimizationConstraints(BaseModel):
 
     # Tax awareness
     tax_aware: bool = True
-    stcg_penalty: Decimal = Field(Decimal("0.15"), ge=0, le=1)  # 15% STCG tax
-    ltcg_penalty: Decimal = Field(Decimal("0.10"), ge=0, le=1)  # 10% LTCG tax
+    # Default to the statutory rates in force today; callers may override to
+    # model a different tax sensitivity.
+    stcg_penalty: Decimal = Field(
+        default_factory=lambda: rules.equity_stcg_rate(date.today()), ge=0, le=1
+    )
+    ltcg_penalty: Decimal = Field(
+        default_factory=lambda: rules.equity_ltcg_rate(date.today()), ge=0, le=1
+    )
 
 
 class OptimizationRequest(BaseModel):
     """Portfolio optimization request."""
 
     portfolio_id: str
-    method: OptimizationMethod = OptimizationMethod.MPS
+    method: OptimizationMethod = OptimizationMethod.MEAN_VARIANCE
     risk_aversion: Decimal = Field(Decimal("2.0"), gt=0, le=10)
     risk_measure: RiskMeasure = RiskMeasure.VARIANCE
     constraints: OptimizationConstraints = Field(default_factory=OptimizationConstraints)
@@ -208,7 +215,7 @@ class BacktestRequest(BaseModel):
 
     portfolio_id: str | None = None  # If None, use provided weights
     initial_weights: dict[str, Decimal] | None = None  # Symbol -> weight
-    method: OptimizationMethod = OptimizationMethod.MPS
+    method: OptimizationMethod = OptimizationMethod.MEAN_VARIANCE
     constraints: OptimizationConstraints = Field(default_factory=OptimizationConstraints)
 
     # Backtest period

@@ -23,6 +23,7 @@ from enum import Enum
 
 import structlog
 
+from vriddhi.tax import rules
 from vriddhi.tax.lot_tracker import TaxEvent
 
 logger = structlog.get_logger(__name__)
@@ -32,14 +33,14 @@ class ScheduleCGSection(Enum):
     """Schedule CG sections for ITR."""
 
     # Short-term gains
-    STCG_111A = "A1"  # Equity shares where STT paid (15%)
+    STCG_111A = "A1"  # Equity shares where STT paid (s.111A / s.196)
     STCG_OTHER = "A2"  # Other short-term assets (slab rate)
 
     # Long-term gains
-    LTCG_LAND_BUILDING = "B1"  # Land/building (20% with indexation)
+    LTCG_LAND_BUILDING = "B1"  # Land/building
     LTCG_BONDS = "B2"  # Bonds/debentures
     LTCG_LISTED_OTHER = "B3"  # Listed securities (other than equity)
-    LTCG_112A = "B4"  # Equity shares where STT paid (10% above 1L)
+    LTCG_112A = "B4"  # Equity shares where STT paid (s.112A / s.198)
 
 
 @dataclass
@@ -188,9 +189,6 @@ class ScheduleCGGenerator:
     Creates ITR-compatible capital gains reports from tax events.
     """
 
-    # LTCG exemption for FY 2024-25
-    LTCG_EXEMPTION = Decimal("125000")
-
     # Cost Inflation Index (CII) for indexation
     # https://incometaxindia.gov.in/charts%20%20tables/cost-inflation-index.htm
     CII_INDEX = {
@@ -234,9 +232,28 @@ class ScheduleCGGenerator:
         """
         self.financial_year = financial_year
         self.assessment_year = self._get_assessment_year(financial_year)
-        self.ltcg_exemption = ltcg_exemption or self.LTCG_EXEMPTION
+        self._exemption_override = ltcg_exemption
+        self.ltcg_exemption = ltcg_exemption or self._default_exemption()
         self.ltcg_exemption_used = Decimal("0")
         self.logger = logger.bind(component="ScheduleCGGenerator")
+
+    def _fy_end_date(self) -> date:
+        """Last day (31 March) of this report's financial year."""
+        parts = self.financial_year.split("-")
+        end_year = int(parts[1]) if len(parts) == 2 else int(parts[0]) + 1
+        if end_year < 100:
+            end_year += 2000
+        return date(end_year, 3, 31)
+
+    def _default_exemption(self) -> Decimal:
+        """
+        Statutory LTCG exemption for this financial year.
+
+        Resolved at the financial year end. Where a year spans a change in the
+        limit (FY 2024-25 spans 2024-07-23), the exemption is an annual
+        allowance, so the limit in force at year end governs.
+        """
+        return rules.equity_ltcg_exemption(self._fy_end_date())
 
     def _get_assessment_year(self, fy: str) -> str:
         """Get assessment year from financial year."""
@@ -272,9 +289,10 @@ class ScheduleCGGenerator:
             name=name,
         )
 
-        # Filter and sort events
-        sale_events = [e for e in tax_events if e.event_type == "SALE"]
-        sale_events.sort(key=lambda e: (e.event_date, e.security_id))
+        # Sort chronologically, then by scrip. Order matters: the annual LTCG
+        # exemption is consumed in sequence, so the same events in a different
+        # order would allocate it differently.
+        sale_events = sorted(tax_events, key=lambda e: (e.sale_date, e.symbol))
 
         # Reset exemption tracking
         self.ltcg_exemption_used = Decimal("0")
@@ -310,21 +328,21 @@ class ScheduleCGGenerator:
 
         return CapitalGainsEntry(
             section=section,
-            description=event.description or f"Sale of {event.quantity} units",
+            description=f"Sale of {event.quantity_sold} units of {event.symbol}".strip(),
             security_type=self._get_security_type_desc(event),
-            symbol=event.security_id,  # Would map to symbol
-            isin=None,  # Would need ISIN mapping
-            quantity=event.quantity,
-            acquisition_date=event.acquisition_date or date.today(),
-            sale_date=event.event_date,
-            cost_of_acquisition=event.cost_basis,
-            indexed_cost=None,  # Applicable for debt with indexation
-            sale_consideration=event.proceeds,
-            expenses=Decimal("0"),  # Transaction costs
+            symbol=event.symbol,
+            isin=event.isin,
+            quantity=event.quantity_sold,
+            acquisition_date=event.effective_acquisition_date,
+            sale_date=event.sale_date,
+            cost_of_acquisition=event.cost_basis_used,
+            indexed_cost=event.indexed_cost,
+            sale_consideration=event.sale_proceeds,
+            expenses=event.expenses,
             capital_gain=event.gain_loss,
             exemption_claimed=exemption,
             taxable_gain=taxable_gain,
-            grandfathering_applied=event.grandfathered_cost is not None,
+            grandfathering_applied=event.grandfathering_applied,
             jan_31_2018_fmv=event.jan_31_2018_fmv,
         )
 
@@ -425,23 +443,33 @@ class ScheduleCGGenerator:
             ]
         )
 
-        # Tax calculation
-        stcg_tax = report.stcg_111a_total * Decimal("0.15")
-        ltcg_taxable = max(report.ltcg_112a_total - report.ltcg_112a_exemption, Decimal("0"))
-        ltcg_tax = ltcg_taxable * Decimal("0.10")
-        total_tax = stcg_tax + ltcg_tax
-        cess = total_tax * Decimal("0.04")
-        total_with_cess = total_tax + cess
+        # Tax calculation, priced per entry at the rate in force on its sale
+        # date. FY 2024-25 straddles the 2024-07-23 change, so a single
+        # financial year can contain gains taxed under two regimes.
+        tax = self.estimate_tax(report)
+
+        rate_note = (
+            f"STCG rates applied: {tax['stcg_rates_applied']}"
+            if tax["stcg_rates_applied"]
+            else "STCG rates applied: n/a"
+        )
+        ltcg_rate_note = (
+            f"LTCG rates applied: {tax['ltcg_rates_applied']}"
+            if tax["ltcg_rates_applied"]
+            else "LTCG rates applied: n/a"
+        )
 
         lines.extend(
             [
                 "ESTIMATED TAX LIABILITY",
                 "-" * 40,
-                f"STCG Tax (15%): Rs {stcg_tax:,.2f}",
-                f"LTCG Tax (10%): Rs {ltcg_tax:,.2f}",
-                f"Subtotal: Rs {total_tax:,.2f}",
-                f"Health & Education Cess (4%): Rs {cess:,.2f}",
-                f"TOTAL TAX: Rs {total_with_cess:,.2f}",
+                f"STCG Tax: Rs {tax['stcg_tax']:,.2f}",
+                f"  ({rate_note})",
+                f"LTCG Tax: Rs {tax['ltcg_tax']:,.2f}",
+                f"  ({ltcg_rate_note})",
+                f"Subtotal: Rs {tax['tax_before_cess']:,.2f}",
+                f"Health & Education Cess: Rs {tax['cess']:,.2f}",
+                f"TOTAL TAX: Rs {tax['total_tax']:,.2f}",
                 "",
                 "=" * 60,
                 "Note: This is an estimate. Actual tax may vary based on",
@@ -451,6 +479,72 @@ class ScheduleCGGenerator:
         )
 
         return "\n".join(lines)
+
+    def estimate_tax(self, report: CapitalGainsReport) -> dict:
+        """
+        Estimate tax liability, pricing each entry under its own regime.
+
+        A financial year can span a rate change (FY 2024-25 contains both the
+        pre- and post-2024-07-23 regimes), so entries are taxed individually by
+        sale date rather than by applying one rate to a yearly total.
+
+        Args:
+            report: Capital gains report
+
+        Returns:
+            Dict with stcg_tax, ltcg_tax, cess, total_tax and the distinct
+            rates that were applied.
+        """
+        stcg_tax = Decimal("0")
+        ltcg_tax = Decimal("0")
+        stcg_rates: set[Decimal] = set()
+        ltcg_rates: set[Decimal] = set()
+        cess_rates: set[Decimal] = set()
+
+        for entry in report.entries:
+            if entry.taxable_gain <= 0:
+                continue
+
+            regime = rules.resolve_regime(entry.sale_date)
+            cess_rates.add(regime.cess_rate)
+
+            if entry.section == ScheduleCGSection.STCG_111A:
+                stcg_rates.add(regime.stcg_equity_rate)
+                stcg_tax += entry.taxable_gain * regime.stcg_equity_rate
+            elif entry.section == ScheduleCGSection.LTCG_112A:
+                ltcg_rates.add(regime.ltcg_equity_rate)
+                ltcg_tax += entry.taxable_gain * regime.ltcg_equity_rate
+            elif entry.section in {
+                ScheduleCGSection.LTCG_BONDS,
+                ScheduleCGSection.LTCG_LISTED_OTHER,
+                ScheduleCGSection.LTCG_LAND_BUILDING,
+            }:
+                ltcg_rates.add(regime.ltcg_other_rate)
+                ltcg_tax += entry.taxable_gain * regime.ltcg_other_rate
+
+        stcg_tax = stcg_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ltcg_tax = ltcg_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tax_before_cess = stcg_tax + ltcg_tax
+
+        # Where a year spans a cess change, apply the highest rate present.
+        cess_rate = max(cess_rates) if cess_rates else Decimal("0.04")
+        cess = (tax_before_cess * cess_rate).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+        def _fmt(rates: set[Decimal]) -> str:
+            return ", ".join(f"{(r * 100).normalize():f}%" for r in sorted(rates))
+
+        return {
+            "stcg_tax": stcg_tax,
+            "ltcg_tax": ltcg_tax,
+            "tax_before_cess": tax_before_cess,
+            "cess": cess,
+            "cess_rate": cess_rate,
+            "total_tax": tax_before_cess + cess,
+            "stcg_rates_applied": _fmt(stcg_rates),
+            "ltcg_rates_applied": _fmt(ltcg_rates),
+        }
 
     def generate_scrip_wise_report(self, report: CapitalGainsReport) -> list[dict]:
         """

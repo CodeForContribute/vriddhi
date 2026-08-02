@@ -6,7 +6,7 @@ Each purchase is recorded as a separate tax lot with full cost basis tracking.
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 from uuid import UUID, uuid4
@@ -110,16 +110,17 @@ class TaxLot:
 
     def holding_period_months(self, as_of: date | None = None) -> int:
         """
-        Calculate holding period in months (approximate).
+        Calculate completed calendar months held.
 
         Args:
             as_of: Date to calculate as of
 
         Returns:
-            Number of months held (rounded down)
+            Number of whole months held
         """
-        days = self.holding_period_days(as_of)
-        return days // 30
+        from vriddhi.tax import rules
+
+        return rules.holding_period_months(self.purchase_date, as_of or date.today())
 
     def is_ltcg_eligible(
         self,
@@ -290,15 +291,25 @@ class TaxEvent:
     lot_id: UUID = field(default_factory=uuid4)
     trade_id: UUID = field(default_factory=uuid4)
 
+    # Security identity. Required for Schedule CG, which is reported
+    # scrip-wise: an event that cannot name its security cannot be filed.
+    security_id: UUID | None = None
+    symbol: str = ""
+    isin: str | None = None
+    security_type: str = "equity"
+
     # Sale details
     sale_date: date = field(default_factory=date.today)
     quantity_sold: Decimal = Decimal("0")
     sale_price: Decimal = Decimal("0")
     sale_proceeds: Decimal = Decimal("0")  # After transaction costs
+    expenses: Decimal = Decimal("0")  # Brokerage, STT etc. on the sale
 
     # Cost basis
+    acquisition_date: date | None = None
     cost_basis_used: Decimal = Decimal("0")  # Cost basis for sold quantity
     effective_cost_per_unit: Decimal = Decimal("0")  # After grandfathering
+    indexed_cost: Decimal | None = None
 
     # Gain/Loss
     gain_loss: Decimal = Decimal("0")
@@ -311,8 +322,26 @@ class TaxEvent:
     # Grandfathering applied
     grandfathering_applied: bool = False
     grandfathering_benefit: Decimal = Decimal("0")  # Tax saved due to grandfathering
+    jan_31_2018_fmv: Decimal | None = None
 
     created_at: datetime = field(default_factory=datetime.utcnow)
+
+    @property
+    def is_ltcg(self) -> bool:
+        """Whether this event is a long-term gain."""
+        return self.tax_type.startswith("ltcg")
+
+    @property
+    def effective_acquisition_date(self) -> date:
+        """
+        Acquisition date, derived from the holding period when not recorded.
+
+        Older events predate the explicit field; deriving keeps historical
+        reports filable rather than failing outright.
+        """
+        if self.acquisition_date is not None:
+            return self.acquisition_date
+        return self.sale_date - timedelta(days=self.holding_period_days)
 
     def to_dict(self) -> dict:
         """Convert to dictionary."""

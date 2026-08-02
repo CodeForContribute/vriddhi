@@ -18,6 +18,7 @@ from enum import Enum
 
 import structlog
 
+from vriddhi.tax import rules
 from vriddhi.tax.classification import TaxClassifier
 from vriddhi.tax.lot_tracker import TaxLot
 
@@ -151,9 +152,8 @@ class TaxHarvester:
     - 8-year carry forward for unabsorbed losses
     """
 
-    # Tax rates for benefit calculation
-    STCG_RATE = Decimal("0.15")
-    LTCG_RATE = Decimal("0.10")
+    # Tax rates are not constants -- they resolve by date of transfer through
+    # vriddhi.tax.rules.
 
     # Minimum loss to consider harvesting
     DEFAULT_MIN_LOSS = Decimal("1000")
@@ -244,6 +244,7 @@ class TaxHarvester:
                 unrealized_loss,
                 loss_type,
                 ytd_realized_gains,
+                as_of_date,
             )
 
             # Calculate priority score
@@ -313,8 +314,17 @@ class TaxHarvester:
         loss: Decimal,
         loss_type: LossType,
         ytd_gains: dict,
+        as_of_date: date | None = None,
     ) -> Decimal:
-        """Calculate estimated tax benefit from harvesting a loss."""
+        """Calculate estimated tax benefit from harvesting a loss.
+
+        Rates are those in force on ``as_of_date`` -- harvesting a loss to
+        shelter a gain is only worth what that gain would have been taxed at.
+        """
+        as_of_date = as_of_date or date.today()
+        stcg_rate = rules.equity_stcg_rate(as_of_date)
+        ltcg_rate = rules.equity_ltcg_rate(as_of_date)
+
         ytd_stcg = ytd_gains.get("stcg", Decimal("0"))
         ytd_ltcg = ytd_gains.get("ltcg", Decimal("0"))
 
@@ -324,11 +334,11 @@ class TaxHarvester:
             remaining = loss - stcg_offset
             ltcg_offset = min(remaining, max(ytd_ltcg, Decimal("0")))
 
-            benefit = (stcg_offset * self.STCG_RATE) + (ltcg_offset * self.LTCG_RATE)
+            benefit = (stcg_offset * stcg_rate) + (ltcg_offset * ltcg_rate)
         else:
             # LTCL can only offset LTCG
             ltcg_offset = min(loss, max(ytd_ltcg, Decimal("0")))
-            benefit = ltcg_offset * self.LTCG_RATE
+            benefit = ltcg_offset * ltcg_rate
 
         return benefit.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -560,12 +570,12 @@ class TaxHarvester:
             # STCL - harvest now for flexibility
             analysis["recommendation"] = "HARVEST_NOW"
             analysis["reason"] = "STCL can offset both STCG and LTCG. Harvest now for tax benefit."
-            analysis["estimated_benefit"] = str(loss * self.STCG_RATE)
+            analysis["estimated_benefit"] = str(loss * rules.equity_stcg_rate(as_of_date))
         else:
             # Already LTCL
             analysis["recommendation"] = "HARVEST_IF_LTCG_EXISTS"
             analysis["reason"] = "LTCL can only offset LTCG. Harvest if you have LTCG to offset."
-            analysis["estimated_benefit"] = str(loss * self.LTCG_RATE)
+            analysis["estimated_benefit"] = str(loss * rules.equity_ltcg_rate(as_of_date))
 
         # End of financial year consideration
         fy_end = date(as_of_date.year if as_of_date.month <= 3 else as_of_date.year + 1, 3, 31)
