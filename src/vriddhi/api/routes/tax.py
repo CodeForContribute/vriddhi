@@ -6,7 +6,7 @@ and Schedule CG report generation.
 """
 
 import contextlib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -22,15 +22,45 @@ from vriddhi.data.models import Portfolio, Price, Security
 from vriddhi.data.models import TaxLot as TaxLotModel
 from vriddhi.data.models import Trade as TradeModel
 
+from dateutil.relativedelta import relativedelta
+
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory
+
 logger = structlog.get_logger(__name__)
 router = APIRouter()
 
-# Tax constants
-STCG_RATE = Decimal("0.15")  # 15% for short-term
-LTCG_RATE = Decimal("0.10")  # 10% for long-term (above exemption)
-LTCG_EXEMPTION = Decimal("125000")  # Rs 1.25 lakh exemption
-LTCG_HOLDING_DAYS = 365  # 12 months for equity
-GRANDFATHERING_DATE = date(2018, 1, 31)
+# Tax rates are statute, not constants: they change by date of transfer.
+# Everything here resolves through vriddhi.tax.rules -- never hardcode a rate.
+GRANDFATHERING_DATE = rules.GRANDFATHERING_DATE
+
+#: Security category assumed by these endpoints (listed equity, STT paid).
+_EQUITY = SecurityTaxCategory.LISTED_EQUITY
+
+
+def _stcg_rate(as_of: date | None = None) -> Decimal:
+    """Equity STCG rate in force on ``as_of`` (default: today)."""
+    return rules.equity_stcg_rate(as_of or date.today())
+
+
+def _ltcg_rate(as_of: date | None = None) -> Decimal:
+    """Equity LTCG rate in force on ``as_of`` (default: today)."""
+    return rules.equity_ltcg_rate(as_of or date.today())
+
+
+def _ltcg_exemption(as_of: date | None = None) -> Decimal:
+    """Annual equity LTCG exemption in force on ``as_of`` (default: today)."""
+    return rules.equity_ltcg_exemption(as_of or date.today())
+
+
+def _is_ltcg(acquisition_date: date, as_of: date) -> bool:
+    """Calendar-accurate long-term test for listed equity."""
+    return rules.is_long_term(_EQUITY, acquisition_date, as_of)
+
+
+def _days_to_ltcg(acquisition_date: date, as_of: date) -> int | None:
+    """Days until the lot turns long-term, or None if it already is."""
+    return rules.days_until_long_term(_EQUITY, acquisition_date, as_of)
 
 
 async def get_latest_price(security_id: UUID, db: AsyncSession) -> Decimal | None:
@@ -205,8 +235,8 @@ async def get_tax_lots(
 
         # Calculate holding period
         holding_days = (today - tax_lot.acquisition_date).days
-        is_ltcg_eligible = holding_days >= LTCG_HOLDING_DAYS
-        days_to_ltcg = None if is_ltcg_eligible else LTCG_HOLDING_DAYS - holding_days
+        is_ltcg_eligible = _is_ltcg(tax_lot.acquisition_date, today)
+        days_to_ltcg = None if is_ltcg_eligible else _days_to_ltcg(tax_lot.acquisition_date, today)
 
         # Calculate effective cost (with grandfathering)
         effective_cost = tax_lot.cost_per_share
@@ -297,8 +327,7 @@ async def get_unrealized_gains(
         unrealized_gain = current_value - cost_basis
 
         # Classify as STCG or LTCG
-        holding_days = (today - tax_lot.acquisition_date).days
-        is_ltcg = holding_days >= LTCG_HOLDING_DAYS
+        is_ltcg = _is_ltcg(tax_lot.acquisition_date, today)
 
         if is_ltcg:
             if unrealized_gain >= 0:
@@ -392,11 +421,11 @@ async def get_harvest_opportunities(
 
         # Determine tax type and savings rate
         holding_days = (today - tax_lot.acquisition_date).days
-        is_stcg = holding_days < LTCG_HOLDING_DAYS
+        is_stcg = not _is_ltcg(tax_lot.acquisition_date, today)
 
         # Calculate potential tax savings
         # STCL can offset STCG (15%) and LTCG (10%), use higher rate
-        effective_rate = STCG_RATE if is_stcg else LTCG_RATE
+        effective_rate = _stcg_rate(today) if is_stcg else _ltcg_rate(today)
         potential_savings = unrealized_loss * effective_rate
 
         # Filter by minimum savings threshold
@@ -481,16 +510,16 @@ async def get_tax_liability(
             realized_stcg += gain
 
     # Calculate LTCG exemption usage
-    ltcg_exemption_used = min(max(realized_ltcg, Decimal("0")), LTCG_EXEMPTION)
-    ltcg_exemption_remaining = LTCG_EXEMPTION - ltcg_exemption_used
-    taxable_ltcg = max(realized_ltcg - LTCG_EXEMPTION, Decimal("0"))
+    ltcg_exemption_used = min(max(realized_ltcg, Decimal("0")), _ltcg_exemption(fy_end))
+    ltcg_exemption_remaining = _ltcg_exemption(fy_end) - ltcg_exemption_used
+    taxable_ltcg = max(realized_ltcg - _ltcg_exemption(fy_end), Decimal("0"))
 
     # Calculate taxes
     # STCG tax at 15% (losses can offset)
-    stcg_tax = max(realized_stcg * STCG_RATE, Decimal("0"))
+    stcg_tax = max(realized_stcg * _stcg_rate(fy_end), Decimal("0"))
 
     # LTCG tax at 10% on amount above exemption
-    ltcg_tax = taxable_ltcg * LTCG_RATE
+    ltcg_tax = taxable_ltcg * _ltcg_rate(fy_end)
 
     # Apply 4% health & education cess
     cess_rate = Decimal("0.04")
@@ -668,14 +697,14 @@ async def download_schedule_cg(
     schedule_cg["part_b_ltcg"]["total_ltcg"] = float(total_ltcg)
 
     # Apply LTCG exemption
-    exemption = min(max(total_ltcg, Decimal("0")), LTCG_EXEMPTION)
-    taxable_ltcg = max(total_ltcg - LTCG_EXEMPTION, Decimal("0"))
+    exemption = min(max(total_ltcg, Decimal("0")), _ltcg_exemption(fy_end))
+    taxable_ltcg = max(total_ltcg - _ltcg_exemption(fy_end), Decimal("0"))
     schedule_cg["part_b_ltcg"]["exemption_claimed"] = float(exemption)
     schedule_cg["part_b_ltcg"]["taxable_ltcg"] = float(taxable_ltcg)
 
     # Calculate taxes
-    stcg_tax = max(total_stcg * STCG_RATE, Decimal("0"))
-    ltcg_tax = taxable_ltcg * LTCG_RATE
+    stcg_tax = max(total_stcg * _stcg_rate(fy_end), Decimal("0"))
+    ltcg_tax = taxable_ltcg * _ltcg_rate(fy_end)
     cess = (stcg_tax + ltcg_tax) * Decimal("0.04")
     total_tax = stcg_tax + ltcg_tax + cess
 
@@ -799,8 +828,7 @@ async def execute_harvest(
 
     # Calculate tax savings (use STCG rate for simplicity, actual depends on holding period)
     today = date.today()
-    holding_days = (today - tax_lot.acquisition_date).days
-    tax_rate = STCG_RATE if holding_days < LTCG_HOLDING_DAYS else LTCG_RATE
+    tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.acquisition_date, today) else _ltcg_rate(today)
     tax_savings = abs(realized_loss) * tax_rate
 
     # Create sell trade record
@@ -918,8 +946,7 @@ async def execute_harvest_all(
             continue
 
         # Calculate tax savings
-        holding_days = (today - tax_lot.acquisition_date).days
-        tax_rate = STCG_RATE if holding_days < LTCG_HOLDING_DAYS else LTCG_RATE
+        tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.acquisition_date, today) else _ltcg_rate(today)
         tax_savings = abs(realized_loss) * tax_rate
 
         # Create sell trade record
@@ -1008,11 +1035,11 @@ async def get_ltcg_transitions(
 
     for tax_lot, security in lots_with_securities:
         # Calculate holding days and days to LTCG
-        holding_days = (today - tax_lot.acquisition_date).days
-        days_to_ltcg = LTCG_HOLDING_DAYS - holding_days
+        days_to_ltcg = _days_to_ltcg(tax_lot.acquisition_date, today)
 
-        # Only include positions approaching LTCG threshold
-        if days_to_ltcg <= 0 or days_to_ltcg > days_ahead:
+        # Only include positions approaching LTCG threshold.
+        # None means the lot is already long-term.
+        if days_to_ltcg is None or days_to_ltcg <= 0 or days_to_ltcg > days_ahead:
             continue
 
         # Get current price
@@ -1025,14 +1052,16 @@ async def get_ltcg_transitions(
         cost_basis = remaining_qty * tax_lot.cost_per_share
         unrealized_gain = current_value - cost_basis
 
-        # Calculate LTCG transition date
-        ltcg_date = tax_lot.acquisition_date + timedelta(days=LTCG_HOLDING_DAYS)
+        # Calculate LTCG transition date (calendar months, not a day count)
+        ltcg_date = tax_lot.acquisition_date + relativedelta(
+            months=rules.required_holding_months(_EQUITY, rules.resolve_regime(today))
+        )
 
         # Calculate tax savings from waiting
         # STCG @ 15% vs LTCG @ 10% = 5% savings
         if unrealized_gain > 0:
-            stcg_tax = unrealized_gain * STCG_RATE
-            ltcg_tax = max(unrealized_gain - LTCG_EXEMPTION, Decimal("0")) * LTCG_RATE
+            stcg_tax = unrealized_gain * _stcg_rate(today)
+            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(today)
             potential_savings = stcg_tax - ltcg_tax
         else:
             potential_savings = Decimal("0")
@@ -1160,11 +1189,11 @@ async def get_tax_lots_simple(
             current_price = tax_lot.cost_per_share
 
         # Calculate values
+        holding_days = (today - tax_lot.acquisition_date).days
         remaining_qty = float(tax_lot.remaining_quantity)
         cost_basis = remaining_qty * float(tax_lot.cost_per_share)
         current_value = remaining_qty * float(current_price)
         unrealized_gain = current_value - cost_basis
-        holding_days = (today - tax_lot.acquisition_date).days
 
         lots.append(
             SimpleTaxLot(
@@ -1236,8 +1265,7 @@ async def get_unrealized_gains_simple(
         unrealized_gain = current_value - cost_basis
 
         # Classify as STCG or LTCG
-        holding_days = (today - tax_lot.acquisition_date).days
-        is_ltcg = holding_days >= LTCG_HOLDING_DAYS
+        is_ltcg = _is_ltcg(tax_lot.acquisition_date, today)
 
         if is_ltcg:
             unrealized_ltcg += unrealized_gain
@@ -1270,11 +1298,11 @@ async def get_unrealized_gains_simple(
             realized_stcg_ytd += gain
 
     # Calculate tax liabilities
-    stcg_tax = max(unrealized_stcg * STCG_RATE, Decimal("0"))
-    ltcg_exemption_used = min(max(unrealized_ltcg, Decimal("0")), LTCG_EXEMPTION)
-    ltcg_exemption_remaining = LTCG_EXEMPTION - ltcg_exemption_used
-    taxable_ltcg = max(unrealized_ltcg - LTCG_EXEMPTION, Decimal("0"))
-    ltcg_tax = taxable_ltcg * LTCG_RATE
+    stcg_tax = max(unrealized_stcg * _stcg_rate(today), Decimal("0"))
+    ltcg_exemption_used = min(max(unrealized_ltcg, Decimal("0")), _ltcg_exemption(today))
+    ltcg_exemption_remaining = _ltcg_exemption(today) - ltcg_exemption_used
+    taxable_ltcg = max(unrealized_ltcg - _ltcg_exemption(today), Decimal("0"))
+    ltcg_tax = taxable_ltcg * _ltcg_rate(today)
 
     return UnrealizedGainsResponse(
         unrealized_stcg=float(unrealized_stcg),
@@ -1356,9 +1384,8 @@ async def get_harvesting_simple(
         unrealized_loss = abs(unrealized_gain)
 
         # Calculate potential tax savings
-        holding_days = (today - tax_lot.acquisition_date).days
-        is_stcg = holding_days < LTCG_HOLDING_DAYS
-        effective_rate = STCG_RATE if is_stcg else LTCG_RATE
+        is_stcg = not _is_ltcg(tax_lot.acquisition_date, today)
+        effective_rate = _stcg_rate(today) if is_stcg else _ltcg_rate(today)
         tax_savings = unrealized_loss * effective_rate
 
         # Get replacement suggestion
@@ -1431,11 +1458,11 @@ async def get_near_ltcg_simple(
 
     for tax_lot, security in lots_with_securities:
         # Calculate holding days and days to LTCG
-        holding_days = (today - tax_lot.acquisition_date).days
-        days_to_ltcg = LTCG_HOLDING_DAYS - holding_days
+        days_to_ltcg = _days_to_ltcg(tax_lot.acquisition_date, today)
 
-        # Only include positions approaching LTCG threshold
-        if days_to_ltcg <= 0 or days_to_ltcg > days_ahead:
+        # Only include positions approaching LTCG threshold.
+        # None means the lot is already long-term.
+        if days_to_ltcg is None or days_to_ltcg <= 0 or days_to_ltcg > days_ahead:
             continue
 
         # Get current price
@@ -1450,8 +1477,8 @@ async def get_near_ltcg_simple(
 
         # Calculate tax savings from waiting
         if unrealized_gain > 0:
-            stcg_tax = unrealized_gain * STCG_RATE
-            ltcg_tax = max(unrealized_gain - LTCG_EXEMPTION, Decimal("0")) * LTCG_RATE
+            stcg_tax = unrealized_gain * _stcg_rate(today)
+            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(today)
             potential_savings = stcg_tax - ltcg_tax
         else:
             potential_savings = Decimal("0")

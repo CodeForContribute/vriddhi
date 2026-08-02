@@ -77,6 +77,9 @@ from vriddhi.services.otp_service import get_otp_service
 from vriddhi.services.sms_service import get_sms_service
 from vriddhi.utils.encryption import decrypt_value, encrypt_value
 
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory
+
 logger = structlog.get_logger(__name__)
 router = APIRouter()
 
@@ -1090,8 +1093,10 @@ async def preview_trade(
                         # Calculate holding period
                         holding_days = (today - lot.purchase_date).days
 
-                        # Check if LTCG eligible (>12 months for equity)
-                        is_ltcg = holding_days >= 365
+                        # Check if LTCG eligible (calendar months, not 365 days)
+                        is_ltcg = rules.is_long_term(
+                            SecurityTaxCategory.LISTED_EQUITY, lot.purchase_date, today
+                        )
 
                         if is_ltcg:
                             has_ltcg = True
@@ -1120,25 +1125,28 @@ async def preview_trade(
                         if has_ltcg and not has_stcg:
                             tax_type = "ltcg"
                             tax_type_display = "Long Term Capital Gains"
-                            # LTCG: 10% above Rs 1 lakh exemption
+                            # Exemption is applied at portfolio level, not here.
                             if gain_amount > 0:
-                                estimated_tax = max(Decimal("0"), gain_amount * Decimal("0.10"))
+                                estimated_tax = max(
+                                    Decimal("0"),
+                                    gain_amount * rules.equity_ltcg_rate(today),
+                                )
                             else:
                                 estimated_tax = Decimal("0")
                         elif has_stcg and not has_ltcg:
                             tax_type = "stcg"
                             tax_type_display = "Short Term Capital Gains"
-                            # STCG: 15%
                             if gain_amount > 0:
-                                estimated_tax = gain_amount * Decimal("0.15")
+                                estimated_tax = gain_amount * rules.equity_stcg_rate(today)
                             else:
                                 estimated_tax = Decimal("0")
                         else:
                             tax_type = "mixed"
                             tax_type_display = "Mixed (STCG + LTCG)"
-                            # Simplified: use 15% for mixed
+                            # Mixed lots: use the STCG rate as the conservative
+                            # (higher) estimate rather than an average.
                             if gain_amount > 0:
-                                estimated_tax = gain_amount * Decimal("0.125")  # Avg of 10% and 15%
+                                estimated_tax = gain_amount * rules.equity_stcg_rate(today)
                             else:
                                 estimated_tax = Decimal("0")
 

@@ -19,6 +19,8 @@ from sqlalchemy.orm import selectinload
 
 from vriddhi.config import get_settings
 from vriddhi.data.models import Holding, OptimizationRun, Portfolio, Price, Security, TaxLot
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory
 from vriddhi.workers.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
@@ -44,7 +46,7 @@ def run_optimization(
     job_id: str,
     portfolio_id: str,
     user_id: str,
-    method: str = "mps",
+    method: str = "mean_variance",
     risk_aversion: float = 2.0,
     tax_aware: bool = False,
     regime_aware: bool = False,
@@ -489,10 +491,14 @@ def _calculate_tax_impact(
         - ltcg_tax: Tax from long-term gains
         - per_symbol: Per-symbol tax breakdown
     """
-    STCG_RATE = 0.15  # 15%
-    LTCG_RATE = 0.10  # 10%
-    LTCG_EXEMPTION = 125000.0  # Rs 1.25 lakh
-    LTCG_HOLDING_MONTHS = 12
+    # Rates resolve by date of transfer; these estimates assume a sale today.
+    _today = date.today()
+    STCG_RATE = float(rules.equity_stcg_rate(_today))
+    LTCG_RATE = float(rules.equity_ltcg_rate(_today))
+    LTCG_EXEMPTION = float(rules.equity_ltcg_exemption(_today))
+    LTCG_HOLDING_MONTHS = rules.required_holding_months(
+        SecurityTaxCategory.LISTED_EQUITY, rules.resolve_regime(_today)
+    )
 
     # Build mapping from symbol to holdings and tax lots
     symbol_to_holding = {h.symbol: h for h in holdings}
@@ -1245,7 +1251,7 @@ def run_backtest(
     start_date: str,
     end_date: str,
     initial_weights: dict,
-    method: str = "mps",
+    method: str = "mean_variance",
     rebalance_frequency: str = "monthly",
     initial_capital: float = 1000000,
     transaction_cost_bps: float = 40,

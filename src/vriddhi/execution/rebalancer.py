@@ -19,6 +19,8 @@ from enum import Enum
 
 import structlog
 
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory
 from vriddhi.execution.brokers.base import (
     Exchange,
     Holding,
@@ -354,13 +356,18 @@ class Rebalancer:
             if side == OrderSide.SELL:
                 purchase_date = holding_dates.get(symbol)
                 if purchase_date:
-                    days_held = (date.today() - purchase_date).days
-                    is_ltcg = days_held >= 365
+                    is_ltcg = rules.is_long_term(
+                        SecurityTaxCategory.LISTED_EQUITY, purchase_date, date.today()
+                    )
 
                     # Check if near LTCG threshold
                     if self.constraints.avoid_near_ltcg and not is_ltcg:
-                        days_to_ltcg = 365 - days_held
-                        if days_to_ltcg <= self.constraints.near_ltcg_days:
+                        days_to_ltcg = rules.days_until_long_term(
+                            SecurityTaxCategory.LISTED_EQUITY, purchase_date, date.today()
+                        )
+                        if days_to_ltcg is not None and (
+                            days_to_ltcg <= self.constraints.near_ltcg_days
+                        ):
                             warnings.append(
                                 f"{symbol}: {days_to_ltcg} days to LTCG. Consider waiting."
                             )
@@ -370,10 +377,12 @@ class Rebalancer:
                     if holding:
                         gain = (price - holding.average_price) * trade_quantity
                         if gain > 0:
-                            if is_ltcg:
-                                tax_impact = gain * Decimal("0.10")  # 10% LTCG
-                            else:
-                                tax_impact = gain * Decimal("0.15")  # 15% STCG
+                            rate = (
+                                rules.equity_ltcg_rate(date.today())
+                                if is_ltcg
+                                else rules.equity_stcg_rate(date.today())
+                            )
+                            tax_impact = gain * rate
 
             trade = Trade(
                 symbol=symbol,
@@ -612,7 +621,9 @@ class Rebalancer:
             purchase_date = holding_dates.get(h.symbol)
             is_ltcg = False
             if purchase_date:
-                is_ltcg = (date.today() - purchase_date).days >= 365
+                is_ltcg = rules.is_long_term(
+                    SecurityTaxCategory.LISTED_EQUITY, purchase_date, date.today()
+                )
 
             # Prefer: LTCG first (if prefer_ltcg), then by value
             price = current_prices.get(h.symbol, h.last_price)
@@ -656,10 +667,16 @@ class Rebalancer:
             is_ltcg = False
             tax_impact = None
             if purchase_date:
-                is_ltcg = (date.today() - purchase_date).days >= 365
+                is_ltcg = rules.is_long_term(
+                    SecurityTaxCategory.LISTED_EQUITY, purchase_date, date.today()
+                )
                 gain = (price - holding.average_price) * quantity
                 if gain > 0:
-                    tax_impact = gain * (Decimal("0.10") if is_ltcg else Decimal("0.15"))
+                    tax_impact = gain * (
+                        rules.equity_ltcg_rate(date.today())
+                        if is_ltcg
+                        else rules.equity_stcg_rate(date.today())
+                    )
 
             trade = Trade(
                 symbol=holding.symbol,

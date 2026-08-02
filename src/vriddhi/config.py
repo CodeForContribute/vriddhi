@@ -4,6 +4,7 @@ Application configuration using Pydantic settings.
 Supports loading from environment variables and .env files.
 """
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
@@ -239,25 +240,22 @@ class TensorNetworkSettings(BaseSettings):
     parallel_contractions: bool = True
 
 
-class TaxSettings(BaseSettings):
-    """Indian tax-related settings."""
+class TransactionCostSettings(BaseSettings):
+    """Statutory transaction costs on Indian equity trades."""
 
     model_config = SettingsConfigDict(env_prefix="TAX_")
 
-    # Equity STCG/LTCG
-    equity_stcg_rate: float = 0.15  # 15%
-    equity_ltcg_rate: float = 0.10  # 10%
-    equity_ltcg_exemption: float = 125000.0  # Rs 1.25 lakh
-    equity_holding_period_months: int = 12
+    # Decimal, not float -- these multiply money.
+    stt_delivery_rate: Decimal = Decimal("0.001")  # 0.1%
+    stamp_duty_rate: Decimal = Decimal("0.00015")  # 0.015%
+    gst_rate: Decimal = Decimal("0.18")  # 18% on brokerage
+    exchange_fee_rate: Decimal = Decimal("0.0000345")  # NSE transaction charges
 
-    # Grandfathering date for LTCG
-    grandfathering_date: str = "2018-01-31"
 
-    # Transaction costs
-    stt_delivery_rate: float = 0.001  # 0.1%
-    stamp_duty_rate: float = 0.00015  # 0.015%
-    gst_rate: float = 0.18  # 18% on brokerage
-    exchange_fee_rate: float = 0.0000345  # NSE transaction charges
+# NOTE: Capital gains rates, exemption limits, holding periods and the
+# grandfathering date are NOT configuration. They are statute, they change by
+# date of transfer, and they live in vriddhi.tax.rules. Do not reintroduce them
+# here -- an env-var override would silently misstate a user's tax liability.
 
 
 class FirebaseSettings(BaseSettings):
@@ -509,7 +507,9 @@ class Settings(BaseSettings):
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     data_ingestion: DataIngestionSettings = Field(default_factory=DataIngestionSettings)
     tensor: TensorNetworkSettings = Field(default_factory=TensorNetworkSettings)
-    tax: TaxSettings = Field(default_factory=TaxSettings)
+    transaction_costs: TransactionCostSettings = Field(
+        default_factory=TransactionCostSettings
+    )
     market: IndianMarketSettings = Field(default_factory=IndianMarketSettings)
     firebase: FirebaseSettings = Field(default_factory=FirebaseSettings)
     sms: SMSSettings = Field(default_factory=SMSSettings)

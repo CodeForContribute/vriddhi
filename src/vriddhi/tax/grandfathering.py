@@ -313,7 +313,8 @@ class GrandfatheringCalculator:
         self,
         lots: list[TaxLot],
         sale_prices: dict[str, Decimal],
-        ltcg_rate: Decimal = Decimal("0.10"),
+        ltcg_rate: Decimal | None = None,
+        as_of: date | None = None,
     ) -> dict:
         """
         Estimate tax savings from grandfathering.
@@ -321,11 +322,18 @@ class GrandfatheringCalculator:
         Args:
             lots: List of tax lots
             sale_prices: Sale prices by security
-            ltcg_rate: LTCG tax rate (default 10%)
+            ltcg_rate: Override the LTCG rate. Defaults to the rate in force on
+                ``as_of``.
+            as_of: Assumed date of transfer (default: today)
 
         Returns:
             Summary of tax savings
         """
+        from vriddhi.tax import rules
+
+        as_of = as_of or date.today()
+        if ltcg_rate is None:
+            ltcg_rate = rules.equity_ltcg_rate(as_of)
         total_benefit = Decimal("0")
         total_gain_without = Decimal("0")
         total_gain_with = Decimal("0")

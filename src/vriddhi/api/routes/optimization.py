@@ -252,6 +252,7 @@ async def start_optimization(
         job_id=job_id,
         portfolio_id=request.portfolio_id,
         user_id=user_id,
+        # MPS is opt-in: only when the caller explicitly sets a bond dimension.
         method="mps" if request.bond_dimension else "mean_variance",
         risk_aversion=float(request.risk_aversion),
         constraints=request.constraints.model_dump() if request.constraints else None,
@@ -676,7 +677,7 @@ async def start_backtest(
         start_date=request.start_date,
         end_date=request.end_date,
         initial_weights={},  # Will be loaded from portfolio
-        method="mps",
+        method="mean_variance",
         rebalance_frequency=request.rebalance_frequency,
     )
 
