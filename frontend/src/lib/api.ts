@@ -420,9 +420,14 @@ export const api = {
     return response.data;
   },
 
+  // The route is /tax/portfolio/{id}/schedule-cg and the parameter is
+  // financial_year in "2024-25" form. The flat alias this used does not
+  // exist, so the download 404'd every time - and the caller quietly handed
+  // the user a locally generated mock CSV instead.
   downloadScheduleCG: async (portfolioId: string, year: number) => {
-    const response = await axiosInstance.get(`/tax/schedule-cg/${portfolioId}`, {
-      params: { fiscal_year: year },
+    const financialYear = `${year}-${String((year + 1) % 100).padStart(2, '0')}`;
+    const response = await axiosInstance.get(`/tax/portfolio/${portfolioId}/schedule-cg`, {
+      params: { financial_year: financialYear },
       responseType: 'blob',
     });
     return response.data;

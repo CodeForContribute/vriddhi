@@ -18,6 +18,7 @@ from vriddhi.api.dependencies import get_db
 from vriddhi.api.routes.auth import get_current_user
 from vriddhi.data.models import Notification as NotificationModel
 from vriddhi.data.models import NotificationCategory as NotificationCategoryEnum
+from vriddhi.data.models import NotificationPreference as NotificationPreferenceModel
 from vriddhi.services.notification_service import (
     NotificationCategory,
     NotificationChannel,
@@ -324,31 +325,52 @@ async def get_unread_count(
 # =============================================================================
 
 
-@router.get("/preferences", response_model=NotificationPreferencesResponse)
-async def get_notification_preferences(
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Get the current user's notification preferences.
+CATEGORY_FIELDS = (
+    "portfolio_alerts",
+    "tax_notifications",
+    "market_updates",
+    "price_alerts",
+    "risk_alerts",
+    "security",
+    "system",
+)
 
-    Returns settings for all notification channels and categories.
-    """
-    user_id = current_user["user_id"]
-    service = get_notification_service()
-    prefs = service.get_preferences(user_id)
+DEFAULT_CHANNELS = {"email": True, "sms": False, "push": True, "in_app": True}
 
+
+async def _get_or_create_preferences(db: AsyncSession, user_id: str) -> NotificationPreferenceModel:
+    """
+    The user's stored preferences, created with defaults on first read.
+
+    These endpoints used to call an in-memory singleton, so every toggle
+    returned 200 and was lost on restart while notification_preferences sat
+    empty. The table has been there since migration 003.
+    """
+    user_uuid = UUID(user_id)
+    prefs = (
+        await db.execute(
+            select(NotificationPreferenceModel).where(
+                NotificationPreferenceModel.user_id == user_uuid
+            )
+        )
+    ).scalar_one_or_none()
+
+    if prefs is None:
+        prefs = NotificationPreferenceModel(user_id=user_uuid, category_preferences={})
+        db.add(prefs)
+        await db.flush()
+
+    return prefs
+
+
+def _preferences_response(prefs: NotificationPreferenceModel) -> NotificationPreferencesResponse:
+    categories = prefs.category_preferences or {}
     return NotificationPreferencesResponse(
-        user_id=prefs.user_id,
+        user_id=str(prefs.user_id),
         email_enabled=prefs.email_enabled,
         sms_enabled=prefs.sms_enabled,
         push_enabled=prefs.push_enabled,
-        portfolio_alerts=prefs.portfolio_alerts,
-        tax_notifications=prefs.tax_notifications,
-        market_updates=prefs.market_updates,
-        price_alerts=prefs.price_alerts,
-        risk_alerts=prefs.risk_alerts,
-        security=prefs.security,
-        system=prefs.system,
+        **{field: categories.get(field, dict(DEFAULT_CHANNELS)) for field in CATEGORY_FIELDS},
         quiet_hours_enabled=prefs.quiet_hours_enabled,
         quiet_hours_start=prefs.quiet_hours_start,
         quiet_hours_end=prefs.quiet_hours_end,
@@ -358,10 +380,21 @@ async def get_notification_preferences(
     )
 
 
+@router.get("/preferences", response_model=NotificationPreferencesResponse)
+async def get_notification_preferences(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get the current user's notification preferences."""
+    prefs = await _get_or_create_preferences(db, current_user["user_id"])
+    return _preferences_response(prefs)
+
+
 @router.put("/preferences", response_model=NotificationPreferencesResponse)
 async def update_notification_preferences(
     request: NotificationPreferencesRequest,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Update the current user's notification preferences.
@@ -369,44 +402,29 @@ async def update_notification_preferences(
     Only provided fields will be updated.
     """
     user_id = current_user["user_id"]
-    service = get_notification_service()
+    prefs = await _get_or_create_preferences(db, user_id)
 
-    # Build update dict from non-None fields
-    updates = {}
-    for field, value in request.model_dump().items():
-        if value is not None:
-            if isinstance(value, ChannelPreferences):
-                updates[field] = value.model_dump()
-            else:
-                updates[field] = value
+    updates = {k: v for k, v in request.model_dump().items() if v is not None}
 
-    prefs = service.update_preferences(user_id, updates)
+    categories = dict(prefs.category_preferences or {})
+    for field in CATEGORY_FIELDS:
+        if field in updates:
+            categories[field] = updates.pop(field)
+    prefs.category_preferences = categories
+
+    for field, value in updates.items():
+        if hasattr(prefs, field):
+            setattr(prefs, field, value)
+
+    await db.flush()
 
     logger.info(
         "notification_preferences_updated",
         user_id=user_id,
-        updated_fields=list(updates.keys()),
+        updated_fields=sorted(request.model_dump(exclude_none=True)),
     )
 
-    return NotificationPreferencesResponse(
-        user_id=prefs.user_id,
-        email_enabled=prefs.email_enabled,
-        sms_enabled=prefs.sms_enabled,
-        push_enabled=prefs.push_enabled,
-        portfolio_alerts=prefs.portfolio_alerts,
-        tax_notifications=prefs.tax_notifications,
-        market_updates=prefs.market_updates,
-        price_alerts=prefs.price_alerts,
-        risk_alerts=prefs.risk_alerts,
-        security=prefs.security,
-        system=prefs.system,
-        quiet_hours_enabled=prefs.quiet_hours_enabled,
-        quiet_hours_start=prefs.quiet_hours_start,
-        quiet_hours_end=prefs.quiet_hours_end,
-        timezone=prefs.timezone,
-        email_digest=prefs.email_digest,
-        digest_frequency=prefs.digest_frequency,
-    )
+    return _preferences_response(prefs)
 
 
 @router.put("/{notification_id}/read", response_model=MarkReadResponse)

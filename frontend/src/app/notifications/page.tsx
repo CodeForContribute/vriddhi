@@ -193,16 +193,11 @@ export default function NotificationsPage() {
       );
       toast.success('Notification marked as read');
     },
-    onError: (_, notificationId) => {
-      // Still update local state for demo mode
-      setLocalNotifications(prev =>
-        prev.map(n =>
-          n.id === notificationId
-            ? { ...n, read: true, read_at: new Date().toISOString() }
-            : n
-        )
-      );
-      toast.success('Notification marked as read');
+    onError: () => {
+      // This used to apply the change locally and report success anyway, so a
+      // failed write looked identical to a saved one until the next refresh
+      // put the notification back.
+      toast.error('Could not mark it as read. Please try again.');
     },
   });
 
@@ -229,14 +224,7 @@ export default function NotificationsPage() {
       toast.success('All notifications marked as read', `${data?.marked_count || unreadCount} notifications updated`);
     },
     onError: () => {
-      // Still update local state for demo mode
-      setLocalNotifications(prev =>
-        prev.map(n => {
-          if (typeFilter !== 'all' && n.type !== typeFilter) return n;
-          return { ...n, read: true, read_at: new Date().toISOString() };
-        })
-      );
-      toast.success('All notifications marked as read');
+      toast.error('Could not mark them as read. Please try again.');
     },
   });
 
@@ -256,10 +244,10 @@ export default function NotificationsPage() {
       setLocalNotifications(prev => prev.filter(n => n.id !== notificationId));
       toast.success('Notification deleted');
     },
-    onError: (_, notificationId) => {
-      // Still update local state for demo mode
-      setLocalNotifications(prev => prev.filter(n => n.id !== notificationId));
-      toast.success('Notification deleted');
+    onError: () => {
+      // Reporting a delete that did not happen is the worst of these: the row
+      // disappears from the list and comes back on the next load.
+      toast.error('Could not delete it. Please try again.');
     },
   });
 
