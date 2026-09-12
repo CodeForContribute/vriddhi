@@ -523,8 +523,12 @@ export default function BrokersPage() {
       {/* API Documentation Link */}
       <Card>
         <CardContent className="p-4">
+          {/* /docs/api is not a route this app serves - it 404'd. The API
+              documents itself at /docs on the backend. */}
           <a
-            href="/docs/api"
+            href={new URL('/docs', process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').toString()}
+            target="_blank"
+            rel="noreferrer"
             className="flex items-center justify-between text-sm hover:text-primary"
           >
             <div>

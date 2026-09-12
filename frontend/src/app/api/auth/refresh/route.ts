@@ -6,6 +6,10 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+// NEXT_PUBLIC_API_URL already ends in /api/v1, so `${API_URL}/api/auth/...`
+// resolved to /api/v1/api/auth/... - a 404. Resolving an absolute path
+// against the URL replaces the base path, which is how the proxy route
+// builds its targets too.
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 // Cookie configuration
@@ -29,7 +33,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Call backend to refresh tokens
-    const response = await fetch(`${API_URL}/api/auth/refresh`, {
+    const response = await fetch(new URL('/api/v1/auth/refresh', API_URL), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -104,7 +108,7 @@ export async function GET(request: NextRequest) {
 
   try {
     // Call backend to refresh tokens
-    const response = await fetch(`${API_URL}/api/auth/refresh`, {
+    const response = await fetch(new URL('/api/v1/auth/refresh', API_URL), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
