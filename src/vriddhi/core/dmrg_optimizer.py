@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import structlog
-from scipy.optimize import minimize
+from scipy.optimize import minimize_scalar
 
 from vriddhi.core.mpo import ConstraintConfig
 from vriddhi.core.mps import MatrixProductState
@@ -68,14 +68,18 @@ class DMRGOptimizer:
 
         # Compute expected returns from MPS marginals if not provided
         if expected_returns is None:
-            self.expected_returns = np.array(
-                [
-                    np.sum(mps.marginal(i) * mps.discretizer.bin_centers)
-                    for i in range(mps.num_assets)
-                ]
-            )
+            self.expected_returns = mps.mean_vector().copy()
         else:
             self.expected_returns = np.asarray(expected_returns)
+
+        # Fail early if the box and budget constraints are jointly infeasible.
+        lo, hi = self._bounds()
+        n = mps.num_assets
+        if n * hi < 1.0 - 1e-12 or n * lo > 1.0 + 1e-12:
+            raise ValueError(
+                f"Infeasible constraints: {n} assets with max_single_stock={hi} "
+                f"cannot sum to 1 (needs max_single_stock >= {1.0 / n:.4f})"
+            )
 
         # Initialize weights
         self.weights = np.ones(mps.num_assets, dtype=self.dtype) / mps.num_assets
@@ -224,99 +228,67 @@ class DMRGOptimizer:
         max_weight = np.max(np.abs(weights))
         if max_weight > self.constraints.max_single_stock + 1e-6:
             violations.append(
-                f"Position limit: max={max_weight:.4f}, "
-                f"limit={self.constraints.max_single_stock}"
+                f"Position limit: max={max_weight:.4f}, limit={self.constraints.max_single_stock}"
             )
 
         # Minimum diversification
         num_positions = np.sum(np.abs(weights) > 0.01)
         if num_positions < self.constraints.min_stocks:
             violations.append(
-                f"Diversification: positions={num_positions}, " f"min={self.constraints.min_stocks}"
+                f"Diversification: positions={num_positions}, min={self.constraints.min_stocks}"
             )
 
         return len(violations) == 0, violations
 
+    def _bounds(self) -> tuple[float, float]:
+        """Per-asset (lower, upper) weight bounds implied by the constraints."""
+        hi = min(self.constraints.max_single_stock, 1.0)
+        lo = 0.0 if self.constraints.long_only else -hi
+        return lo, hi
+
     def _project_constraints(self, weights: np.ndarray) -> np.ndarray:
         """
-        Project weights onto constraint set.
+        Euclidean projection onto {w : sum(w) = 1, lo <= w_i <= hi}.
 
-        Uses iterative projection for feasibility with constraint verification.
+        The projection is w_i = clip(v_i - tau, lo, hi) for the unique tau at
+        which the weights sum to one; tau is found by bisection since the sum
+        is monotone in tau. This replaces a clip-and-renormalise loop that
+        cycled whenever fewer than 1/hi assets carried weight.
 
         Raises:
-            ValueError: If constraints are infeasible
+            ValueError: If the box and budget constraints are jointly infeasible.
         """
-        weights = weights.copy()
-        n_assets = len(weights)
-        max_weight = self.constraints.max_single_stock
+        v = np.asarray(weights, dtype=self.dtype).copy()
+        n = len(v)
+        lo, hi = self._bounds()
 
-        # Validate inputs
-        if not np.all(np.isfinite(weights)):
+        if not np.all(np.isfinite(v)):
             logger.warning("Non-finite weights detected, resetting to equal weight")
-            weights = np.ones(n_assets) / n_assets
+            v = np.full(n, 1.0 / n)
 
-        # Long-only projection
-        if self.constraints.long_only:
-            weights = np.maximum(weights, 0)
-
-        # Position limit projection
-        weights = np.clip(weights, 0 if self.constraints.long_only else -max_weight, max_weight)
-
-        # Budget projection (normalize)
-        total = np.sum(weights)
-        if total > 0:
-            weights = weights / total
-        else:
-            # All weights were clipped to zero - need feasible fallback
-            # Check if equal weight is feasible
-            equal_weight = 1.0 / n_assets
-            if equal_weight <= max_weight:
-                weights = np.ones(n_assets) / n_assets
-            else:
-                # Equal weight violates position limit - use max feasible positions
-                # Need at least ceil(1/max_weight) positions to sum to 1
-                min_positions = int(np.ceil(1.0 / max_weight))
-                if min_positions > n_assets:
-                    raise ValueError(
-                        f"Infeasible constraints: max_weight={max_weight} requires "
-                        f"at least {min_positions} assets, but only {n_assets} available"
-                    )
-                # Distribute weight across minimum required positions
-                weights = np.zeros(n_assets)
-                weights[:min_positions] = 1.0 / min_positions
-                logger.warning(
-                    "Equal weight infeasible, using minimum positions",
-                    min_positions=min_positions,
-                    weight_per_position=1.0 / min_positions,
-                )
-
-        # Post-normalization constraint verification
-        # Normalization can cause weights to exceed max_weight
-        iterations = 0
-        max_iterations = 10
-        while np.max(weights) > max_weight + 1e-9 and iterations < max_iterations:
-            # Clip and renormalize iteratively
-            weights = np.clip(weights, 0, max_weight)
-            total = np.sum(weights)
-            if total > 0:
-                weights = weights / total
-            iterations += 1
-
-        if iterations >= max_iterations:
-            logger.warning(
-                "Constraint projection did not converge",
-                max_weight_after=float(np.max(weights)),
-                target_max=max_weight,
+        if n * hi < 1.0 - 1e-12 or n * lo > 1.0 + 1e-12:
+            raise ValueError(
+                f"Infeasible constraints: {n} assets with weights in [{lo}, {hi}] cannot sum to 1"
             )
 
-        # Final validation
-        if not np.all(np.isfinite(weights)):
-            raise ValueError("Constraint projection produced non-finite weights")
+        tau_lo, tau_hi = v.min() - hi, v.max() - lo
+        for _ in range(200):
+            tau = 0.5 * (tau_lo + tau_hi)
+            excess = np.clip(v - tau, lo, hi).sum() - 1.0
+            if abs(excess) < 1e-14:
+                break
+            if excess > 0:
+                tau_lo = tau
+            else:
+                tau_hi = tau
+        w = np.clip(v - tau, lo, hi)
 
-        if abs(np.sum(weights) - 1.0) > self.constraints.budget_tolerance:
-            raise ValueError(f"Budget constraint violated: sum={np.sum(weights):.6f}, expected=1.0")
-
-        return weights
+        # Absorb the last bit of rounding into an interior coordinate.
+        residual = 1.0 - w.sum()
+        interior = np.flatnonzero((w > lo + 1e-12) & (w < hi - 1e-12))
+        if len(interior) and abs(residual) < 1e-9:
+            w[interior[0]] += residual
+        return w
 
     def optimize(
         self,
@@ -389,8 +361,19 @@ class DMRGOptimizer:
                     objective=current_objective,
                 )
 
-        # Final projection to ensure feasibility
+        # The sweeps are a monotone but direction-limited descent; for the
+        # smooth mean-variance objective finish with projected gradient descent,
+        # which converges to the global optimum of this convex QP.
+        if not include_cvar:
+            self._projected_gradient_polish()
+            current_objective = self.objective(self.weights, include_cvar)
+            self._objective_history.append(current_objective)
+
         self.weights = self._project_constraints(self.weights)
+        satisfied, violations = self.check_constraints(self.weights)
+        if not satisfied:
+            # Only the (non-convex) minimum-position count can remain violated.
+            logger.warning("constraints_violated_after_optimization", violations=violations)
 
         # Compute final metrics
         exp_return = float(np.dot(self.weights, self.expected_returns))
@@ -421,7 +404,7 @@ class DMRGOptimizer:
             num_sweeps=sweep + 1,
             convergence_achieved=converged,
             truncation_error=total_truncation_error,
-            bond_dimension_used=max(self.mps.get_bond_dimensions()),
+            bond_dimension_used=max(self.mps.get_bond_dimensions(), default=1),
         )
 
         logger.info(
@@ -436,95 +419,67 @@ class DMRGOptimizer:
 
     def _optimize_site(self, site: int, include_cvar: bool) -> None:
         """
-        Optimize weight at a single site using local optimization.
+        Optimise the weight at one site with all other weights held in
+        proportion, then projected onto the constraint set.
 
-        Holds all other weights fixed and optimizes the weight at
-        this site using gradient-based optimization.
+        Every candidate evaluated is feasible, and the update is accepted only
+        if it lowers the objective, so a sweep never increases the objective.
         """
         n_assets = self.mps.num_assets
-        max_weight = self.constraints.max_single_stock
+        if n_assets == 1:
+            self.weights = np.ones(1, dtype=self.dtype)
+            return
 
-        # Define local objective
-        def local_objective(w_site: np.ndarray) -> float:
-            """Objective as function of single site weight."""
-            weights = self.weights.copy()
-            weights[site] = w_site[0]
+        lo, hi = self._bounds()
+        base = self.weights.copy()
+        others = np.arange(n_assets) != site
+        other_sum = float(base[others].sum())
 
-            # Renormalize other weights to maintain budget
-            other_sum = np.sum(weights) - w_site[0]
-            if other_sum > 1e-10:
-                scale = (1 - w_site[0]) / other_sum
-                for i in range(n_assets):
-                    if i != site:
-                        weights[i] *= scale
-            elif w_site[0] >= 1.0 - 1e-10:
-                # All weight on this site (valid if max_weight >= 1.0)
-                weights = np.zeros(n_assets)
-                weights[site] = 1.0
+        def candidate(w_site: float) -> np.ndarray:
+            w = base.copy()
+            w[site] = w_site
+            if other_sum > 1e-12:
+                w[others] = base[others] * (1.0 - w_site) / other_sum
             else:
-                # Invalid state - other weights sum to ~0 but this site < 1
-                # Return high objective to penalize this configuration
-                return 1e10
+                w[others] = (1.0 - w_site) / (n_assets - 1)
+            return self._project_constraints(w)
 
-            # Validate before computing objective
-            if not np.all(np.isfinite(weights)) or abs(np.sum(weights) - 1.0) > 0.01:
-                return 1e10
-
-            return self.objective(weights, include_cvar)
-
-        # Bounds for this site
-        bounds = [(0, min(max_weight, 1.0))]
-
-        # Current value
-        x0 = np.array([self.weights[site]])
-
-        # Optimize
-        result = minimize(
-            local_objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": 50, "ftol": 1e-8},
+        current = self.objective(base, include_cvar)
+        result = minimize_scalar(
+            lambda x: self.objective(candidate(float(x)), include_cvar),
+            bounds=(lo, hi),
+            method="bounded",
+            options={"xatol": 1e-9, "maxiter": 100},
         )
+        if result.success and result.fun < current:
+            self.weights = candidate(float(result.x))
 
-        if result.success:
-            new_weight = result.x[0]
+    def _projected_gradient_polish(self, max_iters: int = 500, tol: float = 1e-12) -> int:
+        """
+        Projected gradient descent on the mean-variance objective.
 
-            # Update weights
-            self.weights[site] = new_weight
-
-            # Renormalize other weights
-            other_sum = np.sum(self.weights) - new_weight
-            if other_sum > 1e-10:
-                scale = (1 - new_weight) / other_sum
-                for i in range(n_assets):
-                    if i != site:
-                        self.weights[i] *= scale
-            elif new_weight >= 1.0 - 1e-10:
-                # All weight on this site
-                for i in range(n_assets):
-                    if i != site:
-                        self.weights[i] = 0.0
-                self.weights[site] = 1.0
-            else:
-                # Renormalization failed - revert to constraint projection
-                logger.warning(
-                    "Site optimization renormalization failed, applying constraint projection",
-                    site=site,
-                    new_weight=new_weight,
-                    other_sum=other_sum,
-                )
-                self.weights = self._project_constraints(self.weights)
-
-            # Validate post-optimization constraints
-            satisfied, violations = self.check_constraints(self.weights)
-            if not satisfied:
-                logger.debug(
-                    "Constraints violated after site optimization, projecting",
-                    site=site,
-                    violations=violations,
-                )
-                self.weights = self._project_constraints(self.weights)
+        The objective -mu.w + lambda w'Cw is a convex quadratic and the
+        feasible set is convex, so this converges to the global optimum; the
+        site sweeps alone can stall because they only move along a few
+        directions. Uses Armijo backtracking. Returns iterations used.
+        """
+        cov = self.mps.covariance_matrix()
+        mu = self.expected_returns
+        lam = self.risk_aversion
+        w = self.weights.copy()
+        f = -mu @ w + lam * (w @ cov @ w)
+        lipschitz = 2.0 * lam * max(float(np.linalg.eigvalsh(cov).max()), 1e-16)
+        step = 1.0 / lipschitz
+        for it in range(max_iters):
+            grad = -mu + 2.0 * lam * (cov @ w)
+            w_new = self._project_constraints(w - step * grad)
+            f_new = -mu @ w_new + lam * (w_new @ cov @ w_new)
+            if f - f_new < tol * max(abs(f), 1e-16):
+                w = w_new if f_new < f else w
+                break
+            w, f = w_new, f_new
+        self.weights = w
+        return it + 1
 
     def sensitivity_analysis(
         self,

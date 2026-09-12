@@ -10,6 +10,11 @@ from decimal import Decimal
 from uuid import uuid4
 
 import numpy as np
+
+from vriddhi.core.mpo import ConstraintConfig
+
+# The fixtures use 3 assets; the default 10% cap is infeasible for fewer than 10.
+FEASIBLE_3_ASSET = ConstraintConfig(max_single_stock=0.5, min_stocks=1)
 import pytest
 
 # =============================================================================
@@ -156,7 +161,7 @@ class TestDMRGOptimizer:
         )
         mps.fit(sample_returns)
 
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
 
         assert optimizer.risk_aversion == 3.0
         assert optimizer.mps == mps
@@ -175,7 +180,7 @@ class TestDMRGOptimizer:
         mps.fit(sample_returns)
 
         # Optimize
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
         result = optimizer.optimize(max_sweeps=2)
 
         assert result.convergence_achieved or result.num_sweeps > 0
@@ -194,7 +199,7 @@ class TestDMRGOptimizer:
         )
         mps.fit(sample_returns)
 
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
         result = optimizer.optimize(max_sweeps=2)
 
         # Should have truncation error in result
@@ -213,7 +218,7 @@ class TestDMRGOptimizer:
         )
         mps.fit(sample_returns)
 
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
         result = optimizer.optimize(max_sweeps=2)
 
         weights = result.weights
@@ -238,7 +243,9 @@ class TestDMRGOptimizer:
 
         volatilities = []
         for risk_aversion in [1.0, 3.0, 10.0]:
-            optimizer = DMRGOptimizer(mps=mps, risk_aversion=risk_aversion)
+            optimizer = DMRGOptimizer(
+                mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=risk_aversion
+            )
             result = optimizer.optimize(max_sweeps=2)
             volatilities.append(result.volatility)
 
@@ -452,7 +459,7 @@ class TestEndToEndPipeline:
         assert len(mps.tensors) == len(symbols)
 
         # Step 2: Optimize with DMRG
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
         result = optimizer.optimize(max_sweeps=2)
 
         assert result.weights is not None
@@ -481,7 +488,7 @@ class TestEndToEndPipeline:
         )
         mps.fit(returns_matrix)
 
-        optimizer = DMRGOptimizer(mps=mps, risk_aversion=3.0)
+        optimizer = DMRGOptimizer(mps=mps, constraints=FEASIBLE_3_ASSET, risk_aversion=3.0)
         result = optimizer.optimize(max_sweeps=2)
 
         # Check that result has expected attributes
