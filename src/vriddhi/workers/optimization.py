@@ -941,9 +941,20 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
 
 def _build_constraints(constraints: dict, n_assets: int):
     """Build optimization constraints."""
+    max_weight = constraints.get("max_weight", 0.10)
+    if n_assets > 0 and max_weight * n_assets < 1.0:
+        # A cap below 1/n leaves no feasible portfolio; the tightest feasible cap
+        # is equal weight. Relax to it rather than fail the job.
+        logger.warning(
+            "max_weight_relaxed_for_feasibility",
+            requested=max_weight,
+            relaxed_to=1.0 / n_assets,
+            n_assets=n_assets,
+        )
+        max_weight = 1.0 / n_assets
     return {
         "min_weight": constraints.get("min_weight", 0.0),
-        "max_weight": constraints.get("max_weight", 0.10),
+        "max_weight": max_weight,
         "min_positions": constraints.get("min_positions", 5),
         "max_positions": constraints.get("max_positions", n_assets),
     }

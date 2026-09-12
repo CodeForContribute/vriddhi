@@ -389,6 +389,8 @@ class MatrixProductOperator:
             new_tensor = contracted.reshape(chi_m_left * chi_o_left, d, chi_m_right * chi_o_right)
 
             result.tensors[i] = new_tensor
+        result.invalidate_cache()
+        result.site_discretizers = list(mps.site_discretizers)
 
         # Truncate back to target bond dimension
         result.truncate(mps.bond_dim)

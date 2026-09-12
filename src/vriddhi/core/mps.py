@@ -1,19 +1,51 @@
 """
-Matrix Product State (MPS) implementation for portfolio optimization.
+Matrix Product State (MPS) representation of the joint return distribution.
 
-MPS represents the joint probability distribution of multi-asset returns
-in a compressed tensor network format.
+Semantics
+---------
+The MPS stores a *probability* tensor directly (no Born rule):
+
+    P(r_1, ..., r_N) = A[1]_{r_1} A[2]_{r_2} ... A[N]_{r_N} / Z
+
+where A[i]_{r} is the (chi_left x chi_right) matrix slice of site i at bin r
+and Z is the total mass (the same contraction with every physical index summed).
+Every statistic in this module -- marginals, moments, sampling, likelihood --
+is a *linear* contraction of the same tensors, so they are consistent with each
+other by construction. Environments are cached, so after one O(N d chi^2) pass
+each marginal costs O(d chi^2) and the full covariance costs O(N^2 chi^2).
+
+Fitting
+-------
+``method="factor"`` (default). A K-factor Gaussian model is fitted to the
+returns (top-K eigenvectors of the sample covariance, idiosyncratic variance on
+the diagonal) and encoded *exactly* as a mixture of product distributions over
+Gauss-Hermite quadrature nodes of the factors. With Q nodes per factor the bond
+dimension is Q**K. Because Gauss-Hermite integrates polynomials of degree
+2Q-1 exactly, the contracted mean and covariance equal the factor model's
+(up to bin discretisation), the tensors are non-negative, and the result does
+not depend on the order of the assets.
+
+``method="svd"``. The exact tensor-train of the empirical (binned) measure,
+compressed by sequential SVD truncation to ``bond_dim``. Exact when
+``bond_dim >= num_samples``. The empirical measure of S points has tensor-train
+rank S with an almost flat spectrum, so at bond dimensions well below S this is
+a poor estimator; it is kept as the honest non-parametric baseline and the
+discarded singular-value weight is reported in ``fit_info``.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 import structlog
+from numpy.polynomial.hermite_e import hermegauss
 from scipy.linalg import svd
+from scipy.special import ndtr
 
 from vriddhi.core.discretization import ReturnDiscretizer
 
 logger = structlog.get_logger(__name__)
+
+_TINY = 1e-300
 
 
 @dataclass
@@ -29,18 +61,14 @@ class MPSConfig:
 
 class MatrixProductState:
     """
-    Matrix Product State representation of joint return distribution.
+    Matrix Product State representation of the joint return distribution.
 
-    The MPS represents a probability distribution over discretized returns
-    for N assets. Each asset has a local tensor of shape (chi_left, d, chi_right)
-    where d is the physical dimension (number of return bins) and chi is the
-    bond dimension controlling accuracy.
-
-    The full distribution is:
-        P(r_1, r_2, ..., r_N) = sum_bonds A[1]_{r_1} A[2]_{r_2} ... A[N]_{r_N}
-
-    where the sum is over bond indices connecting adjacent tensors.
+    Each asset i has a tensor of shape (chi_left, d, chi_right) where d is the
+    number of return bins and chi the bond dimension. See the module docstring
+    for the probability semantics and the fitting methods.
     """
+
+    GRID_SIGMAS = 4.0  # per-asset grid half-width in standard deviations (factor fit)
 
     def __init__(
         self,
@@ -49,35 +77,32 @@ class MatrixProductState:
         bond_dim: int = 32,
         discretizer: ReturnDiscretizer | None = None,
     ):
-        """
-        Initialize an MPS.
-
-        Args:
-            num_assets: Number of assets (N)
-            physical_dim: Discretization bins for returns (d)
-            bond_dim: Maximum bond dimension (chi)
-            discretizer: Return discretizer (created if not provided)
-        """
+        if num_assets < 1:
+            raise ValueError("num_assets must be >= 1")
         self.num_assets = num_assets
         self.physical_dim = physical_dim
         self.bond_dim = bond_dim
         self.dtype = np.float64
 
-        # Create discretizer with matching physical dimension
         if discretizer is None:
             self.discretizer = ReturnDiscretizer(num_bins=physical_dim)
         else:
             self.discretizer = discretizer
+        if self.discretizer.num_bins != physical_dim:
+            raise ValueError(
+                f"discretizer has {self.discretizer.num_bins} bins, expected {physical_dim}"
+            )
 
-        # Initialize tensors
-        # Shape: tensors[i] has shape (chi_left, d, chi_right)
-        # First tensor: (1, d, chi)
-        # Middle tensors: (chi, d, chi)
-        # Last tensor: (chi, d, 1)
-        self.tensors: list[np.ndarray] = self._initialize_tensors()
+        # One grid per site. The factor fit replaces these with grids scaled to
+        # each asset's own volatility, so a 0.05%-vol debt fund and a 3%-vol
+        # small cap are both resolved by the same number of bins.
+        self.site_discretizers: list[ReturnDiscretizer] = [self.discretizer] * num_assets
 
-        # Track canonical form
+        self._version = 0
+        self._cache: dict = {}
+        self._tensors: list[np.ndarray] = self._initialize_tensors()
         self._canonical_center: int | None = None
+        self.fit_info: dict = {}
 
         logger.info(
             "mps_initialized",
@@ -86,32 +111,41 @@ class MatrixProductState:
             bond_dim=bond_dim,
         )
 
-    def _initialize_tensors(self) -> list[np.ndarray]:
-        """Initialize tensors with random values."""
-        tensors = []
+    # ------------------------------------------------------------------ tensors
 
+    @property
+    def tensors(self) -> list[np.ndarray]:
+        """Site tensors. Assigning a new list invalidates cached environments.
+
+        In-place edits of an individual tensor (``mps.tensors[i][...] = x``)
+        must be followed by ``mps.invalidate_cache()``.
+        """
+        return self._tensors
+
+    @tensors.setter
+    def tensors(self, value: list[np.ndarray]) -> None:
+        self._tensors = [np.asarray(t, dtype=self.dtype) for t in value]
+        self.invalidate_cache()
+
+    def invalidate_cache(self) -> None:
+        """Drop cached environments and moments after the tensors changed."""
+        self._version += 1
+        self._cache = {}
+
+    def _initialize_tensors(self) -> list[np.ndarray]:
+        """Random non-negative tensors (a valid, if meaningless, distribution)."""
+        tensors = []
         for i in range(self.num_assets):
             if i == 0:
-                # First tensor: (1, d, chi)
-                chi_right = min(self.physical_dim, self.bond_dim)
-                tensor = np.random.randn(1, self.physical_dim, chi_right)
-            elif i == self.num_assets - 1:
-                # Last tensor: (chi, d, 1)
-                chi_left = tensors[-1].shape[2]
-                tensor = np.random.randn(chi_left, self.physical_dim, 1)
+                chi_left = 1
             else:
-                # Middle tensors: (chi, d, chi)
                 chi_left = tensors[-1].shape[2]
-                chi_right = min(
-                    chi_left * self.physical_dim,
-                    self.bond_dim,
-                )
-                tensor = np.random.randn(chi_left, self.physical_dim, chi_right)
-
-            # Normalize
-            tensor = tensor / np.linalg.norm(tensor)
-            tensors.append(tensor.astype(self.dtype))
-
+            if i == self.num_assets - 1:
+                chi_right = 1
+            else:
+                chi_right = min(chi_left * self.physical_dim, self.bond_dim)
+            tensor = np.random.rand(chi_left, self.physical_dim, chi_right)
+            tensors.append((tensor / tensor.sum()).astype(self.dtype))
         return tensors
 
     def copy(self) -> "MatrixProductState":
@@ -122,45 +156,47 @@ class MatrixProductState:
             bond_dim=self.bond_dim,
             discretizer=self.discretizer,
         )
-        new_mps.tensors = [t.copy() for t in self.tensors]
+        new_mps.tensors = [t.copy() for t in self._tensors]
+        new_mps.site_discretizers = list(self.site_discretizers)
         new_mps._canonical_center = self._canonical_center
+        new_mps.fit_info = dict(self.fit_info)
         return new_mps
 
     def get_bond_dimensions(self) -> list[int]:
-        """Get actual bond dimensions between sites."""
-        return [self.tensors[i].shape[2] for i in range(self.num_assets - 1)]
+        """Actual bond dimensions between sites."""
+        return [self._tensors[i].shape[2] for i in range(self.num_assets - 1)]
 
     def total_parameters(self) -> int:
-        """Get total number of parameters in the MPS."""
-        return sum(t.size for t in self.tensors)
+        """Total number of parameters in the MPS."""
+        return sum(t.size for t in self._tensors)
+
+    # ---------------------------------------------------------------- fitting
 
     def fit(
         self,
         returns: np.ndarray,
-        method: str = "svd",
-        max_sweeps: int = 10,
-        tol: float = 1e-6,
+        method: str = "factor",
+        num_factors: int | None = None,
+        nodes_per_factor: int = 3,
     ) -> float:
         """
-        Fit MPS to historical return data.
+        Fit the MPS to historical returns.
 
         Args:
-            returns: Return array of shape (num_samples, num_assets)
-            method: Fitting method ('svd' or 'dmrg')
-            max_sweeps: Maximum number of optimization sweeps
-            tol: Convergence tolerance
+            returns: Array of shape (num_samples, num_assets).
+            method: "factor" (default) or "svd"; see module docstring.
+            num_factors: Number of factors for "factor" (default: the largest K
+                with nodes_per_factor**K <= bond_dim).
+            nodes_per_factor: Gauss-Hermite nodes per factor (>= 2).
 
         Returns:
-            Final fitting error (Frobenius norm of residual)
+            Mean negative log-likelihood of the (binned) data under the model.
         """
         returns = np.asarray(returns, dtype=self.dtype)
-
         if returns.ndim == 1:
             returns = returns.reshape(-1, 1)
-
         if returns.shape[0] == 0:
             raise ValueError("Returns array is empty (0 samples)")
-
         if returns.shape[1] != self.num_assets:
             raise ValueError(f"Returns have {returns.shape[1]} assets, expected {self.num_assets}")
 
@@ -171,830 +207,512 @@ class MatrixProductState:
             method=method,
         )
 
-        if method == "svd":
-            error = self._fit_svd(returns)
+        if method == "factor":
+            info = self._fit_factor(returns, num_factors, nodes_per_factor)
+        elif method == "svd":
+            info = self._fit_svd(returns)
         elif method == "dmrg":
-            error = self._fit_dmrg(returns, max_sweeps, tol)
+            raise NotImplementedError(
+                "method='dmrg' was removed: the previous implementation maximised an "
+                "unnormalised likelihood (no log-partition term) with numerical "
+                "gradients and was both ill-posed and unusably slow. Use 'factor'."
+            )
         else:
             raise ValueError(f"Unknown fitting method: {method}")
 
-        # Normalize
         self.normalize()
+        nll = self.negative_log_likelihood(returns)
+        info["nll"] = nll
+        self.fit_info = info
+        logger.info("mps_fitted", method=method, nll=nll, bond_dims=self.get_bond_dimensions())
+        return nll
 
-        logger.info("mps_fitted", error=error)
-        return error
-
-    def _fit_svd(self, returns: np.ndarray) -> float:
-        """
-        Fit MPS using iterative SVD decomposition.
-
-        Constructs an empirical probability tensor from the data
-        and decomposes it into MPS form using sequential SVD.
-
-        The algorithm builds joint distributions between consecutive assets
-        and uses SVD to compress the representation while preserving
-        the most significant correlations.
-        """
-        num_samples = returns.shape[0]
-
-        # Discretize returns
-        indices = np.array(
-            [self.discretizer.discretize(returns[:, i]) for i in range(self.num_assets)]
-        ).T  # Shape: (num_samples, num_assets)
-
-        # Build empirical probability tensor using tensor train decomposition
-        # First tensor: marginal distribution of first asset
-        probs = np.bincount(indices[:, 0], minlength=self.physical_dim).astype(self.dtype)
-        probs = probs / (probs.sum() + 1e-10)
-
-        # First tensor has shape (1, physical_dim, chi_right)
-        # We'll determine chi_right from SVD of joint distribution with next asset
-        if self.num_assets == 1:
-            self.tensors[0] = probs.reshape(1, self.physical_dim, 1)
-            return 0.0
-
-        # Build joint distribution P(asset_0, asset_1)
-        joint_01 = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
-        for s in range(num_samples):
-            joint_01[indices[s, 0], indices[s, 1]] += 1
-        joint_01 = joint_01 / (joint_01.sum() + 1e-10)
-
-        # SVD: joint_01 = U @ diag(s) @ Vh
-        # U has shape (physical_dim, k), Vh has shape (k, physical_dim)
-        U, s, Vh = svd(joint_01, full_matrices=False)
-
-        # Truncate to bond dimension
-        k = min(len(s), self.bond_dim, self.physical_dim)
-        U = U[:, :k]
-        s = s[:k]
-        Vh = Vh[:k, :]
-
-        # First tensor: (1, physical_dim, k)
-        # We absorb sqrt(s) into both tensors for symmetry
-        sqrt_s = np.sqrt(s + 1e-10)
-        self.tensors[0] = (U * sqrt_s).reshape(1, self.physical_dim, k)
-
-        # State matrix carries the right part: sqrt(s) @ Vh
-        # Shape: (k, physical_dim)
-        state_matrix = sqrt_s[:, np.newaxis] * Vh
-
-        # Process middle and last tensors
-        for i in range(1, self.num_assets):
-            chi_left = state_matrix.shape[0]
-
-            if i == self.num_assets - 1:
-                # Last tensor: (chi_left, physical_dim, 1)
-                # Just use the state matrix as the tensor
-                self.tensors[i] = state_matrix.reshape(chi_left, self.physical_dim, 1)
-            else:
-                # Build conditional distribution P(asset_{i+1} | asset_i)
-                # We need to combine with current state
-                joint_next = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
-                for s_idx in range(num_samples):
-                    joint_next[indices[s_idx, i], indices[s_idx, i + 1]] += 1
-                joint_next = joint_next / (joint_next.sum() + 1e-10)
-
-                # Combine state_matrix with joint_next
-                # state_matrix: (chi_left, physical_dim)
-                # joint_next: (physical_dim, physical_dim)
-                # Result: (chi_left, physical_dim, physical_dim)
-                # Reshape to (chi_left * physical_dim, physical_dim) for SVD
-                combined = np.einsum("ij,jk->ijk", state_matrix, joint_next)
-                matrix = combined.reshape(chi_left * self.physical_dim, self.physical_dim)
-
-                # SVD
-                U, s_vals, Vh = svd(matrix, full_matrices=False)
-
-                # Truncate
-                k = min(len(s_vals), self.bond_dim)
-                U = U[:, :k]
-                s_vals = s_vals[:k]
-                Vh = Vh[:k, :]
-
-                # Reshape U to tensor: (chi_left, physical_dim, k)
-                self.tensors[i] = U.reshape(chi_left, self.physical_dim, k)
-
-                # Update state matrix: sqrt(s) @ Vh
-                sqrt_s = np.sqrt(s_vals + 1e-10)
-                state_matrix = sqrt_s[:, np.newaxis] * Vh
-
-        # Normalize the MPS
-        self.normalize()
-
-        # Compute fitting error
-        error = self._compute_fitting_error(returns)
-        return error
-
-    def _get_state_index(self, indices: np.ndarray, site: int) -> int:
-        """Map multi-index to linear index for state tracking."""
-        idx = 0
-        for i in range(site + 1):
-            idx = idx * self.physical_dim + indices[i]
-        return idx % self.tensors[site].shape[2]
-
-    def _fit_dmrg(
-        self,
-        returns: np.ndarray,
-        max_sweeps: int,
-        tol: float,
-    ) -> float:
-        """Fit MPS using DMRG-style optimization."""
-        # First initialize with SVD
-        self._fit_svd(returns)
-
-        # Then refine with sweeps
-        prev_error = float("inf")
-
-        for sweep in range(max_sweeps):
-            # Left to right sweep
-            for i in range(self.num_assets - 1):
-                self._optimize_local(returns, i, "right")
-
-            # Right to left sweep
-            for i in range(self.num_assets - 1, 0, -1):
-                self._optimize_local(returns, i, "left")
-
-            # Check convergence
-            error = self._compute_fitting_error(returns)
-            if abs(prev_error - error) < tol:
-                logger.debug("dmrg_converged", sweep=sweep, error=error)
-                break
-            prev_error = error
-
-        return error
-
-    def _optimize_local(self, returns: np.ndarray, site: int, direction: str) -> None:
-        """
-        Optimize tensor at a single site using gradient-based optimization.
-
-        This implements a variational update that maximizes the likelihood
-        of the observed returns at the given site.
+    @staticmethod
+    def _bin_probabilities(means: np.ndarray, sigma: float, edges: np.ndarray) -> np.ndarray:
+        """Probability mass of N(mean, sigma^2) in each bin; tails go to edge bins.
 
         Args:
-            returns: Return data of shape (num_samples, num_assets)
-            site: Site index to optimize
-            direction: 'right' or 'left' for sweep direction
+            means: shape (M,)
+            edges: bin edges, shape (d+1,)
+        Returns:
+            shape (M, d), rows sum to 1.
         """
-        from scipy.optimize import minimize
+        sigma = max(float(sigma), 1e-12)
+        cdf = ndtr((edges[None, :] - means[:, None]) / sigma)  # (M, d+1)
+        probs = np.diff(cdf, axis=1)
+        probs[:, 0] += cdf[:, 0]
+        probs[:, -1] += 1.0 - cdf[:, -1]
+        return np.clip(probs, 0.0, None)
 
-        num_samples = returns.shape[0]
+    def _fit_factor(
+        self, returns: np.ndarray, num_factors: int | None, nodes_per_factor: int
+    ) -> dict:
+        """K-factor Gaussian encoded exactly as a Gauss-Hermite mixture MPS."""
+        num_samples, n = returns.shape
+        q = int(nodes_per_factor)
+        if q < 2:
+            raise ValueError("nodes_per_factor must be >= 2")
 
-        # Discretize returns for this site
-        indices = self.discretizer.discretize(returns[:, site])
-
-        # Get tensor shape
-        tensor = self.tensors[site]
-        chi_left, d, chi_right = tensor.shape
-
-        # Build left environment (contraction of all tensors to the left)
-        if site == 0:
-            left_envs = np.ones((num_samples, 1), dtype=self.dtype)
+        mean = returns.mean(axis=0)
+        if num_samples > 1:
+            cov = np.atleast_2d(np.cov(returns, rowvar=False))
         else:
-            left_envs = np.ones((num_samples, 1), dtype=self.dtype)
-            for i in range(site):
-                site_indices = self.discretizer.discretize(returns[:, i])
-                new_left = np.zeros((num_samples, self.tensors[i].shape[2]), dtype=self.dtype)
-                for s in range(num_samples):
-                    new_left[s] = left_envs[s] @ self.tensors[i][:, site_indices[s], :]
-                left_envs = new_left
+            cov = np.zeros((n, n), dtype=self.dtype)
 
-        # Build right environment (contraction of all tensors to the right)
-        if site == self.num_assets - 1:
-            right_envs = np.ones((num_samples, 1), dtype=self.dtype)
+        d = self.physical_dim
+        sigma = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+        sigma = np.maximum(sigma, 1e-8)
+
+        # Per-asset grid: mean +/- GRID_SIGMAS standard deviations.
+        site_grids = [
+            ReturnDiscretizer(
+                num_bins=d,
+                return_min=float(mean[i] - self.GRID_SIGMAS * sigma[i]),
+                return_max=float(mean[i] + self.GRID_SIGMAS * sigma[i]),
+            )
+            for i in range(n)
+        ]
+        bin_width = np.array([g.bin_width for g in site_grids])
+
+        # Every mixture component must be at least about one bin wide, or the
+        # binned distribution is a set of spikes and its moments drift. Reserve
+        # that much variance for the idiosyncratic term before extracting factors.
+        floor_frac = max((2.0 * self.GRID_SIGMAS / d) ** 2, 0.01)
+        floor = floor_frac * sigma**2
+        reduced = cov - np.diag(floor)
+
+        evals, evecs = np.linalg.eigh(reduced)
+        order = np.argsort(evals)[::-1]
+        evals = np.clip(evals[order], 0.0, None)
+        evecs = evecs[:, order]
+        usable = int(np.sum(evals > 1e-18 * max(evals[0], 1e-300)))
+
+        if num_factors is None:
+            k = int(np.floor(np.log(max(self.bond_dim, 1)) / np.log(q) + 1e-9))
         else:
-            right_envs = np.ones((num_samples, 1), dtype=self.dtype)
-            for i in range(self.num_assets - 1, site, -1):
-                site_indices = self.discretizer.discretize(returns[:, i])
-                new_right = np.zeros((num_samples, self.tensors[i].shape[0]), dtype=self.dtype)
-                for s in range(num_samples):
-                    result = self.tensors[i][:, site_indices[s], :] @ right_envs[s].reshape(-1, 1)
-                    new_right[s] = result.flatten()
-                right_envs = new_right
-
-        # Define objective function (negative log-likelihood)
-        def objective(flat_tensor):
-            tensor_reshaped = flat_tensor.reshape(chi_left, d, chi_right)
-
-            # Compute probabilities for all samples
-            log_likelihood = 0.0
-            for s in range(num_samples):
-                idx = indices[s]
-                # Contract: left_env @ tensor[:, idx, :] @ right_env
-                prob = left_envs[s] @ tensor_reshaped[:, idx, :] @ right_envs[s].reshape(-1, 1)
-                prob = float(np.abs(prob.item())) ** 2
-                log_likelihood += np.log(prob + 1e-10)
-
-            return -log_likelihood / num_samples
-
-        # Define gradient (numerical for stability)
-        def gradient(flat_tensor):
-            eps = 1e-7
-            grad = np.zeros_like(flat_tensor)
-            f0 = objective(flat_tensor)
-            for i in range(len(flat_tensor)):
-                flat_tensor[i] += eps
-                grad[i] = (objective(flat_tensor) - f0) / eps
-                flat_tensor[i] -= eps
-            return grad
-
-        # Optimize
-        initial = tensor.flatten()
-        result = minimize(
-            objective,
-            initial,
-            method="L-BFGS-B",
-            jac=gradient,
-            options={"maxiter": 50, "disp": False},
-        )
-
-        # Update tensor
-        new_tensor = result.x.reshape(chi_left, d, chi_right)
-
-        # Normalize the tensor
-        norm = np.linalg.norm(new_tensor)
-        if norm > 0:
-            new_tensor = new_tensor / norm
-
-        self.tensors[site] = new_tensor
-
-        # Move canonical center based on direction
-        if direction == "right" and site < self.num_assets - 1:
-            # QR decomposition and absorb R into next tensor
-            matrix = new_tensor.reshape(chi_left * d, chi_right)
-            Q, R = np.linalg.qr(matrix)
-            new_chi = Q.shape[1]
-            self.tensors[site] = Q.reshape(chi_left, d, new_chi)
-            self.tensors[site + 1] = np.einsum("ij,jkl->ikl", R, self.tensors[site + 1])
-
-        elif direction == "left" and site > 0:
-            # RQ decomposition and absorb R into previous tensor
-            matrix = new_tensor.reshape(chi_left, d * chi_right)
-            Q, R = np.linalg.qr(matrix.T)
-            Q = Q.T
-            R = R.T
-            new_chi = Q.shape[0]
-            self.tensors[site] = Q.reshape(new_chi, d, chi_right)
-            self.tensors[site - 1] = np.einsum("ijk,kl->ijl", self.tensors[site - 1], R)
-
-    def _compute_fitting_error(self, returns: np.ndarray) -> float:
-        """Compute fitting error (negative log-likelihood approximation)."""
-        # Sample from MPS and compare to data
-        num_samples = min(returns.shape[0], 1000)
-        log_probs = []
-
-        for i in range(num_samples):
-            prob = self.get_probability(returns[i])
-            log_probs.append(np.log(prob + 1e-10))
-
-        return -np.mean(log_probs)
-
-    def normalize(self) -> None:
-        """Normalize the MPS to represent a valid probability distribution."""
-        # Compute norm via contraction
-        norm = self._compute_norm()
-
-        if norm > 0:
-            # Distribute normalization across tensors
-            factor = norm ** (1.0 / self.num_assets)
-            for i in range(self.num_assets):
-                self.tensors[i] = self.tensors[i] / factor
-
-    def _compute_norm(self) -> float:
-        """
-        Compute the norm of the MPS using transfer matrix contraction.
-
-        The norm is computed by contracting the MPS with its conjugate,
-        summing over all physical indices.
-        """
-        # Start with identity for leftmost bond (chi_left = 1)
-        # Result has shape (chi_left, chi_left) representing <left|
-        result = np.array([[1.0]], dtype=self.dtype)
-
-        for i in range(self.num_assets):
-            tensor = self.tensors[i]
-            chi_left, d, chi_right = tensor.shape
-
-            # Transfer matrix: contract over physical index
-            # T[a,a',b,b'] = sum_s A[a,s,b] * A[a',s,b']
-            # For efficiency, compute result' = result @ T by:
-            # result'[b, b'] = sum_{a,a'} result[a,a'] * sum_s A[a,s,b] * A[a',s,b']
-
-            # Reshape result to match tensor dimensions
-            if result.shape != (chi_left, chi_left):
-                # Handle dimension mismatch by padding or truncating
-                new_result = np.zeros((chi_left, chi_left), dtype=self.dtype)
-                min_dim = min(result.shape[0], chi_left)
-                new_result[:min_dim, :min_dim] = result[:min_dim, :min_dim]
-                result = new_result
-
-            # Contract: new_result[b,b'] = sum_{a,a',s} result[a,a'] * A[a,s,b] * A[a',s,b']
-            # = sum_s (sum_a result[a,:] @ A[a,s,:])^T @ (sum_a' A[a',s,:])
-            new_result = np.zeros((chi_right, chi_right), dtype=self.dtype)
-            for s in range(d):
-                # A_s has shape (chi_left, chi_right)
-                A_s = tensor[:, s, :]
-                # result @ A_s has shape (chi_left, chi_right)
-                result @ A_s
-                # (left_contracted)^T @ A_s = A_s^T @ result^T @ A_s
-                # But we want sum_a,a' result[a,a'] * A[a,s,b] * A[a',s,b']
-                # = (A_s^T @ result @ A_s)[b, b']... no that's wrong
-                # Let's do it explicitly:
-                # new_result[b,b'] += sum_{a,a'} result[a,a'] * A[a,s,b] * A[a',s,b']
-                #                  = sum_a (result @ A_s)[a, b'] * A[a,s,b]
-                #                  = (A_s.T @ (result @ A_s))[b, b']... still not right
-                # Actually: = A_s.T @ result @ A_s
-                new_result += A_s.T @ result @ A_s
-
-            result = new_result
-
-        # Result should be (1, 1) for a properly formed MPS
-        return np.sqrt(np.abs(result.sum()))
-
-    def left_canonicalize(self, to_site: int | None = None) -> None:
-        """
-        Put MPS in left-canonical form.
-
-        After this, tensors 0 to (to_site-1) are left-isometric.
-        """
-        if to_site is None:
-            to_site = self.num_assets - 1
-
-        for i in range(to_site):
-            tensor = self.tensors[i]
-            chi_left, d, chi_right = tensor.shape
-
-            # Reshape to matrix
-            matrix = tensor.reshape(chi_left * d, chi_right)
-
-            # QR decomposition
-            Q, R = np.linalg.qr(matrix)
-
-            # New bond dimension
-            new_chi = Q.shape[1]
-
-            # Update tensors
-            self.tensors[i] = Q.reshape(chi_left, d, new_chi)
-
-            if i < self.num_assets - 1:
-                # Absorb R into next tensor
-                self.tensors[i + 1] = np.einsum("ij,jkl->ikl", R, self.tensors[i + 1])
-
-        self._canonical_center = to_site
-
-    def right_canonicalize(self, to_site: int | None = None) -> None:
-        """
-        Put MPS in right-canonical form.
-
-        After this, tensors (to_site+1) to (N-1) are right-isometric.
-        """
-        if to_site is None:
-            to_site = 0
-
-        for i in range(self.num_assets - 1, to_site, -1):
-            tensor = self.tensors[i]
-            chi_left, d, chi_right = tensor.shape
-
-            # Reshape to matrix
-            matrix = tensor.reshape(chi_left, d * chi_right)
-
-            # RQ decomposition (via QR of transpose)
-            Q, R = np.linalg.qr(matrix.T)
-            Q = Q.T
-            R = R.T
-
-            # New bond dimension
-            new_chi = Q.shape[0]
-
-            # Update tensors
-            self.tensors[i] = Q.reshape(new_chi, d, chi_right)
-
-            if i > 0:
-                # Absorb R into previous tensor
-                self.tensors[i - 1] = np.einsum("ijk,kl->ijl", self.tensors[i - 1], R)
-
-        self._canonical_center = to_site
-
-    def truncate(self, new_bond_dim: int) -> float:
-        """
-        Truncate MPS to a smaller bond dimension.
-
-        Args:
-            new_bond_dim: Target bond dimension
-
-        Returns:
-            Truncation error (sum of discarded singular values squared)
-        """
-        if new_bond_dim >= self.bond_dim:
-            return 0.0
-
-        # First put in mixed canonical form
-        self.left_canonicalize(to_site=0)
-
-        total_error = 0.0
-
-        # Sweep right, truncating bonds
-        for i in range(self.num_assets - 1):
-            tensor = self.tensors[i]
-            chi_left, d, chi_right = tensor.shape
-
-            if chi_right <= new_bond_dim:
-                continue
-
-            # Reshape to matrix
-            matrix = tensor.reshape(chi_left * d, chi_right)
-
-            # SVD
-            U, s, Vh = svd(matrix, full_matrices=False)
-
-            # Truncate
-            k = min(new_bond_dim, len(s))
-            truncation_error = np.sum(s[k:] ** 2)
-            total_error += truncation_error
-
-            U = U[:, :k]
-            s = s[:k]
-            Vh = Vh[:k, :]
-
-            # Update tensors
-            self.tensors[i] = U.reshape(chi_left, d, k)
-
-            # Absorb S*Vh into next tensor
-            SVh = np.diag(s) @ Vh
-            self.tensors[i + 1] = np.einsum("ij,jkl->ikl", SVh, self.tensors[i + 1])
-
-        self.bond_dim = new_bond_dim
-        return total_error
-
-    def get_probability(self, returns: np.ndarray) -> float:
-        """
-        Get probability of a specific return configuration.
-
-        Args:
-            returns: Array of returns for each asset
-
-        Returns:
-            Probability value
-        """
-        returns = np.asarray(returns, dtype=self.dtype)
-        indices = self.discretizer.discretize(returns)
-
-        # Contract MPS at specific physical indices
-        result = self.tensors[0][:, indices[0], :]  # Shape: (1, chi)
-
-        for i in range(1, self.num_assets):
-            tensor_slice = self.tensors[i][:, indices[i], :]  # Shape: (chi, chi) or (chi, 1)
-            result = result @ tensor_slice
-
-        return float(np.abs(result[0, 0]))
-
-    def sample(self, num_samples: int = 1) -> np.ndarray:
-        """
-        Sample return configurations from the MPS distribution.
-
-        Uses direct sampling with proper conditional probabilities.
-
-        Args:
-            num_samples: Number of samples to generate
-
-        Returns:
-            Array of shape (num_samples, num_assets) with sampled returns
-        """
-        samples = np.zeros((num_samples, self.num_assets), dtype=self.dtype)
-
-        # Precompute right environments for efficient sampling
-        # right_envs[i] represents the contraction of tensors i+1 to end
-        right_envs = [None] * (self.num_assets + 1)
-        right_envs[self.num_assets] = np.array([[1.0]], dtype=self.dtype)
-
-        for i in range(self.num_assets - 1, -1, -1):
-            tensor = self.tensors[i]
-            # Contract: R_new[a,b] = sum_{s,c,d} A[a,s,c] * A[b,s,d] * R[c,d]
-            right_envs[i] = np.einsum(
-                "asc, bsd, cd -> ab", tensor, tensor, right_envs[i + 1], optimize=True
+            k = int(num_factors)
+        k = max(0, min(k, n, usable))
+        if q**k > self.bond_dim:
+            raise ValueError(
+                f"{q}**{k} = {q**k} mixture components exceed bond_dim={self.bond_dim}"
             )
 
-        for s in range(num_samples):
-            # Left environment starts as identity for the dummy left bond
-            left_env = np.array([[1.0]], dtype=self.dtype)
+        loadings = evecs[:, :k] * np.sqrt(evals[:k])  # (n, k)
+        idio = np.maximum(np.diag(cov) - (loadings**2).sum(axis=1), 0.5 * floor)
 
-            for i in range(self.num_assets):
-                tensor = self.tensors[i]
-                right_env = right_envs[i + 1]
+        # Binning to bin centres adds w^2/12 to each marginal variance
+        # (Sheppard's correction); the floor above guarantees the component is
+        # wide enough for that approximation to hold, so compensate exactly.
+        idio_eff = np.maximum(idio - bin_width**2 / 12.0, 0.25 * idio)
 
-                # Compute probability for each physical state
-                probs = np.zeros(self.physical_dim, dtype=self.dtype)
-                for d in range(self.physical_dim):
-                    slice_d = tensor[:, d, :]  # shape (chi_left, chi_right)
-                    # P(d) = Tr(L * |d><d| * R)
-                    prob = np.einsum(
-                        "ab, ac, bd, cd ->", left_env, slice_d, slice_d, right_env, optimize=True
-                    )
-                    probs[d] = np.abs(prob)
+        # Gauss-Hermite nodes for N(0,1), tensor product over K factors
+        x, w = hermegauss(q)
+        w = w / w.sum()
+        if k == 0:
+            nodes = np.zeros((1, 0))
+            weights = np.ones(1)
+        else:
+            grids = np.meshgrid(*([x] * k), indexing="ij")
+            nodes = np.stack([g.ravel() for g in grids], axis=1)  # (M, k)
+            wgrids = np.meshgrid(*([w] * k), indexing="ij")
+            weights = np.prod(np.stack([g.ravel() for g in wgrids], axis=1), axis=1)
+        m = len(weights)
 
-                # Normalize to get valid probability distribution
-                probs = np.maximum(probs, 0)
-                total = probs.sum()
-                if total < 1e-10:
-                    # Fallback to uniform if all probs are zero
-                    probs = np.ones(self.physical_dim, dtype=self.dtype) / self.physical_dim
-                else:
-                    probs = probs / total
+        tensors = []
+        for i in range(n):
+            cond_mean = mean[i] + nodes @ loadings[i]  # (M,)
+            probs = self._bin_probabilities(
+                cond_mean, np.sqrt(idio_eff[i]), site_grids[i].bin_edges
+            )  # (M, d)
+            if n == 1:
+                a = (weights[:, None] * probs).sum(axis=0).reshape(1, d, 1)
+            elif i == 0:
+                a = (weights[:, None] * probs).T.reshape(1, d, m)
+            elif i == n - 1:
+                a = probs.reshape(m, d, 1)
+            else:
+                a = np.zeros((m, d, m), dtype=self.dtype)
+                a[np.arange(m), :, np.arange(m)] = probs
+            tensors.append(np.ascontiguousarray(a, dtype=self.dtype))
 
-                # Sample from the distribution
-                idx = np.random.choice(self.physical_dim, p=probs)
-                samples[s, i] = self.discretizer.bin_centers[idx]
+        self.tensors = tensors
+        self.site_discretizers = site_grids
+        self._canonical_center = None
+        total_var = float(np.trace(cov))
+        return {
+            "method": "factor",
+            "num_factors": k,
+            "nodes_per_factor": q,
+            "mixture_components": m,
+            "explained_variance": float(evals[:k].sum() / total_var) if total_var > 0 else 1.0,
+            "idiosyncratic_floor_fraction": floor_frac,
+            "mean": mean,
+            "sample_covariance": cov,
+            "model_covariance": loadings @ loadings.T + np.diag(idio),
+            "truncation_error": 0.0,
+        }
 
-                # Update left environment for the sampled state
-                slice_idx = tensor[:, idx, :]  # shape (chi_left, chi_right)
-                # new_L[c,d] = sum_{a,b} L[a,b] * A[a,idx,c] * A[b,idx,d]
-                left_env = np.einsum(
-                    "ab, ac, bd -> cd", left_env, slice_idx, slice_idx, optimize=True
-                )
-                # Normalize to prevent numerical overflow
-                norm = np.sqrt(np.abs(np.trace(left_env)) + 1e-10)
-                if norm > 1e-10:
-                    left_env = left_env / norm
+    def _fit_svd(self, returns: np.ndarray) -> dict:
+        """Exact tensor-train of the binned empirical measure, SVD-truncated."""
+        num_samples, n = returns.shape
+        d = self.physical_dim
+        idx = np.stack(
+            [self.discretizer.discretize(returns[:, i]) for i in range(n)], axis=1
+        )  # (S, N)
 
-        return samples
+        tensors = []
+        state = np.full((1, num_samples), 1.0 / num_samples, dtype=self.dtype)  # (chi, S)
+        discarded = 0.0
+        total = None
+        for i in range(n - 1):
+            chi_left = state.shape[0]
+            b = np.zeros((chi_left, d, num_samples), dtype=self.dtype)
+            b[:, idx[:, i], np.arange(num_samples)] = state
+            u, s, vh = svd(b.reshape(chi_left * d, num_samples), full_matrices=False)
+            if total is None:
+                total = float(np.sum(s**2))
+            k = int(min(self.bond_dim, len(s)))
+            discarded += float(np.sum(s[k:] ** 2))
+            tensors.append(u[:, :k].reshape(chi_left, d, k))
+            state = s[:k, None] * vh[:k]
+
+        onehot = np.zeros((num_samples, d), dtype=self.dtype)
+        onehot[np.arange(num_samples), idx[:, n - 1]] = 1.0
+        last = (state @ onehot).reshape(state.shape[0], d, 1)
+        tensors.append(last)
+
+        self.tensors = tensors
+        self.site_discretizers = [self.discretizer] * n
+        self._canonical_center = n - 1
+        rel_err = float(np.sqrt(discarded / total)) if total else 0.0
+        if rel_err > 0.1:
+            logger.warning(
+                "svd_fit_heavy_truncation",
+                relative_error=rel_err,
+                bond_dim=self.bond_dim,
+                num_samples=num_samples,
+            )
+        return {
+            "method": "svd",
+            "truncation_error": rel_err,
+            "exact": discarded == 0.0,
+        }
+
+    # ----------------------------------------------------------- environments
+
+    def _envs(self) -> tuple[list, list, list, list]:
+        """Cached transfer matrices and left/right environments.
+
+        Returns (T, L, R, Z) where T[i] = sum_r A[i]_r, L[i] is the row vector
+        contracting sites < i, R[i] the column vector contracting sites > i
+        (each rescaled to unit max-abs for stability) and
+        Z[i] = L[i] T[i] R[i] the mass in that scaling.
+        """
+        if "envs" in self._cache:
+            return self._cache["envs"]
+        n = self.num_assets
+        t = [a.sum(axis=1) for a in self._tensors]
+        left: list = [None] * n
+        right: list = [None] * n
+        left[0] = np.ones(self._tensors[0].shape[0], dtype=self.dtype)
+        for i in range(1, n):
+            v = left[i - 1] @ t[i - 1]
+            left[i] = v / (np.abs(v).max() or 1.0)
+        right[n - 1] = np.ones(self._tensors[-1].shape[2], dtype=self.dtype)
+        for i in range(n - 2, -1, -1):
+            v = t[i + 1] @ right[i + 1]
+            right[i] = v / (np.abs(v).max() or 1.0)
+        z = [float(left[i] @ t[i] @ right[i]) for i in range(n)]
+        envs = (t, left, right, z)
+        self._cache["envs"] = envs
+        return envs
+
+    def _moment_ops(self) -> tuple[list, list]:
+        """Cached first- and second-moment site operators sum_r c_r^p A[i]_r."""
+        if "moments" in self._cache:
+            return self._cache["moments"]
+        m1, m2 = [], []
+        for a, g in zip(self._tensors, self.site_discretizers, strict=True):
+            c = g.bin_centers
+            m1.append(np.einsum("arb,r->ab", a, c))
+            m2.append(np.einsum("arb,r->ab", a, c**2))
+        self._cache["moments"] = (m1, m2)
+        return m1, m2
+
+    def _compute_norm(self) -> float:
+        """Total mass Z = sum over all configurations of the contraction."""
+        v = np.ones(self._tensors[0].shape[0], dtype=self.dtype)
+        for a in self._tensors:
+            v = v @ a.sum(axis=1)
+        return float(v.sum())
+
+    def normalize(self) -> None:
+        """Rescale the tensors so the total mass is exactly 1."""
+        z = self._compute_norm()
+        if z > 0 and np.isfinite(z):
+            factor = z ** (1.0 / self.num_assets)
+            self._tensors = [t / factor for t in self._tensors]
+            self.invalidate_cache()
+        else:
+            logger.warning("mps_normalize_skipped", mass=z)
+
+    # ------------------------------------------------------------- statistics
 
     def marginal(self, asset_idx: int) -> np.ndarray:
-        """
-        Compute marginal distribution for a single asset.
+        """Marginal distribution P(r_i) over the bins, shape (d,)."""
+        t, left, right, z = self._envs()
+        m = np.einsum("a,arb,b->r", left[asset_idx], self._tensors[asset_idx], right[asset_idx])
+        m = m / (z[asset_idx] if z[asset_idx] != 0 else _TINY)
+        if np.any(m < 0):
+            neg = float(-m[m < 0].sum())
+            if neg > 1e-6:
+                logger.debug("marginal_negative_mass_clipped", asset=asset_idx, mass=neg)
+            m = np.clip(m, 0.0, None)
+        s = m.sum()
+        return m / s if s > 0 else np.full(self.physical_dim, 1.0 / self.physical_dim)
 
-        Args:
-            asset_idx: Index of the asset
-
-        Returns:
-            Probability distribution of shape (physical_dim,)
-        """
-        # Build left environment: contract tensors 0 to asset_idx-1
-        # L[α, α'] represents the contraction of |ψ><ψ| from the left
-        chi_left = self.tensors[0].shape[0]  # Should be 1 for first tensor
-        left = np.eye(chi_left, dtype=self.dtype)
-
-        for i in range(asset_idx):
-            tensor = self.tensors[i]
-            # Transfer matrix: new_L[α_R, α'_R] = Σ_{α_L, α'_L, s} L[α_L, α'_L] * A[α_L, s, α_R] * A[α'_L, s, α'_R]
-            # Indices: L[a,b], A1[a,s,c], A2[b,s,d] -> contract a,b,s -> result [c,d]
-            left = np.einsum("ab, asc, bsd -> cd", left, tensor, tensor, optimize=True)
-
-        # Build right environment: contract tensors from num_assets-1 down to asset_idx+1
-        chi_right = self.tensors[-1].shape[2]  # Should be 1 for last tensor
-        right = np.eye(chi_right, dtype=self.dtype)
-
-        for i in range(self.num_assets - 1, asset_idx, -1):
-            tensor = self.tensors[i]
-            # Transfer matrix: new_R[α_L, α'_L] = Σ_{α_R, α'_R, s} A[α_L, s, α_R] * A[α'_L, s, α'_R] * R[α_R, α'_R]
-            # Indices: A1[a,s,c], A2[b,s,d], R[c,d] -> contract c,d,s -> result [a,b]
-            right = np.einsum("asc, bsd, cd -> ab", tensor, tensor, right, optimize=True)
-
-        # Compute marginal for each physical state
-        target_tensor = self.tensors[asset_idx]
-        marginal = np.zeros(self.physical_dim, dtype=self.dtype)
-
-        for d in range(self.physical_dim):
-            # Slice for physical state d: shape (chi_left, chi_right)
-            slice_d = target_tensor[:, d, :]
-            # Probability: Tr(L * |d><d| * R) = Σ_{α,α',β,β'} L[α,α'] * A[α,d,β] * A[α',d,β'] * R[β,β']
-            prob = np.einsum("ab, ac, bd, cd ->", left, slice_d, slice_d, right, optimize=True)
-            marginal[d] = np.abs(prob)
-
-        # Normalize
-        marginal = marginal / (marginal.sum() + 1e-10)
-        return marginal
+    def mean_vector(self) -> np.ndarray:
+        """E[r_i] for every asset, shape (N,)."""
+        if "mean" in self._cache:
+            return self._cache["mean"]
+        t, left, right, z = self._envs()
+        m1, _ = self._moment_ops()
+        mean = np.array(
+            [float(left[i] @ m1[i] @ right[i]) / (z[i] or _TINY) for i in range(self.num_assets)]
+        )
+        self._cache["mean"] = mean
+        return mean
 
     def expected_return(self, weights: np.ndarray) -> float:
-        """
-        Compute expected portfolio return.
-
-        Args:
-            weights: Portfolio weights of shape (num_assets,)
-
-        Returns:
-            Expected return
-        """
+        """Expected portfolio return w . E[r]."""
         weights = np.asarray(weights, dtype=self.dtype)
-
-        # Compute marginal returns
-        total = 0.0
-        for i in range(self.num_assets):
-            marginal = self.marginal(i)
-            asset_return = np.sum(marginal * self.discretizer.bin_centers)
-            total += weights[i] * asset_return
-
-        return float(total)
+        return float(weights @ self.mean_vector())
 
     def two_site_marginal(self, asset_i: int, asset_j: int) -> np.ndarray:
-        """
-        Compute two-site marginal distribution P(r_i, r_j).
-
-        Args:
-            asset_i: First asset index
-            asset_j: Second asset index (must be >= asset_i)
-
-        Returns:
-            Joint probability distribution of shape (physical_dim, physical_dim)
-        """
+        """Joint distribution P(r_i, r_j), shape (d, d)."""
         if asset_i > asset_j:
-            # Swap and transpose result
             return self.two_site_marginal(asset_j, asset_i).T
-
         if asset_i == asset_j:
-            # Diagonal case - just return marginal as diagonal
-            marginal = self.marginal(asset_i)
-            return np.diag(marginal)
+            return np.diag(self.marginal(asset_i))
 
-        # Build left environment up to asset_i
-        chi_left = self.tensors[0].shape[0]
-        left = np.eye(chi_left, dtype=self.dtype)
-        for k in range(asset_i):
-            tensor = self.tensors[k]
-            left = np.einsum("ab, asc, bsd -> cd", left, tensor, tensor, optimize=True)
-
-        # Build right environment from asset_j+1 to end
-        chi_right = self.tensors[-1].shape[2]
-        right = np.eye(chi_right, dtype=self.dtype)
-        for k in range(self.num_assets - 1, asset_j, -1):
-            tensor = self.tensors[k]
-            right = np.einsum("asc, bsd, cd -> ab", tensor, tensor, right, optimize=True)
-
-        # Contract intermediate tensors between i and j (exclusive)
-        # These tensors should be traced over all physical indices
-        middle = np.eye(self.tensors[asset_i].shape[2], dtype=self.dtype)
+        t, left, right, _ = self._envs()
+        mid = np.eye(self._tensors[asset_i].shape[2], dtype=self.dtype)
         for k in range(asset_i + 1, asset_j):
-            tensor = self.tensors[k]
-            middle = np.einsum("ab, asc, bsd -> cd", middle, tensor, tensor, optimize=True)
-
-        # Compute joint distribution for all pairs (d_i, d_j)
-        joint = np.zeros((self.physical_dim, self.physical_dim), dtype=self.dtype)
-        tensor_i = self.tensors[asset_i]
-        tensor_j = self.tensors[asset_j]
-
-        for d_i in range(self.physical_dim):
-            slice_i = tensor_i[:, d_i, :]  # (chi_left_i, chi_right_i)
-            for d_j in range(self.physical_dim):
-                slice_j = tensor_j[:, d_j, :]  # (chi_left_j, chi_right_j)
-                # P(d_i, d_j) = Tr(left * slice_i * middle * slice_j * right)
-                prob = np.einsum(
-                    "ab, ac, bd, ce, df, ef ->",
-                    left,
-                    slice_i,
-                    slice_i,
-                    middle,
-                    slice_j,
-                    slice_j,
-                    optimize=True,
-                )
-                # Simpler: contract sequentially
-                # Actually the above einsum is complex. Let's do it step by step.
-                pass
-
-        # Simpler approach: compute the full contraction for each (d_i, d_j)
-        for d_i in range(self.physical_dim):
-            slice_i = tensor_i[:, d_i, :]
-            # Left contribution after seeing d_i
-            left_i = np.einsum("ab, ac, bd -> cd", left, slice_i, slice_i, optimize=True)
-            # Apply middle transfer matrices
-            curr = np.einsum("ab, bc -> ac", left_i, middle, optimize=True)
-
-            for d_j in range(self.physical_dim):
-                slice_j = tensor_j[:, d_j, :]
-                # Right contribution for d_j
-                prob = np.einsum("ab, ac, bd, cd ->", curr, slice_j, slice_j, right, optimize=True)
-                joint[d_i, d_j] = np.abs(prob)
-
-        # Normalize
-        joint = joint / (joint.sum() + 1e-10)
-        return joint
+            mid = mid @ t[k]
+            mid = mid / (np.abs(mid).max() or 1.0)
+        joint = np.einsum(
+            "a,arb,bc,csd,d->rs",
+            left[asset_i],
+            self._tensors[asset_i],
+            mid,
+            self._tensors[asset_j],
+            right[asset_j],
+            optimize=True,
+        )
+        joint = np.clip(joint, 0.0, None)
+        s = joint.sum()
+        return joint / s if s > 0 else np.full_like(joint, 1.0 / joint.size)
 
     def covariance_matrix(self) -> np.ndarray:
         """
-        Compute and cache the covariance matrix of returns.
+        Covariance of returns under the MPS, shape (N, N).
 
-        Returns:
-            Covariance matrix of shape (num_assets, num_assets)
+        E[r_i r_j] is obtained by contracting the moment operator at sites i and
+        j and the transfer matrices in between, in O(N^2 chi^2) overall. The
+        result is symmetric; if truncation produced a slightly indefinite
+        matrix it is projected onto the PSD cone.
         """
-        # Check if we have a cached covariance matrix
-        if hasattr(self, "_cached_covariance") and self._cached_covariance is not None:
-            return self._cached_covariance
+        if "cov" in self._cache:
+            return self._cache["cov"]
+        n = self.num_assets
+        t, left, right, z = self._envs()
+        m1, m2 = self._moment_ops()
+        mean = self.mean_vector()
 
-        bin_centers = self.discretizer.bin_centers
+        second = np.zeros((n, n), dtype=self.dtype)
+        for i in range(n):
+            second[i, i] = float(left[i] @ m2[i] @ right[i]) / (z[i] or _TINY)
+            num = left[i] @ m1[i]
+            den = left[i] @ t[i]
+            for j in range(i + 1, n):
+                val = float(num @ m1[j] @ right[j]) / (float(den @ t[j] @ right[j]) or _TINY)
+                second[i, j] = second[j, i] = val
+                num = num @ t[j]
+                den = den @ t[j]
+                scale = np.abs(den).max() or 1.0
+                num = num / scale
+                den = den / scale
 
-        # Compute marginal means E[r_i]
-        means = np.zeros(self.num_assets, dtype=self.dtype)
-        for i in range(self.num_assets):
-            marginal = self.marginal(i)
-            means[i] = np.sum(marginal * bin_centers)
-
-        # Compute covariance matrix Cov[r_i, r_j] = E[r_i * r_j] - E[r_i] * E[r_j]
-        cov = np.zeros((self.num_assets, self.num_assets), dtype=self.dtype)
-
-        for i in range(self.num_assets):
-            for j in range(i, self.num_assets):
-                if i == j:
-                    # Variance: E[r_i^2] - E[r_i]^2
-                    marginal = self.marginal(i)
-                    E_r2 = np.sum(marginal * (bin_centers**2))
-                    cov[i, i] = E_r2 - means[i] ** 2
-                else:
-                    # Covariance: E[r_i * r_j] - E[r_i] * E[r_j]
-                    joint = self.two_site_marginal(i, j)
-                    E_rirj = np.sum(joint * np.outer(bin_centers, bin_centers))
-                    cov[i, j] = E_rirj - means[i] * means[j]
-                    cov[j, i] = cov[i, j]
-
-        # Cache the result
-        self._cached_covariance = cov
-        logger.debug("covariance_matrix_computed", num_assets=self.num_assets)
+        cov = second - np.outer(mean, mean)
+        cov = 0.5 * (cov + cov.T)
+        evals, evecs = np.linalg.eigh(cov)
+        if evals.min() < -1e-12 * max(abs(evals).max(), 1e-30):
+            logger.warning("covariance_not_psd_projected", min_eigenvalue=float(evals.min()))
+            cov = (evecs * np.clip(evals, 0.0, None)) @ evecs.T
+            cov = 0.5 * (cov + cov.T)
+        self._cache["cov"] = cov
         return cov
 
     def variance(self, weights: np.ndarray) -> float:
-        """
-        Compute portfolio variance using cached covariance matrix.
-
-        Computes Var(w^T r) = w^T Cov(r) w using cached covariance matrix.
-
-        Args:
-            weights: Portfolio weights
-
-        Returns:
-            Portfolio variance (guaranteed non-negative)
-        """
+        """Portfolio variance w^T Cov w (non-negative)."""
         weights = np.asarray(weights, dtype=self.dtype)
-
-        # Validate inputs
         if not np.all(np.isfinite(weights)):
             raise ValueError("Weights contain NaN or Inf values")
         if len(weights) != self.num_assets:
             raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
+        return max(float(weights @ self.covariance_matrix() @ weights), 0.0)
 
-        # Get cached covariance matrix (computed once, reused many times)
-        cov = self.covariance_matrix()
+    # --------------------------------------------------------- probabilities
 
-        # Portfolio variance: w^T Cov w
-        variance = float(weights @ cov @ weights)
+    def _discretize_rows(self, returns: np.ndarray) -> np.ndarray:
+        """Bin indices of shape (S, N) using each site's own grid."""
+        return np.stack(
+            [g.discretize(returns[:, i]) for i, g in enumerate(self.site_discretizers)], axis=1
+        )
 
-        # Ensure non-negative
-        if variance < 0:
-            logger.warning(
-                "Variance computation returned negative value, clamping to 0", raw_variance=variance
-            )
-            variance = 0.0
+    def _contract_configurations(self, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Unnormalised P for each row of bin indices, as (mantissa, log-scale)."""
+        s = indices.shape[0]
+        v = np.ones((s, self._tensors[0].shape[0]), dtype=self.dtype)
+        logscale = np.zeros(s, dtype=self.dtype)
+        for i, a in enumerate(self._tensors):
+            v = np.einsum("sa,asb->sb", v, a[:, indices[:, i], :])
+            sc = np.abs(v).max(axis=1)
+            sc[sc == 0] = 1.0
+            v = v / sc[:, None]
+            logscale += np.log(sc)
+        return v[:, 0], logscale
 
-        return variance
+    def get_probability(self, returns: np.ndarray) -> float:
+        """Probability of one return configuration (clipped at 0 if truncated)."""
+        returns = np.asarray(returns, dtype=self.dtype).reshape(1, -1)
+        idx = self._discretize_rows(returns)
+        mant, logscale = self._contract_configurations(idx)
+        z = self._cache.get("Z")
+        if z is None:
+            z = self._compute_norm()
+            self._cache["Z"] = z
+        p = float(mant[0] * np.exp(logscale[0])) / (z or _TINY)
+        return max(p, 0.0)
 
-    def cvar(self, weights: np.ndarray, confidence: float = 0.95) -> float:
+    def negative_log_likelihood(self, returns: np.ndarray) -> float:
+        """Mean -log P over the rows of ``returns`` (binned)."""
+        returns = np.asarray(returns, dtype=self.dtype)
+        if returns.ndim == 1:
+            returns = returns.reshape(-1, 1)
+        idx = self._discretize_rows(returns)
+        mant, logscale = self._contract_configurations(idx)
+        z = self._compute_norm()
+        logp = np.log(np.clip(mant, 1e-300, None)) + logscale - np.log(z if z > 0 else _TINY)
+        return float(-np.mean(logp))
+
+    def sample(self, num_samples: int = 1, rng: np.random.Generator | None = None) -> np.ndarray:
         """
-        Compute portfolio Conditional Value at Risk.
+        Ancestral sampling, vectorised over samples: O(N (chi^2 + d chi) M).
 
-        Args:
-            weights: Portfolio weights
-            confidence: Confidence level (must be between 0.5 and 0.999)
-
-        Returns:
-            CVaR (expected loss in tail, positive value indicates loss)
+        Returns bin centres, shape (num_samples, num_assets).
         """
-        # Validate confidence level
+        t, left, right, _ = self._envs()
+        d = self.physical_dim
+        m = int(num_samples)
+        v = np.ones((m, self._tensors[0].shape[0]), dtype=self.dtype)
+        out = np.zeros((m, self.num_assets), dtype=self.dtype)
+
+        for i, a in enumerate(self._tensors):
+            probs = np.einsum("ma,arb,b->mr", v, a, right[i], optimize=True)
+            probs = np.clip(probs, 0.0, None)
+            tot = probs.sum(axis=1, keepdims=True)
+            bad = tot[:, 0] <= 0
+            if bad.any():
+                probs[bad] = 1.0 / d
+                tot[bad] = 1.0
+            probs = probs / tot
+            u = rng.random(m) if rng is not None else np.random.random(m)
+            cdf = np.cumsum(probs, axis=1)
+            k = np.minimum((cdf < u[:, None]).sum(axis=1), d - 1)
+            out[:, i] = self.site_discretizers[i].bin_centers[k]
+            v = np.einsum("ma,amb->mb", v, a[:, k, :])
+            sc = np.abs(v).max(axis=1, keepdims=True)
+            sc[sc == 0] = 1.0
+            v = v / sc
+        return out
+
+    def cvar(
+        self, weights: np.ndarray, confidence: float = 0.95, num_samples: int = 10000
+    ) -> float:
+        """Conditional Value at Risk of the portfolio (positive = loss), by sampling."""
         if not 0.5 <= confidence <= 0.999:
             raise ValueError(f"Confidence must be between 0.5 and 0.999, got {confidence}")
-
         weights = np.asarray(weights, dtype=self.dtype)
-
-        # Validate inputs
         if not np.all(np.isfinite(weights)):
             raise ValueError("Weights contain NaN or Inf values")
         if len(weights) != self.num_assets:
             raise ValueError(f"Expected {self.num_assets} weights, got {len(weights)}")
 
-        # Sample portfolio returns
-        num_samples = 10000
         samples = self.sample(num_samples)
-
-        # Validate samples
-        if not np.all(np.isfinite(samples)):
-            logger.warning("MPS sampling produced NaN/Inf values for CVaR")
-            # Return a conservative estimate based on worst-case
-            return 0.05  # 5% loss as fallback
-
-        portfolio_returns = samples @ weights
-
-        # Sort returns for tail computation
-        sorted_returns = np.sort(portfolio_returns)
-
-        # Compute number of samples in the tail
-        percentile = 1 - confidence
-        tail_count = max(1, int(np.ceil(percentile * num_samples)))
-
-        # Get tail returns (worst returns)
-        tail_returns = sorted_returns[:tail_count]
-
-        # CVaR is negative of expected tail return
-        # (positive CVaR means expected loss)
-        cvar_value = -float(np.mean(tail_returns))
-
-        # Validate result
+        portfolio_returns = np.sort(samples @ weights)
+        tail_count = max(1, int(np.ceil((1 - confidence) * num_samples)))
+        cvar_value = -float(np.mean(portfolio_returns[:tail_count]))
         if not np.isfinite(cvar_value):
             logger.warning("CVaR computation returned non-finite value")
-            return 0.05  # Conservative fallback
-
+            return 0.05
         return cvar_value
+
+    # --------------------------------------------------------- canonical forms
+
+    def left_canonicalize(self, to_site: int | None = None) -> None:
+        """Make tensors 0..to_site-1 left-isometric (QR sweep)."""
+        if to_site is None:
+            to_site = self.num_assets - 1
+        for i in range(to_site):
+            chi_left, d, chi_right = self._tensors[i].shape
+            q, r = np.linalg.qr(self._tensors[i].reshape(chi_left * d, chi_right))
+            self._tensors[i] = q.reshape(chi_left, d, q.shape[1])
+            self._tensors[i + 1] = np.einsum("ij,jkl->ikl", r, self._tensors[i + 1])
+        self._canonical_center = to_site
+        self.invalidate_cache()
+
+    def right_canonicalize(self, to_site: int | None = None) -> None:
+        """Make tensors to_site+1..N-1 right-isometric (RQ sweep)."""
+        if to_site is None:
+            to_site = 0
+        for i in range(self.num_assets - 1, to_site, -1):
+            chi_left, d, chi_right = self._tensors[i].shape
+            q, r = np.linalg.qr(self._tensors[i].reshape(chi_left, d * chi_right).T)
+            q, r = q.T, r.T
+            self._tensors[i] = q.reshape(q.shape[0], d, chi_right)
+            self._tensors[i - 1] = np.einsum("ijk,kl->ijl", self._tensors[i - 1], r)
+        self._canonical_center = to_site
+        self.invalidate_cache()
+
+    def truncate(self, new_bond_dim: int) -> float:
+        """
+        Truncate every bond to ``new_bond_dim`` by SVD in mixed-canonical form.
+
+        Returns the sum of discarded squared singular values, which is the exact
+        Frobenius-norm error because the sweep keeps the rest of the chain
+        isometric.
+        """
+        if new_bond_dim >= max(self.get_bond_dimensions(), default=0):
+            return 0.0
+        self.right_canonicalize(to_site=0)
+        total_error = 0.0
+        for i in range(self.num_assets - 1):
+            chi_left, d, chi_right = self._tensors[i].shape
+            if chi_right <= new_bond_dim:
+                # move the centre one site to the right without truncating
+                q, r = np.linalg.qr(self._tensors[i].reshape(chi_left * d, chi_right))
+                self._tensors[i] = q.reshape(chi_left, d, q.shape[1])
+                self._tensors[i + 1] = np.einsum("ij,jkl->ikl", r, self._tensors[i + 1])
+                continue
+            u, s, vh = svd(self._tensors[i].reshape(chi_left * d, chi_right), full_matrices=False)
+            k = min(new_bond_dim, len(s))
+            total_error += float(np.sum(s[k:] ** 2))
+            self._tensors[i] = u[:, :k].reshape(chi_left, d, k)
+            self._tensors[i + 1] = np.einsum(
+                "ij,jkl->ikl", s[:k, None] * vh[:k], self._tensors[i + 1]
+            )
+        self._canonical_center = self.num_assets - 1
+        self.bond_dim = new_bond_dim
+        self.invalidate_cache()
+        return total_error

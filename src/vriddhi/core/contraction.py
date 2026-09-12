@@ -89,7 +89,7 @@ def compute_expectation_value(
         #   transfer[a,b,c] * mps[a,d,a'] * mpo[b,d,d',b'] * conj(mps[c,d',c'])
 
         new_transfer = np.einsum(
-            "abc,adk,bdel,cek->lfl",
+            "abc,adx,bdey,cez->xyz",
             transfer,
             mps,
             mpo,

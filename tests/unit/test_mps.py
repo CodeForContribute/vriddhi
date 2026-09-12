@@ -192,10 +192,8 @@ class TestMPSFitting:
         assert isinstance(error, float)
         assert mps._compute_norm() > 0
 
-    def test_fit_dmrg(self):
-        """Test MPS fitting using DMRG method."""
-        # Use minimal parameters to avoid timeout in CI
-        # DMRG has O(n²) numerical gradient computation
+    def test_fit_dmrg_removed(self):
+        """The ill-posed DMRG fit was removed and must fail loudly."""
         np.random.seed(42)
         small_returns = np.random.randn(50, 3) * 0.02  # Fewer samples and assets
 
@@ -205,8 +203,8 @@ class TestMPSFitting:
             bond_dim=4,  # Reduced from 16
         )
 
-        error = mps.fit(small_returns, method="dmrg", max_sweeps=1)
-        assert isinstance(error, float)
+        with pytest.raises(NotImplementedError):
+            mps.fit(small_returns, method="dmrg")
 
 
 class TestMPSStatistics:
@@ -224,7 +222,7 @@ class TestMPSStatistics:
             physical_dim=12,  # Reduced from 25 for CI
             bond_dim=6,  # Reduced from 12 for CI
         )
-        mps.fit(returns, method="svd")
+        mps.fit(returns)
         return mps
 
     def test_expected_return(self, fitted_mps):
@@ -275,7 +273,7 @@ class TestMPSSampling:
             physical_dim=20,
             bond_dim=10,
         )
-        mps.fit(returns, method="svd")
+        mps.fit(returns)
         return mps
 
     def test_sample_shape(self, fitted_mps):
@@ -379,7 +377,7 @@ class TestMPSGetProbability:
             physical_dim=20,
             bond_dim=10,
         )
-        mps.fit(returns, method="svd")
+        mps.fit(returns)
         return mps
 
     def test_get_probability(self, fitted_mps):
@@ -389,3 +387,129 @@ class TestMPSGetProbability:
 
         assert isinstance(prob, float)
         assert prob >= 0  # Probability must be non-negative
+
+
+class TestMPSCorrectness:
+    """The MPS must reproduce the statistics of the distribution it encodes."""
+
+    @staticmethod
+    def _two_factor_returns(n_assets=8, n_samples=400, seed=0):
+        rng = np.random.default_rng(seed)
+        loadings = rng.normal(0, 0.01, (n_assets, 2))
+        idio = rng.uniform(0.004, 0.01, n_assets)
+        factors = rng.normal(0, 1, (n_samples, 2))
+        return factors @ loadings.T + rng.normal(0, 1, (n_samples, n_assets)) * idio + 0.0005
+
+    def test_factor_fit_matches_model_covariance(self):
+        returns = self._two_factor_returns()
+        mps = MatrixProductState(num_assets=8, physical_dim=40, bond_dim=9)
+        mps.fit(returns)  # 3 nodes x 2 factors = 9 components
+        assert mps.fit_info["num_factors"] == 2
+        cov = mps.covariance_matrix()
+        target = mps.fit_info["model_covariance"]
+        assert np.linalg.norm(cov - target) / np.linalg.norm(target) < 0.03
+        assert np.allclose(np.diag(cov), np.diag(target), rtol=0.05)
+        assert np.allclose(mps.mean_vector(), returns.mean(axis=0), atol=2e-4)
+
+    def test_factor_fit_matches_sample_covariance_when_full_rank(self):
+        returns = self._two_factor_returns(n_assets=4)
+        mps = MatrixProductState(num_assets=4, physical_dim=40, bond_dim=81)
+        mps.fit(returns, num_factors=4)  # K = N: model covariance == sample covariance
+        cov = mps.covariance_matrix()
+        sample = np.cov(returns, rowvar=False)
+        assert np.linalg.norm(cov - sample) / np.linalg.norm(sample) < 0.03
+
+    def test_covariance_is_psd_symmetric_and_order_invariant(self):
+        returns = self._two_factor_returns()
+        mps = MatrixProductState(num_assets=8, physical_dim=30, bond_dim=9)
+        mps.fit(returns)
+        cov = mps.covariance_matrix()
+        assert np.allclose(cov, cov.T)
+        assert np.linalg.eigvalsh(cov).min() >= -1e-15
+        perm = np.random.default_rng(1).permutation(8)
+        mps_p = MatrixProductState(num_assets=8, physical_dim=30, bond_dim=9)
+        mps_p.fit(returns[:, perm])
+        inv = np.argsort(perm)
+        assert np.allclose(mps_p.covariance_matrix()[np.ix_(inv, inv)], cov, atol=1e-10)
+
+    def test_probability_semantics_are_consistent(self):
+        """get_probability, marginal and two_site_marginal agree with brute force."""
+        import itertools
+
+        rng = np.random.default_rng(3)
+        returns = rng.normal(0, 0.03, (300, 3))
+        mps = MatrixProductState(num_assets=3, physical_dim=6, bond_dim=9)
+        mps.fit(returns)
+        c0, c1, c2 = (g.bin_centers for g in mps.site_discretizers)
+        full = np.array(
+            [
+                mps.get_probability(np.array([c0[i], c1[j], c2[k]]))
+                for i, j, k in itertools.product(range(6), repeat=3)
+            ]
+        ).reshape(6, 6, 6)
+        assert np.isclose(full.sum(), 1.0, atol=1e-9)
+        assert np.allclose(full.sum(axis=(1, 2)), mps.marginal(0), atol=1e-9)
+        assert np.allclose(full.sum(axis=1), mps.two_site_marginal(0, 2), atol=1e-9)
+        assert np.allclose(full.sum(axis=0), mps.two_site_marginal(1, 2), atol=1e-9)
+
+    def test_svd_fit_is_exact_when_bond_dim_covers_samples(self):
+        rng = np.random.default_rng(4)
+        returns = rng.normal(0, 0.02, (40, 4))
+        mps = MatrixProductState(num_assets=4, physical_dim=20, bond_dim=40)
+        mps.fit(returns, method="svd")
+        assert mps.fit_info["exact"]
+        binned = mps.discretizer.bin_centers[
+            np.stack([mps.discretizer.discretize(returns[:, i]) for i in range(4)], axis=1)
+        ]
+        assert np.allclose(
+            mps.covariance_matrix(), np.cov(binned, rowvar=False, ddof=0), atol=1e-12
+        )
+        assert np.allclose(mps.mean_vector(), binned.mean(axis=0), atol=1e-12)
+
+    def test_sampling_reproduces_moments(self):
+        returns = self._two_factor_returns(n_assets=5)
+        mps = MatrixProductState(num_assets=5, physical_dim=40, bond_dim=9)
+        mps.fit(returns)
+        samples = mps.sample(40000, rng=np.random.default_rng(5))
+        cov = mps.covariance_matrix()
+        assert np.allclose(np.cov(samples, rowvar=False), cov, atol=0.05 * np.abs(cov).max())
+        assert np.allclose(samples.mean(axis=0), mps.mean_vector(), atol=3e-4)
+
+    def test_low_vol_asset_is_resolved(self):
+        """A debt-fund-like asset must not inherit the equity bin width."""
+        rng = np.random.default_rng(7)
+        returns = rng.normal(0.0005, 0.015, (500, 5))
+        returns[:, 2] = rng.normal(0.0002, 0.0005, 500)
+        mps = MatrixProductState(num_assets=5, physical_dim=20, bond_dim=16)
+        mps.fit(returns)
+        cov = mps.covariance_matrix()
+        sample = np.cov(returns, rowvar=False)
+        assert np.isclose(cov[2, 2], sample[2, 2], rtol=0.05)
+        assert np.allclose(np.diag(cov), np.diag(sample), rtol=0.05)
+
+    def test_truncate_reports_exact_frobenius_error(self):
+        rng = np.random.default_rng(6)
+        returns = rng.normal(0, 0.02, (30, 4))
+        mps = MatrixProductState(num_assets=4, physical_dim=10, bond_dim=30)
+        mps.fit(returns, method="svd")
+        before = mps.copy()
+        err = mps.truncate(3)
+        import itertools
+
+        c = mps.discretizer.bin_centers
+
+        def full(m):
+            return np.array(
+                [
+                    m.get_probability(np.array([c[a], c[b], c[d], c[e]])) * m._compute_norm()
+                    for a, b, d, e in itertools.product(range(10), repeat=4)
+                ]
+            )
+
+        # get_probability clips negatives; compare raw contractions instead
+        def raw(m):
+            idx = np.array(list(itertools.product(range(10), repeat=4)))
+            mant, ls = m._contract_configurations(idx)
+            return mant * np.exp(ls)
+
+        assert np.isclose(np.sum((raw(before) - raw(mps)) ** 2), err, rtol=1e-6, atol=1e-12)
