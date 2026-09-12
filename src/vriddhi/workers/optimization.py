@@ -199,7 +199,7 @@ def run_optimization(
                         total_value=total_value,
                     )
                 elif method == "risk_parity":
-                    result = _run_risk_parity_optimization(returns, symbols)
+                    result = _run_risk_parity_optimization(returns, symbols, constraints_obj)
                 elif method == "min_variance":
                     result = _run_min_variance_optimization(returns, symbols, constraints_obj)
                 else:
@@ -992,6 +992,41 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
     return returns_subset.values
 
 
+TRADING_DAYS = 252
+
+# SLSQP stops when the objective improves by less than ftol. On a daily
+# covariance the objective is around 1e-8, i.e. already "converged" at the
+# starting point, so the solvers below annualise first and ask for a tighter
+# tolerance. Without this they returned their starting guess - equal weight -
+# whatever the data said.
+_SLSQP_OPTIONS = {"ftol": 1e-12, "maxiter": 1000}
+
+
+def _weight_bounds(constraints: dict, n_assets: int) -> tuple[float, float]:
+    """
+    Per-asset weight bounds, relaxed to something a portfolio can satisfy.
+
+    A cap below 1/n leaves no set of weights that sums to 1, and a floor above
+    1/n is equally impossible.
+    """
+    min_weight = float(constraints.get("min_weight", 0.0) or 0.0)
+    max_weight = float(constraints.get("max_weight", 1.0) or 1.0)
+    equal_weight = 1.0 / max(n_assets, 1)
+
+    if max_weight < equal_weight:
+        logger.warning(
+            "max_weight_relaxed_for_feasibility", requested=max_weight, relaxed_to=equal_weight
+        )
+        max_weight = equal_weight
+    if min_weight > equal_weight:
+        logger.warning(
+            "min_weight_relaxed_for_feasibility", requested=min_weight, relaxed_to=equal_weight
+        )
+        min_weight = equal_weight
+
+    return min_weight, min(max_weight, 1.0)
+
+
 def _build_constraints(constraints: dict, n_assets: int):
     """Build optimization constraints."""
     max_weight = constraints.get("max_weight", 0.10)
@@ -1184,36 +1219,63 @@ def _run_mean_variance_optimization(
     return {"weights": result.x}
 
 
-def _run_risk_parity_optimization(returns: np.ndarray, symbols: list[str]):
-    """Run risk parity optimization."""
+def _run_risk_parity_optimization(returns: np.ndarray, symbols: list[str], constraints: dict):
+    """
+    Equal risk contribution: every holding contributes the same share of
+    portfolio risk, which tilts away from the volatile names.
+
+    Honours the caller's weight bounds. It used to hardcode (0.01, 0.25) and
+    ignore the constraints it was handed.
+    """
     from scipy.optimize import minimize
 
     n_assets = len(symbols)
-    cov_matrix = np.cov(returns.T)
-
-    def risk_contribution(weights):
-        port_var = np.dot(weights, np.dot(cov_matrix, weights))
-        marginal_contrib = np.dot(cov_matrix, weights)
-        risk_contrib = weights * marginal_contrib / np.sqrt(port_var)
-        return risk_contrib
+    cov_matrix = np.cov(returns.T) * TRADING_DAYS
+    min_weight, max_weight = _weight_bounds(constraints, n_assets)
 
     def objective(weights):
-        rc = risk_contribution(weights)
-        target_rc = np.sqrt(np.dot(weights, np.dot(cov_matrix, weights))) / n_assets
-        return np.sum((rc - target_rc) ** 2)
-
-    cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1}]
-    bounds = [(0.01, 0.25)] * n_assets
+        port_var = float(weights @ cov_matrix @ weights)
+        if port_var <= 0:
+            return 0.0
+        # Each asset's share of total risk; these sum to 1, so the objective is
+        # dimensionless and the solver's tolerance means the same thing for any
+        # portfolio size or volatility.
+        share = weights * (cov_matrix @ weights) / port_var
+        return float(np.sum((share - 1.0 / n_assets) ** 2))
 
     result = minimize(
         objective,
         x0=np.ones(n_assets) / n_assets,
         method="SLSQP",
-        bounds=bounds,
-        constraints=cons,
+        bounds=[(min_weight, max_weight)] * n_assets,
+        constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1}],
+        options=_SLSQP_OPTIONS,
     )
 
-    return {"weights": result.x}
+    weights = _solver_weights(result, n_assets, method="risk_parity")
+    return {"weights": weights}
+
+
+def _solver_weights(result, n_assets: int, *, method: str) -> np.ndarray:
+    """
+    Take the solver's answer, or fall back to equal weight if it failed.
+
+    Returning the starting guess silently is what made every method look
+    identical, so a fallback is logged rather than hidden.
+    """
+    if not result.success:
+        logger.warning(
+            "optimizer_did_not_converge",
+            method=method,
+            message=str(getattr(result, "message", "")),
+            iterations=int(getattr(result, "nit", 0)),
+        )
+        if result.x is None or not np.all(np.isfinite(result.x)):
+            return np.ones(n_assets) / n_assets
+
+    weights = np.clip(np.asarray(result.x, dtype=float), 0.0, 1.0)
+    total = weights.sum()
+    return weights / total if total > 0 else np.ones(n_assets) / n_assets
 
 
 def _run_min_variance_optimization(
@@ -1225,23 +1287,26 @@ def _run_min_variance_optimization(
     from scipy.optimize import minimize
 
     n_assets = len(symbols)
-    cov_matrix = np.cov(returns.T)
+    # Annualised so the objective is O(0.01) rather than O(1e-4): on the daily
+    # covariance SLSQP's default tolerance was larger than any improvement it
+    # could make, so it returned equal weight every time.
+    cov_matrix = np.cov(returns.T) * TRADING_DAYS
+    min_weight, max_weight = _weight_bounds(constraints, n_assets)
 
     def objective(weights):
-        return np.dot(weights, np.dot(cov_matrix, weights))
-
-    cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1}]
-    bounds = [(constraints["min_weight"], constraints["max_weight"])] * n_assets
+        return float(weights @ cov_matrix @ weights)
 
     result = minimize(
         objective,
         x0=np.ones(n_assets) / n_assets,
         method="SLSQP",
-        bounds=bounds,
-        constraints=cons,
+        bounds=[(min_weight, max_weight)] * n_assets,
+        constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1}],
+        options=_SLSQP_OPTIONS,
     )
 
-    return {"weights": result.x}
+    weights = _solver_weights(result, n_assets, method="min_variance")
+    return {"weights": weights}
 
 
 def _calculate_metrics(
