@@ -423,9 +423,16 @@ class BrokerSettings(BaseSettings):
         extra="ignore",
     )
 
-    # Zerodha Kite Connect (DISABLED)
-    # zerodha_api_key: str = ""
-    # zerodha_api_secret: str = ""
+    # Zerodha Kite Connect. These are app-level credentials from your Kite
+    # Connect app; each user then authorises through it and receives their own
+    # access token, which Kite expires every morning.
+    zerodha_api_key: str = ""
+    zerodha_api_secret: SecretStr = SecretStr("")
+
+    @property
+    def zerodha_configured(self) -> bool:
+        """True when the Kite Connect app credentials are present."""
+        return bool(self.zerodha_api_key and self.zerodha_api_secret.get_secret_value())
 
     # Upstox (DISABLED)
     # upstox_client_id: str = ""

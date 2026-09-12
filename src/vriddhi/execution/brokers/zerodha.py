@@ -24,6 +24,7 @@ from vriddhi.execution.brokers.base import (
     Exchange,
     Holding,
     MarketQuote,
+    MutualFundHolding,
     Order,
     OrderResponse,
     OrderSide,
@@ -238,6 +239,45 @@ class ZerodhaAdapter(BrokerAdapter):
                     current_value=Decimal(str(item["last_price"] * item["quantity"])),
                     collateral_quantity=item.get("collateral_quantity", 0),
                     t1_quantity=item.get("t1_quantity", 0),
+                )
+            )
+
+        return holdings
+
+    async def get_mutual_fund_holdings(self) -> list[MutualFundHolding]:
+        """
+        Get mutual fund units held through Coin.
+
+        Kite returns the scheme ISIN in `tradingsymbol` for mutual funds, and
+        quantities are fractional.
+        """
+        data = await self._request("GET", "/mf/holdings")
+
+        holdings = []
+        for item in data:
+            quantity = Decimal(str(item.get("quantity", 0)))
+            if quantity <= 0:
+                continue  # fully redeemed folios stay in the response
+
+            last_price_date = None
+            if item.get("last_price_date"):
+                try:
+                    last_price_date = datetime.strptime(
+                        item["last_price_date"], "%Y-%m-%d"
+                    ).date()
+                except ValueError:
+                    last_price_date = None
+
+            holdings.append(
+                MutualFundHolding(
+                    isin=item.get("tradingsymbol", ""),
+                    scheme_name=item.get("fund", ""),
+                    quantity=quantity,
+                    average_price=Decimal(str(item.get("average_price", 0))),
+                    last_price=Decimal(str(item.get("last_price", 0))),
+                    pnl=Decimal(str(item.get("pnl", 0))),
+                    folio=item.get("folio"),
+                    last_price_date=last_price_date,
                 )
             )
 

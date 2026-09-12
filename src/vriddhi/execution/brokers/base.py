@@ -14,7 +14,7 @@ Supported Operations:
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 
@@ -151,6 +151,48 @@ class Holding:
             "current_value": str(self.current_value),
             "collateral_quantity": self.collateral_quantity,
             "t1_quantity": self.t1_quantity,
+        }
+
+
+@dataclass
+class MutualFundHolding:
+    """
+    Units of a mutual fund scheme held with the broker.
+
+    Kept separate from Holding because mutual funds are held in fractional
+    units, identified by ISIN rather than a trading symbol, and priced off NAV
+    rather than an exchange quote.
+    """
+
+    isin: str
+    scheme_name: str
+    quantity: Decimal
+    average_price: Decimal
+    last_price: Decimal  # latest NAV
+    pnl: Decimal
+    folio: str | None = None
+    last_price_date: date | None = None
+
+    @property
+    def invested_value(self) -> Decimal:
+        return self.quantity * self.average_price
+
+    @property
+    def current_value(self) -> Decimal:
+        return self.quantity * self.last_price
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for serialization."""
+        return {
+            "isin": self.isin,
+            "scheme_name": self.scheme_name,
+            "quantity": str(self.quantity),
+            "average_price": str(self.average_price),
+            "last_price": str(self.last_price),
+            "pnl": str(self.pnl),
+            "folio": self.folio,
+            "invested_value": str(self.invested_value),
+            "current_value": str(self.current_value),
         }
 
 
@@ -489,6 +531,18 @@ class BrokerAdapter(ABC):
             List of holdings
         """
         pass
+
+    async def get_mutual_fund_holdings(self) -> list[MutualFundHolding]:
+        """
+        Get mutual fund units held through the broker.
+
+        Not abstract: brokers without a mutual fund desk simply have none, and
+        the default keeps existing adapters working.
+
+        Returns:
+            List of mutual fund holdings, empty when unsupported
+        """
+        return []
 
     @abstractmethod
     async def get_positions(self) -> list[Position]:

@@ -4,12 +4,12 @@ Broker Integration Routes.
 Handles broker OAuth connections, holdings sync, and order execution.
 """
 
-import secrets
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 import structlog
-from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,14 +29,46 @@ from vriddhi.api.schemas.auth import (
 from vriddhi.config import get_settings
 from vriddhi.data.models import BrokerConnection, Holding, Portfolio
 from vriddhi.execution.brokers.base import Exchange, Order, OrderSide, OrderType
-
-# Zerodha and Upstox are disabled - only Groww is active
-# from vriddhi.execution.brokers.zerodha import ZerodhaAdapter
-# from vriddhi.execution.brokers.upstox import UpstoxAdapter
 from vriddhi.execution.brokers.groww import GrowwAdapter
+
+# Upstox is not wired up: its adapter builds instrument keys in a format the
+# API rejects, so connecting it would only fail slowly.
+from vriddhi.execution.brokers.zerodha import ZerodhaAdapter
+from vriddhi.services.broker_sync import sync_broker_portfolio
+from vriddhi.utils.encryption import encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/brokers", tags=["brokers"])
+
+# Kite access tokens are valid until 6 AM IST the next morning and cannot be
+# refreshed, so every connection needs the user to sign in again each day.
+IST = timezone(timedelta(hours=5, minutes=30))
+
+SUPPORTED_BROKERS = ["zerodha", "groww"]
+
+
+def _kite_token_expiry() -> datetime:
+    """The next 6 AM IST, in UTC."""
+    now = datetime.now(IST)
+    expiry = now.replace(hour=6, minute=0, second=0, microsecond=0)
+    if now >= expiry:
+        expiry += timedelta(days=1)
+    return expiry.astimezone(UTC)
+
+
+def _zerodha_adapter() -> ZerodhaAdapter:
+    """Build a Zerodha adapter from the server's Kite Connect app credentials."""
+    settings = get_settings()
+    if not settings.brokers.zerodha_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Zerodha is not configured on this server. Set BROKER_ZERODHA_API_KEY "
+            "and BROKER_ZERODHA_API_SECRET from your Kite Connect app.",
+        )
+    return ZerodhaAdapter(
+        api_key=settings.brokers.zerodha_api_key,
+        api_secret=settings.brokers.zerodha_api_secret.get_secret_value(),
+    )
 
 
 @router.get("/", response_model=list[BrokerConnectionResponse])
@@ -56,14 +88,10 @@ async def list_broker_connections(
     )
     connections = result.scalars().all()
 
-    # Build response with all supported brokers (only Groww for now)
-    supported_brokers = ["groww"]
-    connection_map = {
-        c.broker: c for c in connections
-    }  # Note: model uses 'broker' not 'broker_type'
+    connection_map = {c.broker: c for c in connections}
 
     responses = []
-    for broker in supported_brokers:
+    for broker in SUPPORTED_BROKERS:
         if broker in connection_map:
             conn = connection_map[broker]
             responses.append(
@@ -183,70 +211,53 @@ async def initiate_broker_connection(
     Returns the authorization URL to redirect the user to.
     For Groww, use POST /brokers/groww/connect instead (API-based).
     """
-    get_settings()
-
-    # Generate state token for CSRF protection
-    state = secrets.token_urlsafe(32)
-
-    # Only Groww is supported currently (via API, not OAuth)
-    # Zerodha and Upstox are disabled
-    if request.broker_type == "zerodha":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Zerodha integration is currently disabled",
-        )
-    elif request.broker_type == "upstox":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Upstox integration is currently disabled",
-        )
-    elif request.broker_type == "groww":
+    if request.broker_type == "groww":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Groww uses API integration. Use POST /brokers/groww/connect instead.",
         )
-    else:
+    if request.broker_type != "zerodha":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported broker: {request.broker_type}",
+            detail=f"{request.broker_type} is not supported yet. Connect Zerodha, or "
+            "import your holdings from a CSV file.",
         )
 
-    # Get login URL (unreachable for now, but kept for future OAuth brokers)
-    auth_url = ""  # await adapter.get_login_url(request.redirect_uri)
+    adapter = _zerodha_adapter()
+    # Kite Connect takes no state parameter: the redirect URL is registered in
+    # the Kite app itself and the login returns a one-time request_token.
+    auth_url = await adapter.get_login_url(request.redirect_uri)
 
-    # Store state in database for verification
     existing = await db.execute(
         select(BrokerConnection).where(
             BrokerConnection.user_id == current_user.id,
-            BrokerConnection.broker_type == request.broker_type,
+            BrokerConnection.broker == request.broker_type,
         )
     )
     connection = existing.scalar_one_or_none()
 
-    if connection:
-        connection.oauth_state = state
-        connection.updated_at = datetime.now()
-    else:
+    if connection is None:
         connection = BrokerConnection(
+            id=uuid4(),
             user_id=current_user.id,
-            broker_type=request.broker_type,
-            oauth_state=state,
+            broker=request.broker_type,
+            access_token_encrypted="",
             is_active=False,
         )
         db.add(connection)
+    else:
+        # Stays inactive until the callback returns a working token.
+        connection.is_active = False
 
     await db.commit()
 
-    # Add state to auth URL
-    auth_url = f"{auth_url}&state={state}" if "?" in auth_url else f"{auth_url}?state={state}"
-
     logger.info(
         "broker_connection_initiated",
-        user_id=current_user.id,
+        user_id=str(current_user.id),
         broker=request.broker_type,
     )
 
-    return BrokerConnectResponse(auth_url=auth_url, state=state)
+    return BrokerConnectResponse(auth_url=auth_url, state="")
 
 
 @router.post("/callback", response_model=BrokerConnectionResponse)
@@ -260,29 +271,61 @@ async def handle_broker_callback(
 
     Exchanges auth code for access token and stores credentials.
     """
-    get_settings()
+    if request.broker_type != "zerodha":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"There is no OAuth callback for {request.broker_type}.",
+        )
 
-    # Verify state
     result = await db.execute(
         select(BrokerConnection).where(
             BrokerConnection.user_id == current_user.id,
-            BrokerConnection.broker_type == request.broker_type,
-            BrokerConnection.oauth_state == request.state,
+            BrokerConnection.broker == request.broker_type,
         )
     )
     connection = result.scalar_one_or_none()
 
-    if not connection:
+    if connection is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid state token",
+            detail="Start the connection with POST /brokers/connect first.",
         )
 
-    # Only Groww is supported currently (via API, not OAuth)
-    # Zerodha and Upstox OAuth callbacks are disabled
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="OAuth callbacks are disabled. Only Groww API integration is supported.",
+    adapter = _zerodha_adapter()
+    try:
+        # Kite calls this a request_token; it is single use.
+        token = await adapter.authenticate(request.auth_code, request.redirect_uri)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Zerodha rejected the login: {e}",
+        )
+
+    encryption_key = get_settings().security.encryption_key.get_secret_value()
+    connection.access_token_encrypted = encrypt_value(token.access_token, encryption_key)
+    connection.refresh_token_encrypted = None  # Kite issues no refresh token
+    connection.broker_user_id = token.user_id
+    connection.token_expires_at = _kite_token_expiry()
+    connection.is_active = True
+
+    await db.commit()
+    await db.refresh(connection)
+
+    logger.info(
+        "broker_connected",
+        user_id=str(current_user.id),
+        broker=request.broker_type,
+        broker_user_id=token.user_id,
+        expires_at=connection.token_expires_at.isoformat(),
+    )
+
+    return BrokerConnectionResponse(
+        broker_type=request.broker_type,
+        is_connected=True,
+        broker_user_id=token.user_id,
+        broker_user_name=token.user_name,
+        connected_at=connection.updated_at,
+        expires_at=connection.token_expires_at,
     )
 
 
@@ -297,7 +340,9 @@ async def connect_broker_by_type(
 
     Alternative endpoint that takes broker type from path instead of body.
     """
-    request = BrokerConnectRequest(broker_type=broker_type)
+    # Kite ignores redirect_uri (it is registered in the Kite app), but the
+    # schema requires the field.
+    request = BrokerConnectRequest(broker_type=broker_type, redirect_uri="")
     return await initiate_broker_connection(request, current_user, db)
 
 
@@ -391,13 +436,19 @@ async def get_broker_holdings(
 async def sync_broker_holdings(
     broker_type: str,
     portfolio_id: str,
+    remove_missing: bool = Query(
+        False,
+        description="Remove portfolio holdings the broker no longer reports. "
+        "Off by default so manually imported holdings are not deleted.",
+    ),
     current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Sync holdings from broker to a portfolio.
+    Sync equity and mutual fund holdings from a broker into a portfolio.
 
-    Fetches current holdings and updates the specified portfolio.
+    Safe to re-run: holdings are matched on ISIN first, then symbol, and
+    updated in place.
     """
     # Verify portfolio ownership
     result = await db.execute(
@@ -417,82 +468,14 @@ async def sync_broker_holdings(
     adapter = await get_broker_adapter(broker_type, current_user, db)
 
     try:
-        broker_holdings = await adapter.get_holdings()
+        result = await sync_broker_portfolio(
+            db, portfolio, adapter, remove_missing=remove_missing
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to fetch holdings: {str(e)}",
+            detail=f"Failed to sync holdings from {broker_type}: {str(e)}",
         )
-
-    # Import Security model for lookups
-    from uuid import UUID as PyUUID
-
-    from vriddhi.data.models import Exchange as ExchangeEnum
-    from vriddhi.data.models import Security, SecurityType
-
-    # Update portfolio holdings
-    synced_count = 0
-    portfolio_uuid = PyUUID(portfolio_id) if isinstance(portfolio_id, str) else portfolio_id
-
-    for bh in broker_holdings:
-        # Find or create security by symbol/ISIN
-        security_query = select(Security).where(Security.symbol == bh.symbol)
-        result = await db.execute(security_query)
-        security = result.scalar_one_or_none()
-
-        if not security:
-            # Map exchange string to enum
-            exchange_val = None
-            if bh.exchange:
-                exchange_str = (
-                    bh.exchange.value if hasattr(bh.exchange, "value") else str(bh.exchange)
-                )
-                try:
-                    exchange_val = ExchangeEnum(exchange_str.upper())
-                except ValueError:
-                    exchange_val = ExchangeEnum.NSE  # Default to NSE
-            else:
-                exchange_val = ExchangeEnum.NSE
-
-            # Create new security
-            security = Security(
-                symbol=bh.symbol,
-                isin=bh.isin or None,
-                name=bh.symbol,  # Use symbol as name for now
-                exchange=exchange_val,
-                security_type=SecurityType.EQUITY,
-            )
-            db.add(security)
-            await db.flush()  # Get the ID
-
-        # Check if holding exists for this portfolio + security
-        existing = await db.execute(
-            select(Holding).where(
-                Holding.portfolio_id == portfolio_uuid,
-                Holding.security_id == security.id,
-            )
-        )
-        holding = existing.scalar_one_or_none()
-
-        total_cost = bh.quantity * bh.average_price
-
-        if holding:
-            # Update existing holding
-            holding.quantity = bh.quantity
-            holding.average_cost = bh.average_price
-            holding.total_cost_basis = total_cost
-        else:
-            # Create new holding
-            holding = Holding(
-                portfolio_id=portfolio_uuid,
-                security_id=security.id,
-                quantity=bh.quantity,
-                average_cost=bh.average_price,
-                total_cost_basis=total_cost,
-            )
-            db.add(holding)
-
-        synced_count += 1
 
     await db.commit()
 
@@ -501,13 +484,17 @@ async def sync_broker_holdings(
         user_id=current_user.id,
         portfolio_id=portfolio_id,
         broker=broker_type,
-        count=synced_count,
+        count=result.total_synced,
     )
 
-    return {
-        "message": f"Synced {synced_count} holdings from {broker_type}",
-        "count": synced_count,
-    }
+    message = f"Synced {result.total_synced} holdings from {broker_type}"
+    if result.holdings_without_cost_basis:
+        message += (
+            f". {result.holdings_without_cost_basis} have no purchase history yet - "
+            "import your tradebook to get accurate capital gains."
+        )
+
+    return {"message": message, "count": result.total_synced, **result.to_dict()}
 
 
 @router.post("/{broker_type}/import-csv/{portfolio_id}")

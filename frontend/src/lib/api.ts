@@ -195,10 +195,14 @@ export const api = {
 
   // Preview and confirm import (used by import modal)
   previewImport: async (portfolioId: string, formData: FormData, format: string) => {
-    formData.append('broker_format', format);
-    const response = await axiosInstance.post(`/import/${portfolioId}/preview`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    // broker_format is a query parameter, not a form field. Sending it in the
+    // body meant the API never saw the format the user picked and always fell
+    // back to auto-detect.
+    const response = await axiosInstance.post(
+      `/import/${portfolioId}/preview?broker_format=${encodeURIComponent(format)}`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
     return response.data;
   },
 

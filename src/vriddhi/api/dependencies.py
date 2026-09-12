@@ -501,8 +501,8 @@ async def get_broker_adapter(
 
     adapters = {
         "zerodha": lambda: ZerodhaAdapter(
-            api_key="",  # From broker OAuth flow
-            api_secret="",
+            api_key=settings.brokers.zerodha_api_key,
+            api_secret=settings.brokers.zerodha_api_secret.get_secret_value(),
         ),
         "upstox": lambda: UpstoxAdapter(
             client_id="",
@@ -535,10 +535,26 @@ async def get_broker_adapter(
                 settings.security.encryption_key.get_secret_value(),
             )
 
+        # Kite access tokens expire every morning and cannot be refreshed, so
+        # an expired connection needs the user to sign in at the broker again.
+        if connection.token_expires_at:
+            expires_at = connection.token_expires_at
+            now = datetime.now(expires_at.tzinfo) if expires_at.tzinfo else datetime.utcnow()
+            if expires_at <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "code": "broker_reauth_required",
+                        "message": f"Your {broker_type} session has expired. "
+                        "Reconnect to continue syncing.",
+                    },
+                )
+
         adapter.auth_token = AuthToken(
             access_token=access_token,
             refresh_token=refresh_token,
-            broker=BrokerType(broker_type.upper()),
+            # Enum values are lowercase; .upper() raises ValueError here.
+            broker=BrokerType(broker_type.lower()),
             user_id=connection.broker_user_id or "",
             user_name="",
             email=current_user.email,

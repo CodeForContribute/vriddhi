@@ -265,8 +265,24 @@ async def confirm_import(
                 )
                 security = sec_result.scalar_one_or_none()
 
+            if not security and not holding.isin:
+                # A row with no ISIN and no matching security is almost always a
+                # typo. Inventing a security for it pollutes the instrument
+                # master and shows the user a holding worth ₹0 forever.
+                results.append(
+                    ImportedHoldingResult(
+                        symbol=holding.symbol,
+                        status="error",
+                        message=f"Unknown symbol '{holding.symbol}'. Check the spelling, or "
+                        "include an ISIN column for instruments not yet tracked.",
+                    )
+                )
+                total_errors += 1
+                continue
+
             if not security:
-                # Create new security entry
+                # Identified by ISIN, so it is a real instrument we do not track
+                # yet (a new listing or a mutual fund).
                 from vriddhi.data.models import Exchange as ExchangeEnum
                 from vriddhi.data.models import SecurityType
 
