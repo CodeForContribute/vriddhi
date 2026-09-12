@@ -27,6 +27,7 @@ export default function TaxPage() {
   const [selectedYear, setSelectedYear] = useState(2024);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [showYearDropdown, setShowYearDropdown] = useState(false);
   const years = [2024, 2023, 2022, 2021];
 
@@ -72,74 +73,37 @@ export default function TaxPage() {
   };
 
   const downloadScheduleCG = async () => {
+    if (!portfolioId) return;
     setIsDownloading(true);
     setDownloadSuccess(false);
+    setDownloadError(null);
 
     try {
-      // Try to call the API first
-      const blob = await api.downloadScheduleCG('primary', selectedYear);
+      const blob = await api.downloadScheduleCG(portfolioId, selectedYear);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `schedule-cg-FY${selectedYear}-${(selectedYear + 1).toString().slice(-2)}.pdf`;
+      a.download = `schedule-cg-FY${selectedYear}-${(selectedYear + 1).toString().slice(-2)}.json`;
       a.click();
+      window.URL.revokeObjectURL(url);
       setDownloadSuccess(true);
-    } catch {
-      // API not available - generate mock CSV report
-      const mockData = generateMockScheduleCG(selectedYear, gains);
-      const blob = new Blob([mockData], { type: 'text/csv;charset=utf-8;' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `schedule-cg-FY${selectedYear}-${(selectedYear + 1).toString().slice(-2)}.csv`;
-      a.click();
-      setDownloadSuccess(true);
+      setTimeout(() => setDownloadSuccess(false), 3000);
+    } catch (error) {
+      // This used to fall back to a locally generated mock CSV and still show
+      // the green "Downloaded!" state, so a failed download was
+      // indistinguishable from a real one - on a document people file taxes
+      // with. The portfolio id was the literal string 'primary', so the
+      // fallback was the only path that ever ran.
+      setDownloadError(
+        (error as any)?.response?.status === 404
+          ? 'No Schedule CG data for this year yet.'
+          : 'Could not generate the report. Please try again.'
+      );
     } finally {
       setIsDownloading(false);
-      // Reset success state after 3 seconds
-      setTimeout(() => setDownloadSuccess(false), 3000);
     }
   };
 
-  const generateMockScheduleCG = (year: number, gains: any) => {
-    const fyStart = `01-Apr-${year}`;
-    const fyEnd = `31-Mar-${year + 1}`;
-
-    return `SCHEDULE CG - CAPITAL GAINS
-Financial Year: ${year}-${(year + 1).toString().slice(-2)}
-Assessment Year: ${year + 1}-${(year + 2).toString().slice(-2)}
-Generated on: ${new Date().toLocaleDateString()}
-
-=== SUMMARY ===
-Period: ${fyStart} to ${fyEnd}
-
-SHORT TERM CAPITAL GAINS (STCG)
--------------------------------
-Realized STCG (Listed Equity): Rs ${gains.realized_stcg_ytd.toLocaleString('en-IN')}
-Tax Rate: 15%
-Tax on STCG: Rs ${gains.stcg_tax_liability.toLocaleString('en-IN')}
-
-LONG TERM CAPITAL GAINS (LTCG)
-------------------------------
-Realized LTCG (Listed Equity): Rs ${gains.realized_ltcg_ytd.toLocaleString('en-IN')}
-Exemption Utilized (u/s 112A): Rs ${gains.ltcg_exemption_used.toLocaleString('en-IN')}
-Taxable LTCG: Rs ${Math.max(0, gains.realized_ltcg_ytd - 125000).toLocaleString('en-IN')}
-Tax Rate: 10%
-Tax on LTCG: Rs ${gains.ltcg_tax_liability.toLocaleString('en-IN')}
-
-TOTAL TAX LIABILITY
--------------------
-STCG Tax: Rs ${gains.stcg_tax_liability.toLocaleString('en-IN')}
-LTCG Tax: Rs ${gains.ltcg_tax_liability.toLocaleString('en-IN')}
-Total: Rs ${(gains.stcg_tax_liability + gains.ltcg_tax_liability).toLocaleString('en-IN')}
-
-=== UNREALIZED GAINS (For Reference) ===
-Unrealized STCG: Rs ${gains.unrealized_stcg.toLocaleString('en-IN')}
-Unrealized LTCG: Rs ${gains.unrealized_ltcg.toLocaleString('en-IN')}
-
-Note: This is a summary report. Please consult your tax advisor for ITR filing.
-`;
-  };
 
   return (
     <div className="space-y-4 sm:space-y-6 animate-fade-in">
@@ -222,6 +186,12 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
           </Button>
         </div>
       </div>
+
+      {downloadError && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">
+          {downloadError}
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-tour="tax-summary">
@@ -335,7 +305,7 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          <HarvestingOpportunities opportunities={harvestingOps} />
+          <HarvestingOpportunities opportunities={harvestingOps} portfolioId={portfolioId} />
         </CardContent>
       </Card>
 
@@ -351,7 +321,7 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          <NearLTCGTable />
+          <NearLTCGTable portfolioId={portfolioId} />
         </CardContent>
       </Card>
 
@@ -371,10 +341,11 @@ Note: This is a summary report. Please consult your tax advisor for ITR filing.
   );
 }
 
-function NearLTCGTable() {
+function NearLTCGTable({ portfolioId }: { portfolioId?: string }) {
   const { data: nearLTCGData } = useQuery({
-    queryKey: ['near-ltcg', 'primary'],
-    queryFn: () => api.getNearLTCG('primary'),
+    queryKey: ['near-ltcg', portfolioId],
+    queryFn: () => api.getNearLTCG(portfolioId!),
+    enabled: Boolean(portfolioId),
   });
 
   const nearLTCG = nearLTCGData || [];

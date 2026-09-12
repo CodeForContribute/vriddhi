@@ -102,6 +102,7 @@ export default function SettingsPage() {
   // Sessions state
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
 
   // Export/Delete state
   const [exporting, setExporting] = useState(false);
@@ -380,41 +381,19 @@ export default function SettingsPage() {
   // Load sessions
   const handleLoadSessions = async () => {
     setLoadingSessions(true);
+    setSessionsError(null);
     try {
       const response = await fetch('/api/proxy/auth/sessions');
-
       if (!response.ok) throw new Error('Failed to load sessions');
-
       const data = await response.json();
       setSessions(data.sessions || []);
     } catch (error) {
-      // Use mock data for demo
-      setSessions([
-        {
-          id: '1',
-          device: 'MacBook Pro',
-          browser: 'Chrome 120',
-          location: 'Mumbai, India',
-          lastActive: 'Now',
-          isCurrent: true,
-        },
-        {
-          id: '2',
-          device: 'iPhone 15',
-          browser: 'Safari Mobile',
-          location: 'Mumbai, India',
-          lastActive: '2 hours ago',
-          isCurrent: false,
-        },
-        {
-          id: '3',
-          device: 'Windows PC',
-          browser: 'Firefox 121',
-          location: 'Delhi, India',
-          lastActive: '3 days ago',
-          isCurrent: false,
-        },
-      ]);
+      // This used to fall back to three invented devices - "MacBook Pro,
+      // Chrome 120, Mumbai", "iPhone 15", "Windows PC, Delhi, 3 days ago".
+      // On the screen where people check whether someone else is in their
+      // account, made-up devices are worse than no devices.
+      setSessions([]);
+      setSessionsError('Could not load your active sessions. Please try again.');
     } finally {
       setLoadingSessions(false);
     }
@@ -422,9 +401,12 @@ export default function SettingsPage() {
 
   const handleRevokeSession = async (sessionId: string) => {
     try {
-      await fetch(`/api/proxy/auth/sessions/${sessionId}`, {
+      const response = await fetch(`/api/proxy/auth/sessions/${sessionId}`, {
         method: 'DELETE',
       });
+      // The row used to be removed from the list whatever came back, so a
+      // failed revoke looked exactly like a successful one.
+      if (!response.ok) throw new Error('Failed to revoke session');
       setSessions(sessions.filter(s => s.id !== sessionId));
       toast.success('Session Revoked');
     } catch (error) {
@@ -1006,6 +988,8 @@ export default function SettingsPage() {
               <div className="flex justify-center py-8">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
+            ) : sessionsError ? (
+              <p className="text-center text-destructive py-8">{sessionsError}</p>
             ) : sessions.length === 0 ? (
               <p className="text-center text-muted-foreground py-8">No active sessions</p>
             ) : (

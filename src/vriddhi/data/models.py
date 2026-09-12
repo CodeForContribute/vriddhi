@@ -746,6 +746,54 @@ class Notification(Base):
     )
 
 
+class NotificationPreference(Base):
+    """
+    Per-user notification settings.
+
+    The table has existed since migration 003 but had no model, so the
+    endpoints that read and wrote it did neither: they returned 200 while
+    mutating an in-memory singleton, and the table stayed empty.
+    """
+
+    __tablename__ = "notification_preferences"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+
+    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    sms_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    push_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+
+    # Per-category channel settings, keyed by category name.
+    category_preferences: Mapped[dict] = mapped_column(
+        JSONB(none_as_null=True), nullable=False, server_default="{}"
+    )
+
+    quiet_hours_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
+    quiet_hours_start: Mapped[str] = mapped_column(String(5), nullable=False, server_default="22:00")
+    quiet_hours_end: Mapped[str] = mapped_column(String(5), nullable=False, server_default="07:00")
+    timezone: Mapped[str] = mapped_column(
+        String(50), nullable=False, server_default="Asia/Kolkata"
+    )
+
+    email_digest: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    digest_frequency: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="daily"
+    )
+    phone_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("ix_notification_preferences_user_id", "user_id"),)
+
+
 class MarketRegimeState(Base):
     """Market regime detection state."""
 

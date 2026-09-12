@@ -51,7 +51,10 @@ interface HarvestingOpportunitiesProps {
   portfolioId?: string;
 }
 
-export function HarvestingOpportunities({ opportunities, portfolioId = 'default' }: HarvestingOpportunitiesProps) {
+// portfolioId used to default to the literal string 'default', and the Tax
+// page rendered this without passing one - so every harvest was posted
+// against a portfolio id that does not exist.
+export function HarvestingOpportunities({ opportunities, portfolioId }: HarvestingOpportunitiesProps) {
   const [data, setData] = useState(opportunities || []);
   const [harvestingSymbol, setHarvestingSymbol] = useState<string | null>(null);
   const [harvestingAll, setHarvestingAll] = useState(false);
@@ -85,6 +88,7 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
   const remainingSavings = remainingOpportunities.reduce((sum, op) => sum + op.tax_savings, 0);
 
   const handleHarvestSingle = async (symbol: string, replacement?: string) => {
+    if (!portfolioId) return;
     setHarvestingSymbol(symbol);
     try {
       const response = await fetch(`/api/proxy/tax/portfolio/${portfolioId}/harvest/${symbol}`, {
@@ -126,6 +130,7 @@ export function HarvestingOpportunities({ opportunities, portfolioId = 'default'
   };
 
   const handleHarvestAll = async () => {
+    if (!portfolioId) return;
     setHarvestingAll(true);
     try {
       const response = await fetch(`/api/proxy/tax/portfolio/${portfolioId}/harvest-all`, {
