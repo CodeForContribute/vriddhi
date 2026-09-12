@@ -7,14 +7,14 @@ Includes email verification and password reset flows.
 
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import bcrypt
 import redis.asyncio as redis
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-import bcrypt
 from jose import JWTError, jwt
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
@@ -238,6 +238,11 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     db.add(new_user)
     await db.flush()
     await db.refresh(new_user)
+
+    # Start email verification straight away. Registration still returns
+    # tokens so the user can look around; verification is enforced only where
+    # it matters (connecting a broker, running an optimization).
+    await issue_email_verification(new_user, db)
 
     # Create tokens for immediate authentication
     access_token = create_access_token(data={"sub": str(new_user.id), "email": new_user.email})
@@ -1301,6 +1306,11 @@ async def google_callback(
     user = result.scalar_one_or_none()
 
     if user:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User account is disabled",
+            )
         # Update existing user with Google info
         user.google_id = google_id
         if picture:
@@ -1423,6 +1433,11 @@ async def google_token_exchange(
     user = result.scalar_one_or_none()
 
     if user:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User account is disabled",
+            )
         user.google_id = google_id
         if picture:
             user.avatar_url = picture
@@ -1542,9 +1557,10 @@ async def send_verification_email(email: str, token: str, user_name: str) -> boo
                 return response.status_code in [200, 202]
 
         elif settings.email.provider == "smtp":
-            import aiosmtplib
-            from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
+            from email.mime.text import MIMEText
+
+            import aiosmtplib
 
             message = MIMEMultipart("alternative")
             message["Subject"] = subject
@@ -1650,9 +1666,10 @@ async def send_password_reset_email(email: str, token: str, user_name: str) -> b
                 return response.status_code in [200, 202]
 
         elif settings.email.provider == "smtp":
-            import aiosmtplib
-            from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
+            from email.mime.text import MIMEText
+
+            import aiosmtplib
 
             message = MIMEMultipart("alternative")
             message["Subject"] = subject
@@ -1724,6 +1741,52 @@ class ResetPasswordResponse(BaseModel):
     message: str
 
 
+async def issue_email_verification(user: User, db: AsyncSession) -> bool:
+    """
+    Give the user a fresh verification token and send them the link.
+
+    Returns True when an email actually went out. With no provider configured
+    the link is logged instead of disappearing, so local and staging setups can
+    still complete the flow.
+    """
+    token = generate_secure_token()
+    user.email_verification_token = token
+    user.email_verification_expires = datetime.now(UTC) + timedelta(
+        hours=settings.email.verification_token_expiry_hours
+    )
+    await db.flush()
+
+    sent = await send_verification_email(user.email, token, user.full_name)
+    if not sent:
+        logger.warning(
+            "verification_email_not_sent",
+            reason="no email provider configured",
+            user_id=str(user.id),
+            email=user.email,
+            verification_url=f"{settings.base_url}/api/v1/auth/verify-email/{token}",
+        )
+    return sent
+
+
+async def get_verified_current_user(current_user: dict = Depends(get_current_user)) -> dict:
+    """
+    Like get_current_user, but refuses users who have not verified their email.
+
+    Used for the actions that touch real money or real broker accounts. Set
+    SECURITY_REQUIRE_EMAIL_VERIFICATION=false to turn the requirement off.
+    """
+    if settings.security.require_email_verification and not current_user.get("is_verified"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "email_not_verified",
+                "message": "Verify your email address to use this feature. "
+                "Check your inbox, or request a new link from Settings.",
+            },
+        )
+    return current_user
+
+
 @router.post("/verify-email/send", response_model=SendVerificationEmailResponse)
 async def send_verification_email_endpoint(
     request: SendVerificationEmailRequest | None = None,
@@ -1751,17 +1814,7 @@ async def send_verification_email_endpoint(
             email_sent=False,
         )
 
-    # Generate verification token
-    token = generate_secure_token()
-    expiry = datetime.utcnow() + timedelta(hours=settings.email.verification_token_expiry_hours)
-
-    # Update user with token
-    user.email_verification_token = token
-    user.email_verification_expires = expiry
-    await db.flush()
-
-    # Send verification email
-    email_sent = await send_verification_email(user.email, token, user.full_name)
+    email_sent = await issue_email_verification(user, db)
 
     logger.info(
         "verification_email_requested",
@@ -1799,7 +1852,9 @@ async def verify_email(
         )
 
     # Check if token has expired
-    if user.email_verification_expires and user.email_verification_expires < datetime.utcnow():
+    if user.email_verification_expires and user.email_verification_expires < datetime.now(
+        UTC
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification token has expired. Please request a new one.",
@@ -1848,7 +1903,9 @@ async def forgot_password(
 
     # Generate reset token
     token = generate_secure_token()
-    expiry = datetime.utcnow() + timedelta(hours=settings.email.password_reset_token_expiry_hours)
+    expiry = datetime.now(UTC) + timedelta(
+        hours=settings.email.password_reset_token_expiry_hours
+    )
 
     # Update user with token
     user.password_reset_token = token
@@ -1857,6 +1914,19 @@ async def forgot_password(
 
     # Send reset email
     email_sent = await send_password_reset_email(user.email, token, user.full_name)
+
+    if not email_sent:
+        # The response stays deliberately vague so it cannot be used to probe
+        # which addresses are registered, which makes the log the only place a
+        # broken mail setup shows up. Make it loud, and include the link so a
+        # local or staging environment can still complete the flow.
+        logger.error(
+            "password_reset_email_not_sent",
+            reason="no email provider configured",
+            user_id=str(user.id),
+            email=user.email,
+            reset_url=f"{settings.base_url}/auth/reset-password?token={token}",
+        )
 
     logger.info(
         "password_reset_requested",
@@ -1872,6 +1942,7 @@ async def forgot_password(
 async def reset_password(
     request: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     """
     Reset password using the token from the reset email.
@@ -1891,7 +1962,7 @@ async def reset_password(
         )
 
     # Check if token has expired
-    if user.password_reset_expires and user.password_reset_expires < datetime.utcnow():
+    if user.password_reset_expires and user.password_reset_expires < datetime.now(UTC):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Reset token has expired. Please request a new one.",
@@ -1905,7 +1976,18 @@ async def reset_password(
     user.updated_at = datetime.utcnow()
     await db.flush()
 
-    logger.info("password_reset_completed", user_id=str(user.id), email=user.email)
+    # A password reset must log out everyone else: whoever prompted the reset
+    # may still be holding a valid session.
+    revoked = 0
+    for key in await redis_client.keys(f"session:{user.id}:*"):
+        revoked += await redis_client.delete(key)
+
+    logger.info(
+        "password_reset_completed",
+        user_id=str(user.id),
+        email=user.email,
+        sessions_revoked=revoked,
+    )
 
     return ResetPasswordResponse(
         success=True,
@@ -2033,19 +2115,8 @@ async def list_sessions(
             except (json.JSONDecodeError, AttributeError):
                 continue
 
-    # If no sessions in Redis, create a mock current session
-    if not sessions:
-        sessions.append(
-            SessionInfo(
-                id="current",
-                device="Current Device",
-                browser="Current Browser",
-                location="Unknown",
-                last_active="Now",
-                is_current=True,
-            )
-        )
-
+    # No invented rows: an empty list means no stored sessions, and the UI
+    # should say so rather than show a session that cannot be revoked.
     logger.info("sessions_listed", user_id=user_id, count=len(sessions))
 
     return SessionListResponse(sessions=sessions)
@@ -2068,11 +2139,15 @@ async def revoke_session(
     session_key = f"session:{user_id}:{session_id}"
     deleted = await redis_client.delete(session_key)
 
-    if deleted:
-        logger.info("session_revoked", user_id=user_id, session_id=session_id)
-        return {"status": "revoked", "session_id": session_id}
+    if not deleted:
+        # Reporting success for a session that was never there hides both stale
+        # UI and attempts to revoke someone else's session.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found. It may have already expired.",
+        )
 
-    # Session might not exist in Redis but that's okay
+    logger.info("session_revoked", user_id=user_id, session_id=session_id)
     return {"status": "revoked", "session_id": session_id}
 
 

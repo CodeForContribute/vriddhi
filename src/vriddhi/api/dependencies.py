@@ -252,10 +252,17 @@ async def get_verified_user(
 
     Ensures the user email is verified.
     """
+    if not get_settings().security.require_email_verification:
+        return current_user
+
     if not current_user.is_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Email not verified",
+            detail={
+                "code": "email_not_verified",
+                "message": "Verify your email address to use this feature. "
+                "Check your inbox, or request a new link from Settings.",
+            },
         )
     return current_user
 

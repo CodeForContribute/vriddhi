@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
-from vriddhi.api.routes.auth import get_current_user
+from vriddhi.api.routes.auth import get_current_user, get_verified_current_user
 from vriddhi.data.models import OptimizationRun, Portfolio
 from vriddhi.workers.optimization import run_backtest, run_optimization
 
@@ -167,7 +167,7 @@ async def start_optimization(
     ),
     tax_awareness: bool | None = Query(None, description="Tax awareness (query param for mobile)"),
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(get_verified_current_user),
 ):
     """
     Start a portfolio optimization job.

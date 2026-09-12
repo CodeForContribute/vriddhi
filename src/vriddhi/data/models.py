@@ -195,11 +195,15 @@ class User(Base):
 
     # Email verification tokens
     email_verification_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    email_verification_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    email_verification_expires: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Password reset tokens
     password_reset_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    password_reset_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    password_reset_expires: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Two-factor authentication (TOTP). The secret is written, encrypted, at
     # setup and only takes effect once a code verifies and the flag is set.
