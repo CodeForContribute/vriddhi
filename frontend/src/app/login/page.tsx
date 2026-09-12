@@ -20,6 +20,9 @@ export default function LoginPage() {
     name: '',
   });
   const [error, setError] = useState('');
+  // Set when the password (or Google) step passed but the account has 2FA on
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
 
   useEffect(() => {
     // Get redirect URL from query params on client side
@@ -28,7 +31,62 @@ export default function LoginPage() {
     if (redirect) {
       setRedirectUrl(redirect);
     }
+    // Google sign-in for a 2FA account lands here via /auth/callback
+    const challenge = params.get('two_factor_challenge');
+    if (challenge) {
+      setTwoFactorChallenge(challenge);
+    }
   }, []);
+
+  const errorMessageFrom = (errorData: any, fallback: string) => {
+    if (Array.isArray(errorData?.detail)) {
+      // Pydantic validation error format: [{loc: [...], msg: "...", type: "..."}]
+      return errorData.detail.map((e: any) => e.msg).join('. ');
+    }
+    if (typeof errorData?.detail === 'string') return errorData.detail;
+    if (typeof errorData?.detail?.message === 'string') return errorData.detail.message;
+    return fallback;
+  };
+
+  const completeLogin = async (data: { access_token: string; refresh_token: string }) => {
+    const userResponse = await fetch(`${API_BASE_URL}/auth/me`, {
+      headers: { 'Authorization': `Bearer ${data.access_token}` },
+    });
+    const user = userResponse.ok ? await userResponse.json() : { email: formData.email };
+
+    setAuthTokens(data.access_token, data.refresh_token, user);
+    window.location.href = redirectUrl;
+  };
+
+  const handleTwoFactorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError('');
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge_token: twoFactorChallenge, code: twoFactorCode.trim() }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        const message = errorMessageFrom(errorData, 'Invalid code');
+        if (response.status === 401 && message !== 'Invalid code') {
+          // Challenge expired or already used: start over from the password step
+          setTwoFactorChallenge(null);
+          setTwoFactorCode('');
+        }
+        throw new Error(message);
+      }
+
+      await completeLogin(await response.json());
+    } catch (err: any) {
+      setError(err.message || 'Verification failed. Please try again.');
+      setIsLoading(false);
+    }
+  };
 
   const setAuthTokens = (accessToken: string, refreshToken: string, user: any) => {
     // Store tokens in localStorage for API calls
@@ -97,25 +155,15 @@ export default function LoginPage() {
 
         if (!loginResponse.ok) {
           const errorData = await loginResponse.json();
-          let errorMessage = 'Invalid credentials';
-          if (Array.isArray(errorData.detail)) {
-            errorMessage = errorData.detail.map((e: any) => e.msg).join('. ');
-          } else if (typeof errorData.detail === 'string') {
-            errorMessage = errorData.detail;
+          if (errorData?.detail?.code === 'two_factor_required') {
+            setTwoFactorChallenge(errorData.detail.challenge_token);
+            setIsLoading(false);
+            return;
           }
-          throw new Error(errorMessage);
+          throw new Error(errorMessageFrom(errorData, 'Invalid credentials'));
         }
 
-        const data = await loginResponse.json();
-
-        // Fetch user info
-        const userResponse = await fetch(`${API_BASE_URL}/auth/me`, {
-          headers: { 'Authorization': `Bearer ${data.access_token}` },
-        });
-        const user = userResponse.ok ? await userResponse.json() : { email: formData.email };
-
-        setAuthTokens(data.access_token, data.refresh_token, user);
-        window.location.href = redirectUrl;
+        await completeLogin(await loginResponse.json());
       }
     } catch (err: any) {
       console.error('Login error:', err);
@@ -195,12 +243,59 @@ export default function LoginPage() {
             {isSignUp ? 'Create Account' : 'Welcome Back'}
           </CardTitle>
           <CardDescription className="text-xs sm:text-sm">
-            {isSignUp
+            {twoFactorChallenge
+              ? 'Two-factor verification'
+              : isSignUp
               ? 'Sign up to start optimizing your portfolio'
               : 'Sign in to your Vriddhi account'}
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {twoFactorChallenge ? (
+          <form onSubmit={handleTwoFactorSubmit} className="space-y-3 sm:space-y-4">
+            <div className="space-y-1.5 sm:space-y-2">
+              <label className="text-xs sm:text-sm font-medium" htmlFor="two-factor-code">
+                Authentication code
+              </label>
+              <input
+                id="two-factor-code"
+                type="text"
+                inputMode="text"
+                autoComplete="one-time-code"
+                autoFocus
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value.slice(0, 16))}
+                className="h-10 sm:h-11 w-full rounded-md border bg-background px-3 text-sm text-center tracking-widest focus:outline-none focus:ring-2 focus:ring-primary"
+                placeholder="000000"
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                Enter the 6-digit code from your authenticator app, or one of your backup codes.
+              </p>
+            </div>
+
+            {error && (
+              <div className="text-sm text-red-500 text-center">{error}</div>
+            )}
+
+            <Button type="submit" className="w-full" disabled={isLoading || twoFactorCode.trim().length < 6}>
+              {isLoading ? 'Verifying...' : 'Verify'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="w-full text-muted-foreground"
+              onClick={() => {
+                setTwoFactorChallenge(null);
+                setTwoFactorCode('');
+                setError('');
+              }}
+            >
+              Back to sign in
+            </Button>
+          </form>
+          ) : (
+          <>
           <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
             {isSignUp && (
               <div className="space-y-1.5 sm:space-y-2">
@@ -334,6 +429,8 @@ export default function LoginPage() {
               {isSignUp ? 'Sign In' : 'Sign Up'}
             </button>
           </p>
+          </>
+          )}
         </CardContent>
       </Card>
     </div>

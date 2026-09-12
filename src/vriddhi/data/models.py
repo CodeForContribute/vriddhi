@@ -182,6 +182,14 @@ class User(Base):
     password_reset_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     password_reset_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # Two-factor authentication (TOTP). The secret is written, encrypted, at
+    # setup and only takes effect once a code verifies and the flag is set.
+    two_factor_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    two_factor_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    two_factor_backup_codes: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, comment="bcrypt hashes of unused backup codes"
+    )
+
     # Relationships
     portfolios: Mapped[list["Portfolio"]] = relationship(
         "Portfolio", back_populates="user", cascade="all, delete-orphan"
@@ -403,29 +411,30 @@ class TaxLot(Base):
     security_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False
     )
-    acquisition_date: Mapped[date] = mapped_column(Date, nullable=False)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
-    remaining_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
-    cost_per_share: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    total_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    grandfathered_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
-    source: Mapped[str] = mapped_column(String(50), default="manual")  # manual, import, broker_sync
-    source_trade_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
-    is_closed: Mapped[bool] = mapped_column(Boolean, default=False)
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    purchase_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    purchase_price: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    remaining_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    cost_basis: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    cost_per_unit: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    fmv_grandfathering: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    source_trade_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("trades.id"), nullable=True
+    )
+    source_corporate_action_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("corporate_actions.id"), nullable=True
+    )
+    is_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    closed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
     )
 
     # Relationships
     portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="tax_lots")
     security: Mapped["Security"] = relationship("Security", back_populates="tax_lots")
 
-    __table_args__ = (
-        Index("ix_tax_lots_portfolio_security", "portfolio_id", "security_id"),
-        Index("ix_tax_lots_acquisition_date", "acquisition_date"),
-    )
+    __table_args__ = (Index("ix_tax_lots_open", "portfolio_id", "security_id", "is_closed"),)
 
 
 class Trade(Base):

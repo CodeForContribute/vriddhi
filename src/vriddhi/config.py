@@ -142,7 +142,14 @@ class JWTSettings(BaseSettings):
 class GoogleOAuthSettings(BaseSettings):
     """Google OAuth2 settings."""
 
-    model_config = SettingsConfigDict(env_prefix="GOOGLE_")
+    # Read from .env like SecuritySettings, so credentials don't have to be
+    # exported into the shell for local development.
+    model_config = SettingsConfigDict(
+        env_prefix="GOOGLE_",
+        env_file=(".env", ".env.local"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     client_id: str = ""
     client_secret: SecretStr = SecretStr("")

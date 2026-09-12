@@ -565,7 +565,7 @@ def _calculate_tax_impact(
             continue
 
         # Sort lots by acquisition date (FIFO)
-        lots = sorted(lots, key=lambda x: x.acquisition_date)
+        lots = sorted(lots, key=lambda x: x.purchase_date)
 
         symbol_stcg = Decimal("0")
         symbol_ltcg = Decimal("0")
@@ -583,13 +583,13 @@ def _calculate_tax_impact(
 
             # Calculate gain
             quantity_sold = sell_from_lot / current_price
-            cost_basis = quantity_sold * lot.cost_per_share
+            cost_basis = quantity_sold * lot.cost_per_unit
 
             # Apply grandfathering if applicable
             effective_cost = cost_basis
-            if lot.grandfathered_value is not None:
+            if lot.fmv_grandfathering is not None:
                 # Grandfathered cost = max(actual cost, FMV) capped at sale price
-                grandfathered_per_share = max(lot.cost_per_share, lot.grandfathered_value)
+                grandfathered_per_share = max(lot.cost_per_unit, lot.fmv_grandfathering)
                 if grandfathered_per_share > current_price:
                     grandfathered_per_share = current_price
                 effective_cost = quantity_sold * grandfathered_per_share
@@ -600,7 +600,7 @@ def _calculate_tax_impact(
                 # Check holding period
                 from dateutil.relativedelta import relativedelta
 
-                ltcg_date = lot.acquisition_date + relativedelta(months=LTCG_HOLDING_MONTHS)
+                ltcg_date = lot.purchase_date + relativedelta(months=LTCG_HOLDING_MONTHS)
 
                 if today >= ltcg_date:
                     total_ltcg_gains += gain
