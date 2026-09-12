@@ -25,6 +25,8 @@ from enum import Enum
 import numpy as np
 import structlog
 
+from vriddhi.config import get_settings
+
 logger = structlog.get_logger(__name__)
 
 
@@ -199,8 +201,8 @@ class IndianFactorModel:
     into systematic (factor) and idiosyncratic components.
     """
 
-    RISK_FREE_RATE = 0.065  # ~6.5% annual (RBI repo rate approximation)
-    TRADING_DAYS = 252
+    RISK_FREE_RATE = get_settings().market.risk_free_rate
+    TRADING_DAYS = get_settings().market.trading_days_per_year
 
     def __init__(
         self,

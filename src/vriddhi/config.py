@@ -499,6 +499,16 @@ class IndianMarketSettings(BaseSettings):
     # Default stock universe (Nifty 200 approximate)
     default_universe_size: int = 200
 
+    # The single source of truth for the risk-free rate, roughly the RBI repo
+    # rate. Sharpe ratios computed anywhere in the app must use this one value:
+    # it was previously hardcoded as 0.06 in three places, 0.065 in two others,
+    # and omitted entirely from the optimizer's own metrics, so the numbers on
+    # different screens could not be compared with each other.
+    risk_free_rate: float = 0.065
+
+    # Trading days per year, for annualising daily returns and volatility.
+    trading_days_per_year: int = 252
+
 
 class Settings(BaseSettings):
     """Main application settings aggregating all sub-settings."""

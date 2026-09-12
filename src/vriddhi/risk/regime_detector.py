@@ -20,7 +20,13 @@ from enum import Enum
 import numpy as np
 import structlog
 
+from vriddhi.config import get_settings
+
 logger = structlog.get_logger(__name__)
+
+# The one configured rate - see vriddhi.config.IndianMarketSettings.
+RISK_FREE_RATE = get_settings().market.risk_free_rate
+TRADING_DAYS = get_settings().market.trading_days_per_year
 
 
 class MarketRegime(Enum):
@@ -479,12 +485,12 @@ class RegimeDetector:
             mean_daily = float(np.mean(regime_returns))
             vol_daily = float(np.std(regime_returns))
 
-            # Annualized (252 trading days)
-            mean_annual = mean_daily * 252
-            vol_annual = vol_daily * np.sqrt(252)
+            # Annualized
+            mean_annual = mean_daily * TRADING_DAYS
+            vol_annual = vol_daily * np.sqrt(TRADING_DAYS)
 
-            # Sharpe ratio (assuming 6% risk-free rate)
-            rf_daily = 0.06 / 252
+            # Sharpe ratio, excess of the configured risk-free rate
+            rf_daily = RISK_FREE_RATE / TRADING_DAYS
             sharpe = (mean_daily - rf_daily) / vol_daily if vol_daily > 0 else 0
 
             # Max drawdown
