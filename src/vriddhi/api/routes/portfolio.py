@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
+from vriddhi.config import get_settings
 from vriddhi.api.routes.auth import get_current_user
 from vriddhi.api.schemas.portfolio import (
     AddHoldingRequest,
@@ -965,8 +966,9 @@ async def get_portfolio_performance(
         std_dev = math.sqrt(variance)
         volatility = Decimal(str(std_dev * math.sqrt(252) * 100)).quantize(Decimal("0.01"))
 
-        # Calculate Sharpe ratio (assuming 6% risk-free rate for India)
-        risk_free_daily = 0.06 / 252
+        # Sharpe against the one configured rate - see config.IndianMarketSettings
+        market = get_settings().market
+        risk_free_daily = market.risk_free_rate / market.trading_days_per_year
         excess_return = mean_return - risk_free_daily
         if std_dev > 0:
             sharpe_ratio = Decimal(str(excess_return / std_dev * math.sqrt(252))).quantize(

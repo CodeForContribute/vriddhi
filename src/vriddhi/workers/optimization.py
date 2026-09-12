@@ -992,7 +992,8 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
     return returns_subset.values
 
 
-TRADING_DAYS = 252
+TRADING_DAYS = settings.market.trading_days_per_year
+RISK_FREE_RATE = settings.market.risk_free_rate
 
 # SLSQP stops when the objective improves by less than ftol. On a daily
 # covariance the objective is around 1e-8, i.e. already "converged" at the
@@ -1107,6 +1108,7 @@ async def _run_mps_optimization(
         mps=mps,
         constraints=constraint_config,
         risk_aversion=risk_aversion,
+        risk_free_rate=RISK_FREE_RATE,
     )
 
     # Initial weights (equal weight)
@@ -1326,9 +1328,14 @@ def _calculate_metrics(
     cov_matrix = np.cov(returns.T)
 
     def calc_metrics(weights):
-        port_return = float(np.dot(weights, mean_returns)) * 252
-        port_vol = float(np.sqrt(np.dot(weights, np.dot(cov_matrix, weights)))) * np.sqrt(252)
-        sharpe = port_return / port_vol if port_vol > 0 else 0
+        port_return = float(np.dot(weights, mean_returns)) * TRADING_DAYS
+        port_vol = float(np.sqrt(np.dot(weights, np.dot(cov_matrix, weights)))) * np.sqrt(
+            TRADING_DAYS
+        )
+        # Sharpe is excess return over the risk-free rate, not raw return. This
+        # reported a number the DMRG solver was not optimising: the solver
+        # subtracts the rate, the report did not.
+        sharpe = (port_return - RISK_FREE_RATE) / port_vol if port_vol > 0 else 0
 
         # Calculate VaR/CVaR
         port_returns = np.dot(returns, weights)
@@ -1616,9 +1623,14 @@ def _simulate_backtest(
         "annualized_return": (
             round((1 + total_return) ** (1 / n_years) - 1, 4) * 100 if n_years > 0 else 0
         ),
-        "volatility": round(returns_series.std() * np.sqrt(252) * 100, 2),
+        "volatility": round(returns_series.std() * np.sqrt(TRADING_DAYS) * 100, 2),
         "sharpe_ratio": (
-            round((returns_series.mean() / returns_series.std()) * np.sqrt(252), 2)
+            round(
+                (returns_series.mean() - RISK_FREE_RATE / TRADING_DAYS)
+                / returns_series.std()
+                * np.sqrt(TRADING_DAYS),
+                2,
+            )
             if returns_series.std() > 0
             else 0
         ),

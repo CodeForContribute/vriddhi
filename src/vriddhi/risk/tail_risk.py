@@ -19,7 +19,12 @@ import numpy as np
 import structlog
 from scipy import stats
 
+from vriddhi.config import get_settings
+
 logger = structlog.get_logger(__name__)
+
+# The one configured rate - see vriddhi.config.IndianMarketSettings.
+RISK_FREE_RATE = get_settings().market.risk_free_rate
 
 
 class VaRMethod(Enum):
@@ -127,7 +132,7 @@ class TailRiskCalculator:
     extreme value analysis for portfolio risk management.
     """
 
-    TRADING_DAYS = 252
+    TRADING_DAYS = get_settings().market.trading_days_per_year
 
     def __init__(
         self,
@@ -149,7 +154,7 @@ class TailRiskCalculator:
         self,
         returns: np.ndarray,
         weights: np.ndarray | None = None,
-        risk_free_rate: float = 0.065,
+        risk_free_rate: float = RISK_FREE_RATE,
         method: VaRMethod | None = None,
     ) -> RiskMetrics:
         """

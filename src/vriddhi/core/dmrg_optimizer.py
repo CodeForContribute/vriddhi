@@ -11,10 +11,17 @@ import numpy as np
 import structlog
 from scipy.optimize import minimize_scalar
 
+from vriddhi.config import get_settings
 from vriddhi.core.mpo import ConstraintConfig
 from vriddhi.core.mps import MatrixProductState
 
 logger = structlog.get_logger(__name__)
+settings = get_settings()
+
+# Every Sharpe ratio in the app is computed against the same rate, configured
+# once as MARKET_RISK_FREE_RATE. See vriddhi.config.IndianMarketSettings.
+RISK_FREE_RATE = settings.market.risk_free_rate
+TRADING_DAYS = settings.market.trading_days_per_year
 
 
 @dataclass
@@ -48,7 +55,7 @@ class DMRGOptimizer:
         risk_aversion: float = 2.0,
         constraints: ConstraintConfig | None = None,
         expected_returns: np.ndarray | None = None,
-        risk_free_rate: float = 0.06,
+        risk_free_rate: float = RISK_FREE_RATE,
     ):
         """
         Initialize the optimizer.
@@ -381,8 +388,8 @@ class DMRGOptimizer:
         volatility = float(np.sqrt(variance))
 
         # Annualize for Sharpe ratio
-        annual_return = exp_return * 252
-        annual_vol = volatility * np.sqrt(252)
+        annual_return = exp_return * TRADING_DAYS
+        annual_vol = volatility * np.sqrt(TRADING_DAYS)
         sharpe = (annual_return - self.risk_free_rate) / (annual_vol + 1e-10)
 
         cvar = self.mps.cvar(self.weights, confidence=0.95) if include_cvar else None

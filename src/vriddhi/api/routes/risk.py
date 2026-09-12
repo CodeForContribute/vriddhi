@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
+from vriddhi.config import get_settings
 from vriddhi.api.routes.auth import get_current_user
 from vriddhi.api.schemas.mobile import (
     MobileFactorExposuresResponse,
@@ -1262,8 +1263,8 @@ async def get_risk_metrics_mobile(
     risk_metrics = await get_portfolio_risk(portfolio_id, db, current_user)
 
     # Calculate Sharpe ratio: (portfolio_return - risk_free_rate) / volatility
-    # Assuming risk-free rate of 6% (Indian T-bills) and using 1-year volatility
-    risk_free_rate = Decimal("0.06")
+    # against the one configured rate - see vriddhi.config.IndianMarketSettings
+    risk_free_rate = Decimal(str(get_settings().market.risk_free_rate))
     volatility = risk_metrics.volatility_1y
 
     # Estimate annualized return from drawdown recovery (simplified)
