@@ -188,87 +188,51 @@ export default function BrokersPage() {
   };
 
   // File upload handlers
-  const parseCSV = (text: string) => {
-    const lines = text.trim().split('\n');
-    const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/['"]/g, ''));
-
-    const holdings = [];
-    for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split(',').map(v => v.trim().replace(/['"]/g, ''));
-      if (values.length < 2) continue;
-
-      const row: Record<string, string> = {};
-      headers.forEach((header, idx) => {
-        row[header] = values[idx] || '';
-      });
-
-      // Map common CSV formats to our holding structure
-      const symbol = row['symbol'] || row['trading symbol'] || row['scrip'] || row['stock symbol'] || values[0];
-      const quantity = parseFloat(row['quantity'] || row['qty'] || row['shares'] || values[1]) || 0;
-      const avgPrice = parseFloat(row['average price'] || row['avg price'] || row['avg. price'] || row['buy avg'] || row['average'] || values[2]) || 0;
-      const currentPrice = parseFloat(row['current price'] || row['ltp'] || row['last price'] || row['market price'] || values[3]) || avgPrice * 1.1;
-
-      if (symbol && quantity > 0) {
-        const investedValue = quantity * avgPrice;
-        const currentValue = quantity * currentPrice;
-        holdings.push({
-          id: `imported_${i}`,
-          symbol: symbol.toUpperCase(),
-          name: row['name'] || row['company name'] || row['scrip name'] || symbol,
-          quantity,
-          average_price: avgPrice,
-          current_price: currentPrice,
-          invested_value: investedValue,
-          current_value: currentValue,
-          unrealized_pnl: currentValue - investedValue,
-          unrealized_pnl_percent: investedValue > 0 ? ((currentValue - investedValue) / investedValue) * 100 : 0,
-          weight: 0.05, // Will be recalculated
-          day_change: 0,
-          day_change_percent: 0,
-          is_ltcg_eligible: true,
-          holding_days: 365,
-        });
-      }
-    }
-    return holdings;
-  };
-
+  // Upload to the real importer. This used to parse the CSV in the browser and
+  // write the rows to localStorage, so the "imported" holdings existed only in
+  // that one browser, were never validated against the securities master, and
+  // produced no tax lots.
   const processFile = async (file: File) => {
     setUploadedFile(file);
     setUploadStatus('processing');
-    setUploadMessage('Processing file...');
+    setUploadMessage('Uploading...');
 
     try {
-      const text = await file.text();
-      const holdings = parseCSV(text);
-
-      if (holdings.length === 0) {
+      const portfolios = (await api.portfolios.list()).data;
+      const portfolioId = portfolios?.[0]?.id;
+      if (!portfolioId) {
         setUploadStatus('error');
-        setUploadMessage('No valid holdings found in the file. Please check the format.');
+        setUploadMessage('Create a portfolio before importing holdings.');
         return;
       }
 
-      // Calculate weights
-      const totalValue = holdings.reduce((sum, h) => sum + h.current_value, 0);
-      holdings.forEach(h => {
-        h.weight = totalValue > 0 ? h.current_value / totalValue : 0;
-      });
+      const form = new FormData();
+      form.append('file', file);
+      const result = await api.imports.quickImport(portfolioId, form);
 
-      // Save to localStorage
-      localStorage.setItem('portfolio_holdings', JSON.stringify(holdings));
-      localStorage.setItem('trades_executed', 'true');
-      localStorage.setItem('last_execution_date', new Date().toISOString());
+      const imported = result?.imported_count ?? 0;
+      if (imported === 0) {
+        setUploadStatus('error');
+        setUploadMessage(
+          result?.errors?.[0] ??
+            'No holdings could be imported. Check the file format and that the symbols are recognised.'
+        );
+        return;
+      }
 
       setUploadStatus('success');
-      setUploadMessage(`Successfully imported ${holdings.length} holdings!`);
-
-      // Redirect to portfolio after 2 seconds
-      setTimeout(() => {
-        router.push('/portfolio');
-      }, 2000);
+      const skipped = result?.skipped_count ?? 0;
+      setUploadMessage(
+        `Imported ${imported} holding${imported === 1 ? '' : 's'}` +
+          (skipped ? `, skipped ${skipped}.` : '.')
+      );
+      setTimeout(() => router.push('/portfolio'), 2000);
     } catch (error) {
       setUploadStatus('error');
-      setUploadMessage('Error processing file. Please ensure it is a valid CSV.');
+      setUploadMessage(
+        (error as any)?.response?.data?.detail ??
+          (error instanceof Error ? error.message : 'Upload failed. Please try again.')
+      );
     }
   };
 

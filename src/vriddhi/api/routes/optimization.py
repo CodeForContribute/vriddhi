@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
 from vriddhi.api.routes.auth import get_current_user, get_verified_current_user
-from vriddhi.data.models import OptimizationRun, Portfolio
+from vriddhi.data.models import Holding, OptimizationRun, Portfolio, Price
 from vriddhi.workers.optimization import run_backtest, run_optimization
 
 logger = structlog.get_logger(__name__)
@@ -557,6 +557,61 @@ async def get_optimization_status(
     )
 
 
+async def _current_portfolio_state(
+    db: AsyncSession, portfolio_id: UUID
+) -> tuple[dict[str, float], float]:
+    """
+    Current weight per symbol and the portfolio's market value.
+
+    Only used for runs recorded before the worker started storing this, so
+    the numbers may have moved since. Returns ({}, 0.0) for an empty
+    portfolio, which makes the caller show weights without rupee amounts
+    rather than amounts derived from a guess.
+    """
+    from sqlalchemy.orm import selectinload
+
+    holdings = (
+        (
+            await db.execute(
+                select(Holding)
+                .where(Holding.portfolio_id == portfolio_id)
+                .options(selectinload(Holding.security))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not holdings:
+        return {}, 0.0
+
+    latest: dict[UUID, Decimal] = {}
+    prices = (
+        (
+            await db.execute(
+                select(Price)
+                .where(Price.security_id.in_([h.security_id for h in holdings]))
+                .order_by(Price.date.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for price in prices:
+        latest.setdefault(price.security_id, price.close)
+
+    values: dict[str, float] = {}
+    for holding in holdings:
+        if not holding.security:
+            continue
+        price = latest.get(holding.security_id, holding.average_cost)
+        values[holding.security.symbol] = float(holding.quantity * price)
+
+    total = sum(values.values())
+    if total <= 0:
+        return {}, 0.0
+    return {symbol: value / total for symbol, value in values.items()}, total
+
+
 @router.get("/{job_id}/result")
 async def get_optimization_result_endpoint(
     job_id: str,
@@ -623,12 +678,25 @@ async def get_optimization_result_endpoint(
     total_buy = 0.0
     total_sell = 0.0
 
+    # What the portfolio held when the run started, recorded by the worker.
+    # Older runs predate these keys; fall back to the holdings we can still
+    # read rather than to the invented numbers this used to use.
+    current_weights = result_data.get("current_weights") or {}
+    portfolio_value = float(result_data.get("portfolio_value") or 0.0)
+    if not current_weights or portfolio_value <= 0:
+        current_weights, portfolio_value = await _current_portfolio_state(db, job.portfolio_id)
+
+    # Below this, a rupee amount is only shown if we know the portfolio's value.
+    HOLD_THRESHOLD = 0.005  # half a percent: not worth a trade or a brokerage
+
     for symbol, target_weight in weights.items():
-        # Get current weight from current_metrics if available
-        current_weight = 0.0
+        current_weight = float(current_weights.get(symbol, 0.0))
         weight_change = target_weight - current_weight
-        trade_direction = "buy" if weight_change > 0 else "sell" if weight_change < 0 else "hold"
-        trade_value = abs(weight_change) * 1000000  # Assume 10L portfolio for estimation
+        if abs(weight_change) < HOLD_THRESHOLD:
+            trade_direction = "hold"
+        else:
+            trade_direction = "buy" if weight_change > 0 else "sell"
+        trade_value = abs(weight_change) * portfolio_value
 
         if trade_direction == "buy":
             total_buy += trade_value
@@ -657,6 +725,7 @@ async def get_optimization_result_endpoint(
         "current_metrics": current_metrics,
         "optimized_metrics": optimized_metrics,
         "comparison": result_data.get("comparison") or [],
+        "portfolio_value": portfolio_value,
         "total_buy_value": total_buy,
         "total_sell_value": total_sell,
         "estimated_fees": (total_buy + total_sell) * 0.004,  # ~0.4% transaction cost

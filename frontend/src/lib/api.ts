@@ -178,19 +178,24 @@ export const api = {
 
   // Imports
   imports: {
-    parseCSV: (file: File, format: string) => {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('format', format);
-      return axiosInstance.post('/import/parse', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+    // Parse and import in one call. The two methods that used to live here
+    // (/import/parse and /import/holdings/{id}) are not routes the backend
+    // serves; the real ones are quick-import, or preview + confirm below.
+    quickImport: async (
+      portfolioId: string,
+      formData: FormData,
+      brokerFormat: string = 'auto_detect'
+    ) => {
+      const response = await axiosInstance.post(
+        `/import/${portfolioId}/quick-import`,
+        formData,
+        {
+          params: { broker_format: brokerFormat },
+          headers: { 'Content-Type': 'multipart/form-data' },
+        }
+      );
+      return response.data;
     },
-    importHoldings: (portfolioId: string, holdings: any[], replaceExisting: boolean) =>
-      axiosInstance.post(`/import/holdings/${portfolioId}`, {
-        holdings,
-        replace_existing: replaceExisting,
-      }),
   },
 
   // Preview and confirm import (used by import modal)
