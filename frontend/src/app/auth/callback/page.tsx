@@ -16,9 +16,16 @@ export default function AuthCallbackPage() {
     const refreshToken = params.get('refresh_token');
     const expiresIn = params.get('expires_in');
     const errorParam = params.get('error');
+    const twoFactorChallenge = params.get('two_factor_challenge');
 
     if (errorParam) {
       setError(errorParam);
+      return;
+    }
+
+    if (twoFactorChallenge) {
+      // Google verified the first factor; the login page collects the 2FA code
+      router.replace(`/login?two_factor_challenge=${encodeURIComponent(twoFactorChallenge)}`);
       return;
     }
 

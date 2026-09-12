@@ -226,24 +226,24 @@ async def get_tax_lots(
         # Get current price
         current_price = await get_latest_price(security.id, db)
         if current_price is None:
-            current_price = tax_lot.cost_per_share  # Fallback
+            current_price = tax_lot.cost_per_unit  # Fallback
 
         # Calculate values
         remaining_qty = tax_lot.remaining_quantity
         current_value = remaining_qty * current_price
-        total_cost = remaining_qty * tax_lot.cost_per_share
+        total_cost = remaining_qty * tax_lot.cost_per_unit
 
         # Calculate holding period
-        holding_days = (today - tax_lot.acquisition_date).days
-        is_ltcg_eligible = _is_ltcg(tax_lot.acquisition_date, today)
-        days_to_ltcg = None if is_ltcg_eligible else _days_to_ltcg(tax_lot.acquisition_date, today)
+        holding_days = (today - tax_lot.purchase_date).days
+        is_ltcg_eligible = _is_ltcg(tax_lot.purchase_date, today)
+        days_to_ltcg = None if is_ltcg_eligible else _days_to_ltcg(tax_lot.purchase_date, today)
 
         # Calculate effective cost (with grandfathering)
-        effective_cost = tax_lot.cost_per_share
-        if tax_lot.acquisition_date < GRANDFATHERING_DATE and tax_lot.grandfathered_value:
+        effective_cost = tax_lot.cost_per_unit
+        if tax_lot.purchase_date < GRANDFATHERING_DATE and tax_lot.fmv_grandfathering:
             # Grandfathering: cost = min(max(actual_cost, fmv), current_price)
-            fmv = Decimal(str(tax_lot.grandfathered_value))
-            effective_cost = min(max(tax_lot.cost_per_share, fmv), current_price)
+            fmv = Decimal(str(tax_lot.fmv_grandfathering))
+            effective_cost = min(max(tax_lot.cost_per_unit, fmv), current_price)
 
         # Calculate unrealized gain
         unrealized_gain = current_value - (remaining_qty * effective_cost)
@@ -257,10 +257,10 @@ async def get_tax_lots(
                 security_id=str(security.id),
                 symbol=security.symbol,
                 security_name=security.name,
-                purchase_date=tax_lot.acquisition_date,
+                purchase_date=tax_lot.purchase_date,
                 quantity=tax_lot.quantity,
                 remaining_quantity=remaining_qty,
-                cost_per_unit=tax_lot.cost_per_share,
+                cost_per_unit=tax_lot.cost_per_unit,
                 total_cost=total_cost,
                 current_price=current_price,
                 current_value=current_value,
@@ -270,7 +270,7 @@ async def get_tax_lots(
                 is_ltcg_eligible=is_ltcg_eligible,
                 days_to_ltcg=days_to_ltcg,
                 fmv_grandfathering=(
-                    Decimal(str(tax_lot.grandfathered_value)) if tax_lot.grandfathered_value else None
+                    Decimal(str(tax_lot.fmv_grandfathering)) if tax_lot.fmv_grandfathering else None
                 ),
                 effective_cost=effective_cost,
             )
@@ -318,16 +318,16 @@ async def get_unrealized_gains(
         current_value = remaining_qty * current_price
 
         # Calculate effective cost (with grandfathering)
-        effective_cost = tax_lot.cost_per_share
-        if tax_lot.acquisition_date < GRANDFATHERING_DATE and tax_lot.grandfathered_value:
-            fmv = Decimal(str(tax_lot.grandfathered_value))
-            effective_cost = min(max(tax_lot.cost_per_share, fmv), current_price)
+        effective_cost = tax_lot.cost_per_unit
+        if tax_lot.purchase_date < GRANDFATHERING_DATE and tax_lot.fmv_grandfathering:
+            fmv = Decimal(str(tax_lot.fmv_grandfathering))
+            effective_cost = min(max(tax_lot.cost_per_unit, fmv), current_price)
 
         cost_basis = remaining_qty * effective_cost
         unrealized_gain = current_value - cost_basis
 
         # Classify as STCG or LTCG
-        is_ltcg = _is_ltcg(tax_lot.acquisition_date, today)
+        is_ltcg = _is_ltcg(tax_lot.purchase_date, today)
 
         if is_ltcg:
             if unrealized_gain >= 0:
@@ -405,10 +405,10 @@ async def get_harvest_opportunities(
         current_value = remaining_qty * current_price
 
         # Calculate effective cost (with grandfathering)
-        effective_cost = tax_lot.cost_per_share
-        if tax_lot.acquisition_date < GRANDFATHERING_DATE and tax_lot.grandfathered_value:
-            fmv = Decimal(str(tax_lot.grandfathered_value))
-            effective_cost = min(max(tax_lot.cost_per_share, fmv), current_price)
+        effective_cost = tax_lot.cost_per_unit
+        if tax_lot.purchase_date < GRANDFATHERING_DATE and tax_lot.fmv_grandfathering:
+            fmv = Decimal(str(tax_lot.fmv_grandfathering))
+            effective_cost = min(max(tax_lot.cost_per_unit, fmv), current_price)
 
         cost_basis = remaining_qty * effective_cost
         unrealized_gain = current_value - cost_basis
@@ -420,8 +420,8 @@ async def get_harvest_opportunities(
         unrealized_loss = abs(unrealized_gain)
 
         # Determine tax type and savings rate
-        holding_days = (today - tax_lot.acquisition_date).days
-        is_stcg = not _is_ltcg(tax_lot.acquisition_date, today)
+        holding_days = (today - tax_lot.purchase_date).days
+        is_stcg = not _is_ltcg(tax_lot.purchase_date, today)
 
         # Calculate potential tax savings
         # STCL can offset STCG (15%) and LTCG (10%), use higher rate
@@ -816,7 +816,7 @@ async def execute_harvest(
     # Calculate realized loss
     quantity = tax_lot.remaining_quantity
     sell_value = quantity * current_price
-    cost_basis = quantity * tax_lot.cost_per_share
+    cost_basis = quantity * tax_lot.cost_per_unit
     realized_loss = sell_value - cost_basis
 
     # Only harvest if there's a loss
@@ -828,7 +828,7 @@ async def execute_harvest(
 
     # Calculate tax savings (use STCG rate for simplicity, actual depends on holding period)
     today = date.today()
-    tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.acquisition_date, today) else _ltcg_rate(today)
+    tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
     tax_savings = abs(realized_loss) * tax_rate
 
     # Create sell trade record
@@ -851,7 +851,7 @@ async def execute_harvest(
     # Update tax lot - mark as closed
     tax_lot.remaining_quantity = Decimal("0")
     tax_lot.is_closed = True
-    tax_lot.closed_at = datetime.utcnow()
+    tax_lot.closed_date = date.today()
 
     await db.commit()
 
@@ -938,7 +938,7 @@ async def execute_harvest_all(
         # Calculate realized loss
         quantity = tax_lot.remaining_quantity
         sell_value = quantity * current_price
-        cost_basis = quantity * tax_lot.cost_per_share
+        cost_basis = quantity * tax_lot.cost_per_unit
         realized_loss = sell_value - cost_basis
 
         # Only harvest if there's a loss
@@ -946,7 +946,7 @@ async def execute_harvest_all(
             continue
 
         # Calculate tax savings
-        tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.acquisition_date, today) else _ltcg_rate(today)
+        tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
         tax_savings = abs(realized_loss) * tax_rate
 
         # Create sell trade record
@@ -967,7 +967,7 @@ async def execute_harvest_all(
         # Update tax lot - mark as closed
         tax_lot.remaining_quantity = Decimal("0")
         tax_lot.is_closed = True
-        tax_lot.closed_at = datetime.utcnow()
+        tax_lot.closed_date = date.today()
 
         result = HarvestResult(
             lot_id=str(tax_lot.id),
@@ -1035,7 +1035,7 @@ async def get_ltcg_transitions(
 
     for tax_lot, security in lots_with_securities:
         # Calculate holding days and days to LTCG
-        days_to_ltcg = _days_to_ltcg(tax_lot.acquisition_date, today)
+        days_to_ltcg = _days_to_ltcg(tax_lot.purchase_date, today)
 
         # Only include positions approaching LTCG threshold.
         # None means the lot is already long-term.
@@ -1045,15 +1045,15 @@ async def get_ltcg_transitions(
         # Get current price
         current_price = await get_latest_price(security.id, db)
         if current_price is None:
-            current_price = tax_lot.cost_per_share
+            current_price = tax_lot.cost_per_unit
 
         remaining_qty = tax_lot.remaining_quantity
         current_value = remaining_qty * current_price
-        cost_basis = remaining_qty * tax_lot.cost_per_share
+        cost_basis = remaining_qty * tax_lot.cost_per_unit
         unrealized_gain = current_value - cost_basis
 
         # Calculate LTCG transition date (calendar months, not a day count)
-        ltcg_date = tax_lot.acquisition_date + relativedelta(
+        ltcg_date = tax_lot.purchase_date + relativedelta(
             months=rules.required_holding_months(_EQUITY, rules.resolve_regime(today))
         )
 
@@ -1071,7 +1071,7 @@ async def get_ltcg_transitions(
                 "lot_id": str(tax_lot.id),
                 "symbol": security.symbol,
                 "security_name": security.name,
-                "purchase_date": tax_lot.acquisition_date.isoformat(),
+                "purchase_date": tax_lot.purchase_date.isoformat(),
                 "ltcg_eligible_date": ltcg_date.isoformat(),
                 "days_to_ltcg": days_to_ltcg,
                 "quantity": float(remaining_qty),
@@ -1186,12 +1186,12 @@ async def get_tax_lots_simple(
         # Get current price
         current_price = await get_latest_price(security.id, db)
         if current_price is None:
-            current_price = tax_lot.cost_per_share
+            current_price = tax_lot.cost_per_unit
 
         # Calculate values
-        holding_days = (today - tax_lot.acquisition_date).days
+        holding_days = (today - tax_lot.purchase_date).days
         remaining_qty = float(tax_lot.remaining_quantity)
-        cost_basis = remaining_qty * float(tax_lot.cost_per_share)
+        cost_basis = remaining_qty * float(tax_lot.cost_per_unit)
         current_value = remaining_qty * float(current_price)
         unrealized_gain = current_value - cost_basis
 
@@ -1199,7 +1199,7 @@ async def get_tax_lots_simple(
             SimpleTaxLot(
                 id=str(tax_lot.id),
                 symbol=security.symbol,
-                purchase_date=tax_lot.acquisition_date.isoformat(),
+                purchase_date=tax_lot.purchase_date.isoformat(),
                 quantity=int(remaining_qty),
                 cost_basis=round(cost_basis, 2),
                 current_value=round(current_value, 2),
@@ -1261,11 +1261,11 @@ async def get_unrealized_gains_simple(
 
         remaining_qty = tax_lot.remaining_quantity
         current_value = remaining_qty * current_price
-        cost_basis = remaining_qty * tax_lot.cost_per_share
+        cost_basis = remaining_qty * tax_lot.cost_per_unit
         unrealized_gain = current_value - cost_basis
 
         # Classify as STCG or LTCG
-        is_ltcg = _is_ltcg(tax_lot.acquisition_date, today)
+        is_ltcg = _is_ltcg(tax_lot.purchase_date, today)
 
         if is_ltcg:
             unrealized_ltcg += unrealized_gain
@@ -1374,7 +1374,7 @@ async def get_harvesting_simple(
 
         remaining_qty = tax_lot.remaining_quantity
         current_value = remaining_qty * current_price
-        cost_basis = remaining_qty * tax_lot.cost_per_share
+        cost_basis = remaining_qty * tax_lot.cost_per_unit
         unrealized_gain = current_value - cost_basis
 
         # Only include positions with losses
@@ -1384,7 +1384,7 @@ async def get_harvesting_simple(
         unrealized_loss = abs(unrealized_gain)
 
         # Calculate potential tax savings
-        is_stcg = not _is_ltcg(tax_lot.acquisition_date, today)
+        is_stcg = not _is_ltcg(tax_lot.purchase_date, today)
         effective_rate = _stcg_rate(today) if is_stcg else _ltcg_rate(today)
         tax_savings = unrealized_loss * effective_rate
 
@@ -1458,7 +1458,7 @@ async def get_near_ltcg_simple(
 
     for tax_lot, security in lots_with_securities:
         # Calculate holding days and days to LTCG
-        days_to_ltcg = _days_to_ltcg(tax_lot.acquisition_date, today)
+        days_to_ltcg = _days_to_ltcg(tax_lot.purchase_date, today)
 
         # Only include positions approaching LTCG threshold.
         # None means the lot is already long-term.
@@ -1468,11 +1468,11 @@ async def get_near_ltcg_simple(
         # Get current price
         current_price = await get_latest_price(security.id, db)
         if current_price is None:
-            current_price = tax_lot.cost_per_share
+            current_price = tax_lot.cost_per_unit
 
         remaining_qty = tax_lot.remaining_quantity
         current_value = remaining_qty * current_price
-        cost_basis = remaining_qty * tax_lot.cost_per_share
+        cost_basis = remaining_qty * tax_lot.cost_per_unit
         unrealized_gain = current_value - cost_basis
 
         # Calculate tax savings from waiting

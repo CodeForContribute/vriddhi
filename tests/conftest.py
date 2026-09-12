@@ -22,7 +22,9 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
 from jose import jwt
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import StaticPool
 
 from vriddhi.api.main import app
@@ -310,6 +312,13 @@ def sample_regime_features() -> pd.DataFrame:
 # Test database URL - uses aiosqlite for async SQLite in-memory
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
+
+# The models use Postgres JSONB columns; let SQLite create them as plain JSON
+# so Base.metadata.create_all works for the in-memory test database.
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_for_sqlite(type_, compiler, **kw):
+    return "JSON"
+
 # JWT settings for test tokens
 TEST_JWT_SECRET = "test-secret-key-for-testing-only-do-not-use-in-production"
 TEST_JWT_ALGORITHM = "HS256"
@@ -561,11 +570,13 @@ async def test_tax_lots_db(
     tax_lots.append(
         TaxLot(
             id=uuid4(),
-            holding_id=reliance_holding.id,
+            portfolio_id=reliance_holding.portfolio_id,
             security_id=reliance.id,
             purchase_date=today - timedelta(days=400),  # LTCG eligible
+            purchase_price=Decimal("2400.00"),
             quantity=Decimal("70"),
             cost_per_unit=Decimal("2400.00"),
+            cost_basis=Decimal("168000.00"),
             remaining_quantity=Decimal("70"),
         )
     )
@@ -573,11 +584,13 @@ async def test_tax_lots_db(
     tax_lots.append(
         TaxLot(
             id=uuid4(),
-            holding_id=reliance_holding.id,
+            portfolio_id=reliance_holding.portfolio_id,
             security_id=reliance.id,
             purchase_date=today - timedelta(days=180),  # STCG
+            purchase_price=Decimal("2700.00"),
             quantity=Decimal("30"),
             cost_per_unit=Decimal("2700.00"),
+            cost_basis=Decimal("81000.00"),
             remaining_quantity=Decimal("30"),
         )
     )
@@ -589,13 +602,15 @@ async def test_tax_lots_db(
     tax_lots.append(
         TaxLot(
             id=uuid4(),
-            holding_id=tcs_holding.id,
+            portfolio_id=tcs_holding.portfolio_id,
             security_id=tcs.id,
             purchase_date=date(2017, 12, 1),  # Before grandfathering cutoff
+            purchase_price=Decimal("2800.00"),
             quantity=Decimal("50"),
             cost_per_unit=Decimal("2800.00"),
+            cost_basis=Decimal("140000.00"),
             remaining_quantity=Decimal("50"),
-            fmv_jan_2018=Decimal("3100.00"),  # Grandfathering FMV
+            fmv_grandfathering=Decimal("3100.00"),  # Grandfathering FMV
         )
     )
 

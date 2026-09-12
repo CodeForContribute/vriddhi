@@ -57,6 +57,7 @@ dependencies = [
     "python-jose[cryptography]>=3.3.0",
     "passlib[bcrypt]>=1.7.4",
     "cryptography>=42.0.0",
+    "pyotp>=2.9.0",
 
     # Validation & Settings
     "pydantic>=2.5.3",

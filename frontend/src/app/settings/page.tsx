@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { User, Bell, Shield, Palette, Moon, Sun, Loader2, Check, X, Eye, EyeOff, Download, Trash2, AlertTriangle, Smartphone, Monitor, LogOut } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -91,8 +92,12 @@ export default function SettingsPage() {
   // 2FA state
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [twoFactorSecret, setTwoFactorSecret] = useState('');
+  const [twoFactorQrUrl, setTwoFactorQrUrl] = useState('');
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [enablingTwoFactor, setEnablingTwoFactor] = useState(false);
+  // Shown once, right after 2FA is enabled; the server only keeps hashes
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [backupCodesRemaining, setBackupCodesRemaining] = useState(0);
 
   // Sessions state
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -111,7 +116,20 @@ export default function SettingsPage() {
     // Load user profile and notification preferences
     loadProfile();
     loadNotificationPreferences();
+    loadTwoFactorStatus();
   }, []);
+
+  const loadTwoFactorStatus = async () => {
+    try {
+      const response = await fetch('/api/proxy/auth/2fa/status');
+      if (!response.ok) return;
+      const data = await response.json();
+      setTwoFactorEnabled(Boolean(data.enabled));
+      setBackupCodesRemaining(data.backup_codes_remaining ?? 0);
+    } catch (error) {
+      console.error('Failed to load 2FA status:', error);
+    }
+  };
 
   const loadProfile = async () => {
     try {
@@ -277,12 +295,17 @@ export default function SettingsPage() {
         method: 'POST',
       });
 
-      if (!response.ok) throw new Error('Failed to setup 2FA');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(typeof errorData.detail === 'string' ? errorData.detail : 'Could not initialize 2FA setup');
+      }
 
       const data = await response.json();
       setTwoFactorSecret(data.secret);
-    } catch (error) {
-      toast.error('2FA Setup Failed', { description: 'Could not initialize 2FA setup' });
+      setTwoFactorQrUrl(data.qr_code_url);
+    } catch (error: any) {
+      toast.error('2FA Setup Failed', { description: error.message });
+      setShowTwoFactorModal(false);
     } finally {
       setEnablingTwoFactor(false);
     }
@@ -302,16 +325,56 @@ export default function SettingsPage() {
         body: JSON.stringify({ code: twoFactorCode }),
       });
 
-      if (!response.ok) throw new Error('Invalid verification code');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(typeof errorData.detail === 'string' ? errorData.detail : 'Invalid verification code');
+      }
 
+      const data = await response.json();
       setTwoFactorEnabled(true);
+      setBackupCodes(data.backup_codes || []);
+      setBackupCodesRemaining((data.backup_codes || []).length);
+      setTwoFactorSecret('');
+      setTwoFactorQrUrl('');
+      setTwoFactorCode('');
       toast.success('2FA Enabled', { description: 'Two-factor authentication is now active' });
-      setShowTwoFactorModal(false);
     } catch (error: any) {
       toast.error('Verification Failed', { description: error.message });
     } finally {
       setEnablingTwoFactor(false);
     }
+  };
+
+  const handleDisableTwoFactor = async () => {
+    setEnablingTwoFactor(true);
+    try {
+      const response = await fetch('/api/proxy/auth/2fa/disable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: twoFactorCode.trim() }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(typeof errorData.detail === 'string' ? errorData.detail : 'Could not disable 2FA');
+      }
+
+      setTwoFactorEnabled(false);
+      setBackupCodesRemaining(0);
+      setTwoFactorCode('');
+      setShowTwoFactorModal(false);
+      toast.success('2FA Disabled', { description: 'Two-factor authentication has been turned off' });
+    } catch (error: any) {
+      toast.error('Disable Failed', { description: error.message });
+    } finally {
+      setEnablingTwoFactor(false);
+    }
+  };
+
+  const closeTwoFactorModal = () => {
+    setShowTwoFactorModal(false);
+    setBackupCodes([]);
+    setTwoFactorCode('');
   };
 
   // Load sessions
@@ -822,7 +885,7 @@ export default function SettingsPage() {
       </Dialog>
 
       {/* Two-Factor Auth Modal */}
-      <Dialog open={showTwoFactorModal} onOpenChange={setShowTwoFactorModal}>
+      <Dialog open={showTwoFactorModal} onOpenChange={(open) => (open ? setShowTwoFactorModal(true) : closeTwoFactorModal())}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Two-Factor Authentication</DialogTitle>
@@ -838,9 +901,7 @@ export default function SettingsPage() {
                 {twoFactorSecret ? (
                   <>
                     <div className="flex justify-center p-4 bg-white rounded-lg">
-                      <div className="w-48 h-48 bg-gray-100 flex items-center justify-center text-xs text-muted-foreground">
-                        QR Code for: {twoFactorSecret.slice(0, 8)}...
-                      </div>
+                      <QRCodeSVG value={twoFactorQrUrl} size={192} />
                     </div>
                     <p className="text-sm text-center text-muted-foreground">
                       Or enter this code manually: <code className="bg-muted px-2 py-1 rounded">{twoFactorSecret}</code>
@@ -864,21 +925,57 @@ export default function SettingsPage() {
                 )}
               </>
             )}
-            {twoFactorEnabled && (
-              <div className="text-center py-4">
-                <div className="w-16 h-16 mx-auto mb-4 bg-green-100 rounded-full flex items-center justify-center">
-                  <Check className="h-8 w-8 text-green-600" />
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  Your account is protected with two-factor authentication
+            {twoFactorEnabled && backupCodes.length > 0 && (
+              <div className="space-y-3">
+                <p className="text-sm font-medium">Save your backup codes</p>
+                <p className="text-xs text-muted-foreground">
+                  Each code signs you in once if you lose your authenticator. They will not be shown again.
                 </p>
+                <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-3 font-mono text-sm">
+                  {backupCodes.map((code) => (
+                    <span key={code} className="text-center">{code}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {twoFactorEnabled && backupCodes.length === 0 && (
+              <div className="space-y-4">
+                <div className="text-center">
+                  <div className="w-16 h-16 mx-auto mb-4 bg-green-100 rounded-full flex items-center justify-center">
+                    <Check className="h-8 w-8 text-green-600" />
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Your account is protected with two-factor authentication.
+                    {' '}{backupCodesRemaining} backup {backupCodesRemaining === 1 ? 'code' : 'codes'} left.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">To turn off 2FA, enter a current code or a backup code</label>
+                  <input
+                    type="text"
+                    value={twoFactorCode}
+                    onChange={(e) => setTwoFactorCode(e.target.value.slice(0, 16))}
+                    placeholder="000000"
+                    autoComplete="one-time-code"
+                    className="h-10 w-full rounded-md border bg-background px-3 text-sm text-center tracking-widest"
+                  />
+                </div>
               </div>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowTwoFactorModal(false)}>
-              {twoFactorEnabled ? 'Close' : 'Cancel'}
+            <Button variant="outline" onClick={closeTwoFactorModal}>
+              {twoFactorEnabled ? (backupCodes.length > 0 ? "I've saved them" : 'Close') : 'Cancel'}
             </Button>
+            {twoFactorEnabled && backupCodes.length === 0 && (
+              <Button
+                variant="destructive"
+                onClick={handleDisableTwoFactor}
+                disabled={enablingTwoFactor || twoFactorCode.trim().length < 6}
+              >
+                {enablingTwoFactor ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Disable 2FA'}
+              </Button>
+            )}
             {!twoFactorEnabled && twoFactorSecret && (
               <Button onClick={handleVerifyTwoFactor} disabled={enablingTwoFactor || twoFactorCode.length !== 6}>
                 {enablingTwoFactor ? (

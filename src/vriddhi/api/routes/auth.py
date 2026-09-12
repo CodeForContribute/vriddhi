@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vriddhi.api.dependencies import get_db, get_redis
 from vriddhi.config import settings
 from vriddhi.data.models import BrokerConnection, User
+from vriddhi.utils import totp
 from vriddhi.utils.encryption import decrypt_value, encrypt_value
 
 logger = structlog.get_logger(__name__)
@@ -351,6 +352,19 @@ async def login(
             detail="User account is disabled",
         )
 
+    if user.two_factor_enabled:
+        raise two_factor_required(user)
+
+    return await start_session(user, request, db, redis_client)
+
+
+async def start_session(
+    user: User,
+    request: Request,
+    db: AsyncSession,
+    redis_client: redis.Redis,
+) -> Token:
+    """Record the login, create a Redis session, and issue session-bound tokens."""
     # Update last login timestamp
     user.last_login_at = datetime.utcnow()
     await db.flush()
@@ -402,35 +416,62 @@ async def login(
 
 
 @router.post("/refresh", response_model=Token)
-async def refresh_token(token_request: TokenRefresh):
+async def refresh_token(
+    token_request: TokenRefresh,
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
     """
     Refresh access token using refresh token.
+
+    The user is re-read from the database so the new access token carries the
+    same claims as one issued at login (get_current_user rejects tokens without
+    an email), and so disabled accounts and revoked sessions cannot refresh.
     """
+    invalid = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid refresh token",
+    )
+
     try:
         payload = jwt.decode(
             token_request.refresh_token,
             settings.jwt.secret_key.get_secret_value(),
             algorithms=[settings.jwt.algorithm],
         )
-
-        user_id: str = payload.get("sub")
-        token_type: str = payload.get("type")
-
-        if user_id is None or token_type != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token",
-            )
-
     except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token",
-        )
+        raise invalid
 
-    # Create new tokens
-    access_token = create_access_token(data={"sub": user_id})
-    new_refresh_token = create_refresh_token(data={"sub": user_id})
+    user_id: str | None = payload.get("sub")
+    session_id: str | None = payload.get("session_id")
+
+    if user_id is None or payload.get("type") != "refresh":
+        raise invalid
+
+    try:
+        user_uuid = UUID(user_id)
+    except ValueError:
+        raise invalid
+
+    result = await db.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise invalid
+
+    # Tokens issued by /login are bound to a Redis session; revoking the
+    # session (logout, /sessions/revoke-all, account deletion) must also stop
+    # its refresh token from minting new access tokens.
+    if session_id and not await redis_client.exists(f"session:{user_id}:{session_id}"):
+        raise invalid
+
+    claims = {"sub": str(user.id), "email": user.email}
+    if session_id:
+        claims["session_id"] = session_id
+
+    access_token = create_access_token(data=claims)
+    new_refresh_token = create_refresh_token(
+        data={"sub": str(user.id), **({"session_id": session_id} if session_id else {})}
+    )
 
     return Token(
         access_token=access_token,
@@ -815,18 +856,95 @@ async def update_user_profile(
 # =============================================================================
 
 
+TWO_FACTOR_CHALLENGE_MINUTES = 5
+TWO_FACTOR_MAX_FAILURES = 5
+TWO_FACTOR_LOCKOUT_SECONDS = 15 * 60
+
+
+def create_two_factor_challenge(user_id: str) -> str:
+    """Short-lived token proving the first factor passed; exchanged at /2fa/login."""
+    expire = datetime.utcnow() + timedelta(minutes=TWO_FACTOR_CHALLENGE_MINUTES)
+    return jwt.encode(
+        {"sub": user_id, "type": "2fa_challenge", "exp": expire, "jti": secrets.token_hex(16)},
+        settings.jwt.secret_key.get_secret_value(),
+        algorithm=settings.jwt.algorithm,
+    )
+
+
+def two_factor_required(user: User) -> HTTPException:
+    """
+    Error returned by every login flow when the account has 2FA enabled.
+
+    The client re-submits the challenge token with a code to /2fa/login.
+    """
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={
+            "code": "two_factor_required",
+            "message": "Enter the code from your authenticator app",
+            "challenge_token": create_two_factor_challenge(str(user.id)),
+        },
+    )
+
+
+async def check_second_factor(user: User, code: str, redis_client: redis.Redis) -> bool:
+    """
+    Verify a TOTP or backup code for a user with 2FA enabled.
+
+    Enforces lockout after repeated failures and rejects replay of a TOTP code
+    inside its validity window. A matched backup code is removed from the user;
+    the caller's session commits that change.
+    """
+    fail_key = f"2fa_failures:{user.id}"
+    failures = await redis_client.get(fail_key)
+    if failures and int(failures) >= TWO_FACTOR_MAX_FAILURES:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many incorrect codes. Try again in 15 minutes.",
+        )
+
+    ok = False
+    if totp.is_totp_format(code):
+        secret = decrypt_value(
+            user.two_factor_secret_encrypted or "",
+            settings.security.encryption_key.get_secret_value(),
+        )
+        if secret and totp.verify_totp(secret, code):
+            # valid_window=1 accepts a code for ~90s; only the first use counts.
+            ok = bool(await redis_client.set(f"2fa_used:{user.id}:{code}", "1", ex=90, nx=True))
+    else:
+        remaining = totp.consume_backup_code(code, user.two_factor_backup_codes or [])
+        if remaining is not None:
+            user.two_factor_backup_codes = remaining
+            ok = True
+
+    if ok:
+        await redis_client.delete(fail_key)
+    else:
+        await redis_client.incr(fail_key)
+        await redis_client.expire(fail_key, TWO_FACTOR_LOCKOUT_SECONDS)
+    return ok
+
+
+async def _load_user(current_user: dict, db: AsyncSession) -> User:
+    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
 class TwoFactorSetupResponse(BaseModel):
     """Response for 2FA setup initiation."""
 
     secret: str
     qr_code_url: str
-    backup_codes: list[str]
 
 
 class TwoFactorVerifyRequest(BaseModel):
-    """Request to verify 2FA code."""
+    """Request carrying a TOTP code (or, where accepted, a backup code)."""
 
-    code: str
+    code: str = Field(..., min_length=6, max_length=16)
 
 
 class TwoFactorVerifyResponse(BaseModel):
@@ -834,35 +952,47 @@ class TwoFactorVerifyResponse(BaseModel):
 
     verified: bool
     message: str
+    backup_codes: list[str] = Field(
+        default_factory=list,
+        description="One-time backup codes, returned only when 2FA is first enabled",
+    )
+
+
+class TwoFactorLoginRequest(BaseModel):
+    """Second step of login for accounts with 2FA enabled."""
+
+    challenge_token: str
+    code: str = Field(..., min_length=6, max_length=16)
 
 
 @router.post("/2fa/setup", response_model=TwoFactorSetupResponse)
-async def setup_two_factor(current_user: dict = Depends(get_current_user)):
+async def setup_two_factor(
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """
-    Initialize 2FA setup for the current user.
-    Returns a secret key and QR code URL for authenticator apps.
+    Start 2FA setup: generate and store a new TOTP secret.
+
+    2FA is not enabled until a code from the secret is confirmed at /2fa/verify.
     """
-    import base64
-    import secrets
+    user = await _load_user(current_user, db)
+    if user.two_factor_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Two-factor authentication is already enabled",
+        )
 
-    # Generate a mock secret (in production, use pyotp)
-    secret = base64.b32encode(secrets.token_bytes(20)).decode("utf-8")
-
-    # Generate mock backup codes
-    backup_codes = [f"{secrets.randbelow(1000000):06d}" for _ in range(8)]
-
-    # Generate QR code URL (otpauth format)
-    user_email = current_user.get("email", "user@example.com")
-    qr_code_url = (
-        f"otpauth://totp/Vriddhi:{user_email}?secret={secret}&issuer=Vriddhi"
+    secret = totp.generate_secret()
+    user.two_factor_secret_encrypted = encrypt_value(
+        secret, settings.security.encryption_key.get_secret_value()
     )
+    await db.flush()
 
-    logger.info("2fa_setup_initiated", user_id=current_user.get("sub"))
+    logger.info("2fa_setup_initiated", user_id=str(user.id))
 
     return TwoFactorSetupResponse(
         secret=secret,
-        qr_code_url=qr_code_url,
-        backup_codes=backup_codes,
+        qr_code_url=totp.provisioning_uri(secret, user.email),
     )
 
 
@@ -870,21 +1000,45 @@ async def setup_two_factor(current_user: dict = Depends(get_current_user)):
 async def verify_two_factor(
     request: TwoFactorVerifyRequest,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Verify a 2FA code and enable 2FA for the user.
+    Confirm a code from the authenticator app and enable 2FA.
+
+    Returns one-time backup codes; they are stored hashed and cannot be shown again.
     """
-    # In development, accept any 6-digit code
-    if len(request.code) == 6 and request.code.isdigit():
-        logger.info("2fa_verified", user_id=current_user.get("sub"))
-        return TwoFactorVerifyResponse(
-            verified=True,
-            message="Two-factor authentication has been enabled successfully.",
+    user = await _load_user(current_user, db)
+    if user.two_factor_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Two-factor authentication is already enabled",
+        )
+    if not user.two_factor_secret_encrypted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Start two-factor setup first",
         )
 
+    secret = decrypt_value(
+        user.two_factor_secret_encrypted, settings.security.encryption_key.get_secret_value()
+    )
+    if not secret or not totp.verify_totp(secret, request.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid verification code. Please try again.",
+        )
+
+    backup_codes, backup_hashes = totp.generate_backup_codes()
+    user.two_factor_enabled = True
+    user.two_factor_backup_codes = backup_hashes
+    await db.flush()
+
+    logger.info("2fa_enabled", user_id=str(user.id))
+
     return TwoFactorVerifyResponse(
-        verified=False,
-        message="Invalid verification code. Please try again.",
+        verified=True,
+        message="Two-factor authentication has been enabled successfully.",
+        backup_codes=backup_codes,
     )
 
 
@@ -892,6 +1046,7 @@ class TwoFactorStatusResponse(BaseModel):
     """Response for 2FA status check."""
 
     enabled: bool
+    backup_codes_remaining: int = 0
 
 
 @router.get("/2fa/status", response_model=TwoFactorStatusResponse)
@@ -902,27 +1057,97 @@ async def get_two_factor_status(
     """
     Get current 2FA status for the user.
     """
-    # Fetch user from database to check 2FA status
-    result = await db.execute(select(User).where(User.id == UUID(current_user["user_id"])))
-    user = result.scalar_one_or_none()
-
-    # Check if user has 2FA enabled (assuming there's a field for this)
-    # For now, return false as 2FA is not fully implemented in the data model
-    enabled = False
-    if user and hasattr(user, "two_factor_enabled"):
-        enabled = user.two_factor_enabled or False
-
-    logger.info("2fa_status_checked", user_id=current_user.get("user_id"), enabled=enabled)
-    return TwoFactorStatusResponse(enabled=enabled)
+    user = await _load_user(current_user, db)
+    return TwoFactorStatusResponse(
+        enabled=user.two_factor_enabled,
+        backup_codes_remaining=len(user.two_factor_backup_codes or []),
+    )
 
 
-@router.delete("/2fa")
-async def disable_two_factor(current_user: dict = Depends(get_current_user)):
+@router.post("/2fa/disable")
+async def disable_two_factor(
+    request: TwoFactorVerifyRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
     """
-    Disable 2FA for the current user.
+    Disable 2FA. Requires a current TOTP code or a backup code, so a stolen
+    access token alone cannot strip the second factor.
     """
-    logger.info("2fa_disabled", user_id=current_user.get("sub"))
+    user = await _load_user(current_user, db)
+    if not user.two_factor_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Two-factor authentication is not enabled",
+        )
+
+    if not await check_second_factor(user, request.code, redis_client):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid code",
+        )
+
+    user.two_factor_enabled = False
+    user.two_factor_secret_encrypted = None
+    user.two_factor_backup_codes = None
+    await db.flush()
+
+    logger.info("2fa_disabled", user_id=str(user.id))
     return {"status": "disabled", "message": "Two-factor authentication has been disabled."}
+
+
+@router.post("/2fa/login", response_model=Token)
+async def two_factor_login(
+    request: Request,
+    body: TwoFactorLoginRequest,
+    db: AsyncSession = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    Complete login for a 2FA account: exchange the challenge token from
+    /login (or Google sign-in) plus a TOTP or backup code for session tokens.
+    """
+    invalid = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Login challenge is invalid or expired. Please sign in again.",
+    )
+    try:
+        payload = jwt.decode(
+            body.challenge_token,
+            settings.jwt.secret_key.get_secret_value(),
+            algorithms=[settings.jwt.algorithm],
+        )
+    except JWTError:
+        raise invalid
+
+    if payload.get("type") != "2fa_challenge" or not payload.get("sub") or not payload.get("jti"):
+        raise invalid
+
+    try:
+        user_uuid = UUID(payload["sub"])
+    except ValueError:
+        raise invalid
+
+    result = await db.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active or not user.two_factor_enabled:
+        raise invalid
+
+    if await redis_client.exists(f"2fa_challenge_used:{payload['jti']}"):
+        raise invalid
+
+    if not await check_second_factor(user, body.code, redis_client):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid code",
+        )
+
+    await redis_client.set(
+        f"2fa_challenge_used:{payload['jti']}", "1", ex=TWO_FACTOR_CHALLENGE_MINUTES * 60
+    )
+    logger.info("2fa_login_completed", user_id=str(user.id))
+    return await start_session(user, request, db, redis_client)
 
 
 # =============================================================================
@@ -1099,13 +1324,6 @@ async def google_callback(
     await db.flush()
     await db.refresh(user)
 
-    # Create JWT tokens
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
-    refresh_token = create_refresh_token(data={"sub": str(user.id)})
-
-    logger.info("google_oauth_completed", email=email, user_id=str(user.id), is_new=user is None)
-
-    # Redirect to frontend with tokens
     from fastapi.responses import RedirectResponse
 
     if not settings.security.allowed_origins:
@@ -1114,6 +1332,19 @@ async def google_callback(
             detail="Server misconfigured: no allowed origins set",
         )
     frontend_url = settings.security.allowed_origins[0]
+
+    # Google proves the first factor only; 2FA accounts finish at /2fa/login.
+    if user.two_factor_enabled:
+        challenge = create_two_factor_challenge(str(user.id))
+        return RedirectResponse(url=f"{frontend_url}/auth/callback?two_factor_challenge={challenge}")
+
+    # Create JWT tokens
+    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+
+    logger.info("google_oauth_completed", email=email, user_id=str(user.id), is_new=user is None)
+
+    # Redirect to frontend with tokens
     redirect_url = f"{frontend_url}/auth/callback?access_token={access_token}&refresh_token={refresh_token}&expires_in={settings.jwt.access_token_expire_minutes * 60}"
 
     return RedirectResponse(url=redirect_url)
@@ -1212,6 +1443,9 @@ async def google_token_exchange(
 
     await db.flush()
     await db.refresh(user)
+
+    if user.two_factor_enabled:
+        raise two_factor_required(user)
 
     # Create JWT tokens
     access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
