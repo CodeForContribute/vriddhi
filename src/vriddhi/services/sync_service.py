@@ -592,7 +592,7 @@ class SyncService:
         - Bonuses: Adjusts quantity and cost basis
         """
         from vriddhi.data.ingestion.corporate_actions import CorporateActionsClient
-        from vriddhi.data.models import CorporateAction, CorporateActionType, Security
+        from vriddhi.data.models import CorporateActionType
         from datetime import timedelta
 
         actions: list[CorporateActionSync] = []
@@ -765,7 +765,7 @@ class SyncService:
         description: str,
     ) -> None:
         """Save corporate action to database."""
-        from vriddhi.data.models import CorporateAction, Security
+        from vriddhi.data.models import CorporateAction, CorporateActionType, Security
 
         if not self.db:
             return
@@ -798,16 +798,32 @@ class SyncService:
                 return
 
             # Create new corporate action record
+            # The table stores event-specific fields in `details` and the price
+            # multiplier in `adjustment_factor`: a 5:1 split makes a share worth
+            # a fifth (1/5), a 1:2 bonus leaves 2 shares' value spread over 3.
+            details: dict[str, str] = {}
+            adjustment_factor = Decimal("1.0")
+
+            if ratio_num and ratio_den:
+                details["ratio_numerator"] = str(ratio_num)
+                details["ratio_denominator"] = str(ratio_den)
+                if action_type == CorporateActionType.SPLIT and ratio_num > 0:
+                    adjustment_factor = ratio_den / ratio_num
+                elif action_type == CorporateActionType.BONUS and (ratio_num + ratio_den) > 0:
+                    adjustment_factor = ratio_den / (ratio_num + ratio_den)
+            if amount is not None:
+                details["amount"] = str(amount)
+            if description:
+                details["description"] = description
+
             new_action = CorporateAction(
                 id=uuid4(),
                 security_id=security.id,
                 action_type=action_type,
                 ex_date=ex_date,
                 record_date=record_date,
-                ratio_numerator=ratio_num,
-                ratio_denominator=ratio_den,
-                amount=amount,
-                description=description,
+                details=details,
+                adjustment_factor=adjustment_factor.quantize(Decimal("0.000001")),
                 is_processed=False,
             )
 

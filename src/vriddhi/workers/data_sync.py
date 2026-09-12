@@ -17,7 +17,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from vriddhi.config import get_settings
-from vriddhi.data.models import FIIDIIFlow, MutualFundNAV, OptimizationJob, Price, Security
+from vriddhi.data.models import (
+    FIIDIIFlow,
+    MutualFundNAV,
+    OptimizationJob,
+    Price,
+    Security,
+    SecurityType,
+)
 from vriddhi.workers.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
@@ -76,8 +83,7 @@ async def _sync_prices_async(symbols: list[str] = None):
                     prices = await client.get_prices(batch, period="1d")
 
                     for symbol, price_data in prices.items():
-                        if price_data:
-                            await _upsert_price(db, symbol, price_data)
+                        if price_data and await _upsert_price(db, symbol, price_data):
                             synced += 1
                         else:
                             errors += 1
@@ -101,37 +107,47 @@ async def _sync_prices_async(symbols: list[str] = None):
             raise
 
 
-async def _upsert_price(db: AsyncSession, symbol: str, price_data: dict):
-    """Insert or update price record."""
+async def _upsert_price(db: AsyncSession, symbol: str, price_data: dict) -> bool:
+    """
+    Insert or update one daily price row.
+
+    Prices are keyed by (security_id, date), so the symbol has to be resolved
+    first. Returns False when the symbol is not a security we track.
+    """
     price_date = price_data.get("date", date.today())
 
-    # Check if exists
+    result = await db.execute(select(Security.id).where(Security.symbol == symbol))
+    security_id = result.scalar_one_or_none()
+    if security_id is None:
+        logger.warning("price_sync_unknown_symbol", symbol=symbol)
+        return False
+
+    close = Decimal(str(price_data.get("close", 0)))
+    values = {
+        "open": Decimal(str(price_data.get("open", 0))),
+        "high": Decimal(str(price_data.get("high", 0))),
+        "low": Decimal(str(price_data.get("low", 0))),
+        "close": close,
+        "volume": int(price_data.get("volume", 0) or 0),
+        # adj_close is NOT NULL; fall back to the close when the feed omits it.
+        "adj_close": Decimal(str(price_data.get("adj_close", price_data.get("close", 0)))),
+    }
+
     result = await db.execute(
         select(Price).where(
-            Price.symbol == symbol,
+            Price.security_id == security_id,
             Price.date == price_date,
         )
     )
     existing = result.scalar_one_or_none()
 
     if existing:
-        existing.open = Decimal(str(price_data.get("open", 0)))
-        existing.high = Decimal(str(price_data.get("high", 0)))
-        existing.low = Decimal(str(price_data.get("low", 0)))
-        existing.close = Decimal(str(price_data.get("close", 0)))
-        existing.volume = price_data.get("volume", 0)
-        existing.updated_at = datetime.now()
+        for field, value in values.items():
+            setattr(existing, field, value)
     else:
-        price = Price(
-            symbol=symbol,
-            date=price_date,
-            open=Decimal(str(price_data.get("open", 0))),
-            high=Decimal(str(price_data.get("high", 0))),
-            low=Decimal(str(price_data.get("low", 0))),
-            close=Decimal(str(price_data.get("close", 0))),
-            volume=price_data.get("volume", 0),
-        )
-        db.add(price)
+        db.add(Price(security_id=security_id, date=price_date, **values))
+
+    return True
 
 
 @celery_app.task(
@@ -165,8 +181,8 @@ async def _sync_prices_eod_async():
 
             synced = 0
             for record in bhavcopy:
-                await _upsert_price(db, record["symbol"], record)
-                synced += 1
+                if await _upsert_price(db, record["symbol"], record):
+                    synced += 1
 
             await db.commit()
 
@@ -207,42 +223,70 @@ async def _sync_nav_async():
                 logger.warning("nav_data_not_available")
                 return {"synced": 0}
 
+            # NAVs are keyed by security_id, so only schemes we already track are
+            # updated. AMFI publishes ~10,000 schemes nightly and creating a
+            # Security row for each would be noise; a fund enters the table when
+            # a user actually holds it (broker sync or CSV import).
+            result = await db.execute(
+                select(Security).where(Security.security_type == SecurityType.MUTUAL_FUND)
+            )
+            tracked = result.scalars().all()
+            by_amfi_code = {s.amfi_code: s for s in tracked if s.amfi_code}
+            by_isin = {s.isin: s for s in tracked if s.isin}
+
             synced = 0
-            nav_date = date.today()
+            skipped = 0
 
             for nav_data in navs:
-                scheme_code = nav_data.get("scheme_code")
-                if not scheme_code:
+                scheme_code = str(nav_data.get("scheme_code") or "")
+                nav_value = nav_data.get("nav")
+                if not scheme_code or nav_value in (None, ""):
                     continue
 
-                # Check if exists
+                security = by_amfi_code.get(scheme_code)
+                if security is None:
+                    # Funds imported by ISIN have no AMFI code yet; match once
+                    # and backfill it so later runs hit the fast path.
+                    for isin_field in ("isin_growth", "isin_dividend"):
+                        isin = nav_data.get(isin_field)
+                        if isin and isin in by_isin:
+                            security = by_isin[isin]
+                            security.amfi_code = scheme_code
+                            by_amfi_code[scheme_code] = security
+                            break
+
+                if security is None:
+                    skipped += 1
+                    continue
+
+                nav_day = nav_data.get("nav_date") or date.today()
+
                 result = await db.execute(
                     select(MutualFundNAV).where(
-                        MutualFundNAV.scheme_code == scheme_code,
-                        MutualFundNAV.date == nav_date,
+                        MutualFundNAV.security_id == security.id,
+                        MutualFundNAV.date == nav_day,
                     )
                 )
                 existing = result.scalar_one_or_none()
 
                 if existing:
-                    existing.nav = Decimal(str(nav_data.get("nav", 0)))
-                    existing.updated_at = datetime.now()
+                    existing.nav = Decimal(str(nav_value))
                 else:
-                    nav = MutualFundNAV(
-                        scheme_code=scheme_code,
-                        scheme_name=nav_data.get("scheme_name", ""),
-                        amc_code=nav_data.get("amc_code", ""),
-                        date=nav_date,
-                        nav=Decimal(str(nav_data.get("nav", 0))),
+                    db.add(
+                        MutualFundNAV(
+                            security_id=security.id,
+                            date=nav_day,
+                            nav=Decimal(str(nav_value)),
+                            source="amfi",
+                        )
                     )
-                    db.add(nav)
 
                 synced += 1
 
             await db.commit()
 
-            logger.info("nav_sync_completed", synced=synced)
-            return {"synced": synced}
+            logger.info("nav_sync_completed", synced=synced, skipped_untracked=skipped)
+            return {"synced": synced, "skipped": skipped}
 
         except Exception as e:
             logger.error("nav_sync_failed", error=str(e))
