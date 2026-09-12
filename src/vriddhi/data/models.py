@@ -21,7 +21,6 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -73,6 +72,7 @@ class CorporateActionType(str, enum.Enum):
     BUYBACK = "buyback"
     MERGER = "merger"
     DEMERGER = "demerger"
+    DELISTING = "delisting"
 
 
 class TradeType(str, enum.Enum):
@@ -89,6 +89,25 @@ class OrderType(str, enum.Enum):
     LIMIT = "limit"
     SL = "sl"
     SL_M = "sl_m"
+
+
+class OrderStatus(str, enum.Enum):
+    """Execution status of a trade, matching the `orderstatus` database enum."""
+
+    PENDING = "pending"
+    PLACED = "placed"
+    PARTIAL = "partial"
+    FILLED = "filled"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+
+
+class TaxType(str, enum.Enum):
+    """Capital gains classification, matching the `taxtype` database enum."""
+
+    STCG = "stcg"
+    LTCG = "ltcg"
+    DEBT_GAIN = "debt_gain"
 
 
 class OptimizationStatus(str, enum.Enum):
@@ -256,6 +275,9 @@ class Portfolio(Base):
     risk_tolerance: Mapped[str] = mapped_column(
         String(20), default="moderate"
     )  # conservative, moderate, aggressive
+    benchmark_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=True
+    )
     constraints: Mapped[dict] = mapped_column(JSONB, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -449,25 +471,45 @@ class Trade(Base):
     security_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("securities.id"), nullable=False
     )
-    trade_type: Mapped[TradeType] = mapped_column(Enum(TradeType), nullable=False)
-    order_type: Mapped[OrderType] = mapped_column(Enum(OrderType), default=OrderType.MARKET)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
-    price: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    total_value: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
-    brokerage: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
-    stt: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
-    other_charges: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
-    total_charges: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
-    net_value: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    side: Mapped[TradeType] = mapped_column(
+        Enum(TradeType, name="orderside", values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    brokerage: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False, default=Decimal("0"))
+    stt: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False, default=Decimal("0"))
+    stamp_duty: Mapped[Decimal] = mapped_column(
+        Numeric(12, 4), nullable=False, default=Decimal("0")
+    )
+    exchange_fees: Mapped[Decimal] = mapped_column(
+        Numeric(12, 4), nullable=False, default=Decimal("0")
+    )
+    gst: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False, default=Decimal("0"))
+    total_charges: Mapped[Decimal] = mapped_column(
+        Numeric(12, 4), nullable=False, default=Decimal("0")
+    )
     trade_date: Mapped[date] = mapped_column(Date, nullable=False)
     settlement_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[OrderStatus] = mapped_column(
+        Enum(OrderStatus, name="orderstatus", values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        default=OrderStatus.FILLED,
+    )
     broker: Mapped[str | None] = mapped_column(String(50), nullable=True)
     broker_order_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    exchange: Mapped[Exchange | None] = mapped_column(
-        Enum(Exchange, values_callable=lambda x: [e.value for e in x]), nullable=True
+    realized_gain: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    tax_type: Mapped[TaxType | None] = mapped_column(
+        Enum(TaxType, name="taxtype", values_callable=lambda x: [e.value for e in x]),
+        nullable=True,
     )
-    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    optimization_run_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("optimization_runs.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+    )
 
     # Relationships
     portfolio: Mapped["Portfolio"] = relationship("Portfolio", back_populates="trades")
@@ -581,25 +623,32 @@ class CorporateAction(Base):
         PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False
     )
     action_type: Mapped[CorporateActionType] = mapped_column(
-        Enum(CorporateActionType), nullable=False
+        Enum(
+            CorporateActionType,
+            name="corporateactiontype",
+            values_callable=lambda x: [e.value for e in x],
+        ),
+        nullable=False,
     )
     ex_date: Mapped[date] = mapped_column(Date, nullable=False)
     record_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    ratio_numerator: Mapped[Decimal | None] = mapped_column(
-        Numeric(10, 4), nullable=True
-    )  # For splits/bonus
-    ratio_denominator: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
-    amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)  # For dividends
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    is_processed: Mapped[bool] = mapped_column(Boolean, default=False)
-    processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Event-specific payload: ratio_numerator/ratio_denominator for splits and
+    # bonuses, amount for dividends, description for anything else.
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # Multiplier applied to historical prices/quantities, e.g. 0.5 for a 1:2 split.
+    adjustment_factor: Mapped[Decimal] = mapped_column(
+        Numeric(10, 6), nullable=False, default=Decimal("1.0")
+    )
+    is_processed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+    )
 
     # Relationships
     security: Mapped["Security"] = relationship("Security", back_populates="corporate_actions")
 
     __table_args__ = (
-        Index("ix_corporate_actions_security_date", "security_id", "ex_date"),
+        Index("ix_corporate_actions_security_type", "security_id", "action_type"),
         Index("ix_corporate_actions_ex_date", "ex_date"),
     )
 
@@ -615,13 +664,24 @@ class DeviceToken(Base):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     token: Mapped[str] = mapped_column(String(512), nullable=False)
-    platform: Mapped[DevicePlatform] = mapped_column(Enum(DevicePlatform), nullable=False)
+    platform: Mapped[DevicePlatform] = mapped_column(
+        Enum(
+            DevicePlatform,
+            name="deviceplatform",
+            values_callable=lambda x: [e.value for e in x],
+        ),
+        nullable=False,
+    )
     device_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     device_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     app_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_used_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+    )
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="device_tokens")
@@ -712,22 +772,29 @@ class FactorExposure(Base):
     security_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("securities.id", ondelete="CASCADE"), nullable=False
     )
-    date: Mapped[date] = mapped_column(Date, nullable=False)
-    market_beta: Mapped[float | None] = mapped_column(Float, nullable=True)
-    size_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    value_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    momentum_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    quality_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    volatility_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    liquidity_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
-    sector_exposure: Mapped[dict] = mapped_column(JSONB, default=dict)
-    r_squared: Mapped[float | None] = mapped_column(Float, nullable=True)
-    model_version: Mapped[str] = mapped_column(String(50), default="v1")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    # India-specific factor set: the usual style factors plus the ones that
+    # actually explain Indian single-stock returns (FII ownership, promoter
+    # holding, PSU status, export exposure).
+    market_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    size_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    value_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    momentum_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    quality_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    low_vol_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    fii_ownership_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    promoter_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    psu_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    liquidity_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    export_beta: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    specific_risk: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+    )
 
     __table_args__ = (
-        UniqueConstraint("security_id", "date", "model_version", name="uq_factor_exposure"),
-        Index("ix_factor_exposures_security_date", "security_id", "date"),
+        UniqueConstraint("security_id", "as_of_date", name="uq_factor_security_date"),
+        Index("ix_factor_exposures_as_of_date", "as_of_date"),
     )
 
 
@@ -781,7 +848,14 @@ class WatchlistItem(Base):
     )
     symbol: Mapped[str] = mapped_column(String(50), nullable=False)
     item_type: Mapped[WatchlistItemType] = mapped_column(
-        Enum(WatchlistItemType, name="watchlistitemtype", create_constraint=False),
+        # values_callable is required: without it SQLAlchemy sends the member
+        # NAME ("STOCK") while the database enum stores lowercase labels.
+        Enum(
+            WatchlistItemType,
+            name="watchlistitemtype",
+            create_constraint=False,
+            values_callable=lambda x: [e.value for e in x],
+        ),
         nullable=False,
         default=WatchlistItemType.STOCK,
     )

@@ -112,6 +112,18 @@ jobs:
         run: |
           pytest tests/unit/ -v --cov=src/vriddhi --cov-report=xml --cov-report=html
 
+      # Required by tests/integration/test_schema_matches_models.py, which
+      # compares the ORM models against the real migrated schema. Without a
+      # migrated database that test skips and schema drift goes unnoticed.
+      - name: Apply database migrations
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USER: test_user
+          DB_PASSWORD: test_password
+          DB_NAME: test_db
+        run: alembic upgrade head
+
       - name: Run integration tests
         env:
           DB_HOST: localhost
