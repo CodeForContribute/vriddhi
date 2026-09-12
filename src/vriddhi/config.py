@@ -196,6 +196,11 @@ class SecuritySettings(BaseSettings):
     rate_limit_window_seconds: int = 60
     optimization_rate_limit: int = 10  # Optimization requests per minute
 
+    # Require a verified email before connecting a broker or running an
+    # optimization. When no email provider is configured the verification link
+    # is written to the logs, so this can stay on in development too.
+    require_email_verification: bool = True
+
 
 class DataIngestionSettings(BaseSettings):
     """Settings for market data ingestion."""

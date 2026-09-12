@@ -18,6 +18,7 @@ from vriddhi.api.dependencies import (
     get_broker_adapter,
     get_current_user,
     get_db,
+    get_verified_user,
 )
 from vriddhi.api.schemas.auth import (
     BrokerCallbackRequest,
@@ -88,7 +89,7 @@ async def list_broker_connections(
 
 @router.post("/groww/connect", response_model=BrokerConnectionResponse)
 async def connect_groww(
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -173,7 +174,7 @@ async def connect_groww(
 @router.post("/connect", response_model=BrokerConnectResponse)
 async def initiate_broker_connection(
     request: BrokerConnectRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -251,7 +252,7 @@ async def initiate_broker_connection(
 @router.post("/callback", response_model=BrokerConnectionResponse)
 async def handle_broker_callback(
     request: BrokerCallbackRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -288,7 +289,7 @@ async def handle_broker_callback(
 @router.post("/{broker_type}/connect", response_model=BrokerConnectResponse)
 async def connect_broker_by_type(
     broker_type: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -390,7 +391,7 @@ async def get_broker_holdings(
 async def sync_broker_holdings(
     broker_type: str,
     portfolio_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_verified_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
