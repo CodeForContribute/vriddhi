@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   Play,
@@ -59,6 +59,11 @@ const riskProfiles = [
   { id: 'aggressive', name: 'Aggressive', riskAversion: 1, color: 'bg-red-500' },
 ];
 
+// A run in progress is remembered here so leaving the page does not lose it.
+const ACTIVE_JOB_KEY = 'vriddhi_active_optimization';
+// The API allows 10 requests a minute; 3s leaves room for the other calls.
+const POLL_INTERVAL_MS = 3000;
+
 export default function OptimizePage() {
   const [selectedMethod, setSelectedMethod] = useState('mps');
   const [selectedRisk, setSelectedRisk] = useState('moderate');
@@ -90,7 +95,6 @@ export default function OptimizePage() {
       setError(null);
       setErrorCode(null);
 
-      // Start optimization job
       if (!portfolioId) {
         throw { message: 'No portfolio found. Please create a portfolio first.', code: 'NO_PORTFOLIO' };
       }
@@ -99,39 +103,10 @@ export default function OptimizePage() {
         risk_profile: selectedRisk,
       });
 
+      // Remembered so a refresh, or coming back later, picks the run up again.
       setJobId(job.job_id);
-
-      // Poll for result
-      let attempts = 0;
-      const maxAttempts = 60;
-
-      while (attempts < maxAttempts) {
-        const status = await api.getOptimizationStatus(job.job_id);
-
-        if (status.progress !== undefined && status.progress !== null) {
-          setProgress(status.progress);
-        }
-
-        if (status.status === 'completed') {
-          // Fetch the full result
-          const result = await api.getOptimizationResult(job.job_id);
-          setOptimizationResult(result);
-          setIsOptimizing(false);
-          return result;
-        }
-
-        if (status.status === 'failed') {
-          throw {
-            message: status.error || 'Optimization failed',
-            code: status.error_code || 'UNKNOWN'
-          };
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        attempts++;
-      }
-
-      throw { message: 'Optimization timeout', code: 'TIMEOUT' };
+      localStorage.setItem(ACTIVE_JOB_KEY, job.job_id);
+      return job;
     },
     onError: (err: any) => {
       setIsOptimizing(false);
@@ -139,6 +114,60 @@ export default function OptimizePage() {
       setErrorCode(err.code || null);
     },
   });
+
+  // Resume a run that was still going when the page was last closed.
+  useEffect(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem(ACTIVE_JOB_KEY) : null;
+    if (saved) {
+      setJobId(saved);
+      setIsOptimizing(true);
+    }
+  }, []);
+
+  // Watch the active job. An optimization is allowed half an hour server-side,
+  // so there is no client-side attempt limit; the interval stays under the
+  // API's 10 requests/minute cap.
+  useEffect(() => {
+    if (!jobId || !isOptimizing) return;
+
+    let cancelled = false;
+
+    const finish = () => {
+      setIsOptimizing(false);
+      localStorage.removeItem(ACTIVE_JOB_KEY);
+    };
+
+    const poll = async () => {
+      try {
+        const status = await api.getOptimizationStatus(jobId);
+        if (cancelled) return;
+
+        if (typeof status.progress === 'number') {
+          setProgress(status.progress);
+        }
+
+        if (status.status === 'completed') {
+          const result = await api.getOptimizationResult(jobId);
+          if (cancelled) return;
+          setOptimizationResult(result);
+          finish();
+        } else if (status.status === 'failed' || status.status === 'cancelled') {
+          setError(status.error || 'Optimization failed');
+          setErrorCode(status.error_code || null);
+          finish();
+        }
+      } catch {
+        // Network blips and rate limits are transient: keep watching.
+      }
+    };
+
+    poll();
+    const interval = setInterval(poll, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [jobId, isOptimizing]);
 
   const isRunning = isOptimizing || startOptimization.isPending;
   const isComplete = optimizationResult?.status === 'completed';

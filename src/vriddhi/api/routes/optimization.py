@@ -546,9 +546,9 @@ async def get_optimization_result_endpoint(
         result_data = {}
 
     # Transform weights to frontend format
-    weights = result_data.get("weights", {})
-    current_metrics = result_data.get("current_metrics", {})
-    optimized_metrics = result_data.get("optimized_metrics", {})
+    weights = result_data.get("weights") or {}
+    current_metrics = result_data.get("current_metrics") or {}
+    optimized_metrics = result_data.get("optimized_metrics") or {}
 
     # Build weights array with trade info
     weights_list = []
@@ -578,7 +578,7 @@ async def get_optimization_result_endpoint(
         })
 
     # Get tax impact if available
-    tax_impact = result_data.get("tax_impact", {})
+    tax_impact = result_data.get("tax_impact") or {}
 
     return {
         "job_id": job_id,
@@ -588,7 +588,7 @@ async def get_optimization_result_endpoint(
         "weights": weights_list,
         "current_metrics": current_metrics,
         "optimized_metrics": optimized_metrics,
-        "comparison": result_data.get("comparison", []),
+        "comparison": result_data.get("comparison") or [],
         "total_buy_value": total_buy,
         "total_sell_value": total_sell,
         "estimated_fees": (total_buy + total_sell) * 0.004,  # ~0.4% transaction cost

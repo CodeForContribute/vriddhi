@@ -53,8 +53,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         return "unknown"
 
-    def _is_optimization_endpoint(self, path: str) -> bool:
-        """Check if the path is an optimization endpoint."""
+    def _is_optimization_endpoint(self, path: str, method: str = "POST") -> bool:
+        """
+        Check whether this request should use the stricter optimization limit.
+
+        Only submissions count. The tight limit exists to stop someone queuing
+        expensive solver jobs, but it was applied to every /optimize path,
+        including the status endpoint the UI polls while a job runs - so
+        watching your own job time out was enough to rate-limit yourself.
+        """
+        if method.upper() in ("GET", "HEAD"):
+            return False
         optimization_paths = ["/optimize", "/optimization", "/backtest"]
         return any(opt_path in path for opt_path in optimization_paths)
 
@@ -65,9 +74,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             t for t in self._request_counts[client_key] if t > cutoff
         ]
 
-    def _get_limit_for_path(self, path: str) -> int:
-        """Get rate limit for a specific path."""
-        if self._is_optimization_endpoint(path):
+    def _get_limit_for_path(self, path: str, method: str = "POST") -> int:
+        """Get rate limit for a specific path and method."""
+        if self._is_optimization_endpoint(path, method):
             return self.optimization_limit
         return self.requests_per_minute
 
@@ -82,14 +91,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         # Create client key (IP + path type for different limits)
-        is_optimization = self._is_optimization_endpoint(path)
+        method = request.method
+        is_optimization = self._is_optimization_endpoint(path, method)
         client_key = f"{client_ip}:{'optimization' if is_optimization else 'general'}"
 
         # Clean old requests
         self._clean_old_requests(client_key, current_time)
 
         # Get applicable limit
-        limit = self._get_limit_for_path(path)
+        limit = self._get_limit_for_path(path, method)
         request_count = len(self._request_counts[client_key])
 
         if request_count >= limit:
