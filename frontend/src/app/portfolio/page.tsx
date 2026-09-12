@@ -177,36 +177,18 @@ export default function PortfolioPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Check if trades were executed and load from localStorage
-  const [localHoldings, setLocalHoldings] = useState<any[] | null>(null);
-  const [tradesExecuted, setTradesExecuted] = useState(false);
-  const [executionDate, setExecutionDate] = useState<string | null>(null);
-
+  // Holdings come from the API, full stop. This used to prefer a
+  // `portfolio_holdings` blob in localStorage written by the simulated trade
+  // execution, so invented positions silently masked the real portfolio.
+  // Clear any such blob left over from before that was removed.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const savedHoldings = localStorage.getItem('portfolio_holdings');
-      const executed = localStorage.getItem('trades_executed');
-      const execDate = localStorage.getItem('last_execution_date');
-      if (savedHoldings) {
-        setLocalHoldings(JSON.parse(savedHoldings));
-      }
-      if (executed === 'true') {
-        setTradesExecuted(true);
-        setExecutionDate(execDate);
-      }
+    if (typeof window === 'undefined') return;
+    for (const key of ['portfolio_holdings', 'trades_executed', 'last_execution_date']) {
+      localStorage.removeItem(key);
     }
   }, []);
 
-  const resetToOriginal = () => {
-    localStorage.removeItem('portfolio_holdings');
-    localStorage.removeItem('trades_executed');
-    localStorage.removeItem('last_execution_date');
-    setLocalHoldings(null);
-    setTradesExecuted(false);
-  };
-
-  // Use localStorage holdings if available, then API data
-  const holdings = localHoldings || portfolio?.holdings || [];
+  const holdings = portfolio?.holdings || [];
 
   // Apply filters
   const filteredHoldings = holdings.filter((holding: any) => {
@@ -295,24 +277,6 @@ export default function PortfolioPage() {
     <div className="space-y-6 animate-fade-in">
       {/* Product Tour */}
       <ProductTour tourId={PORTFOLIO_TOUR_ID} steps={portfolioTourSteps} />
-
-      {/* Trades Executed Banner */}
-      {tradesExecuted && (
-        <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Check className="h-5 w-5 text-green-600" />
-            <div>
-              <p className="font-medium text-green-800 dark:text-green-400">Trades Executed Successfully</p>
-              <p className="text-sm text-muted-foreground">
-                Portfolio rebalanced on {executionDate ? new Date(executionDate).toLocaleString() : 'recently'}
-              </p>
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={resetToOriginal}>
-            Reset to Demo Data
-          </Button>
-        </div>
-      )}
 
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

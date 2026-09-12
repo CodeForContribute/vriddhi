@@ -530,7 +530,7 @@ export function SyncPanel({ portfolioId, compact = false, onSyncComplete }: Sync
                       <p className="text-sm">{item.prices_synced} prices</p>
                       {item.duration_seconds && (
                         <p className="text-xs text-muted-foreground">
-                          {parseFloat(item.duration_seconds).toFixed(1)}s
+                          {parseFloat(String(item.duration_seconds)).toFixed(1)}s
                         </p>
                       )}
                     </div>

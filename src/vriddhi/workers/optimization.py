@@ -252,6 +252,14 @@ def run_optimization(
                     "weights": {
                         s: float(w) for s, w in zip(symbols, result["weights"], strict=False)
                     },
+                    # What the portfolio actually looked like when this ran. The
+                    # result endpoint used to hardcode a current weight of 0 and
+                    # a 10,00,000 portfolio, so every run recommended buying the
+                    # full target of something you already held.
+                    "current_weights": {
+                        s: float(w) for s, w in zip(symbols, current_weights, strict=False)
+                    },
+                    "portfolio_value": float(total_value),
                     "current_metrics": metrics["current"],
                     "optimized_metrics": metrics["optimized"],
                     "comparison": metrics["comparison"],
