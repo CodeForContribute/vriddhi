@@ -195,6 +195,8 @@ async def get_current_user(
             "email": user.email,
             "name": user.full_name,
             "is_verified": user.is_verified,
+            # Carried so /logout can revoke exactly this session and no other.
+            "session_id": payload.get("session_id"),
         }
 
     except HTTPException:
@@ -2149,6 +2151,34 @@ async def revoke_session(
 
     logger.info("session_revoked", user_id=user_id, session_id=session_id)
     return {"status": "revoked", "session_id": session_id}
+
+
+@router.post("/logout")
+async def logout(
+    current_user: dict = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    """
+    End the current session.
+
+    There was no logout route at all: the web client cleared localStorage and
+    redirected, which left the refresh token happily minting new access tokens
+    until it expired a week later. Signing out on a shared or stolen device
+    protected nothing. Deleting the Redis session is what /refresh checks, so
+    this actually ends it.
+    """
+    user_id = current_user["user_id"]
+    session_id = current_user.get("session_id")
+
+    if not session_id:
+        # Tokens predating session binding, or issued by a path that does not
+        # create one. Nothing to revoke; the client still clears its copy.
+        logger.info("logout_without_session", user_id=user_id)
+        return {"status": "logged_out", "session_revoked": False}
+
+    revoked = await redis_client.delete(f"session:{user_id}:{session_id}")
+    logger.info("user_logged_out", user_id=user_id, session_id=session_id, revoked=bool(revoked))
+    return {"status": "logged_out", "session_revoked": bool(revoked)}
 
 
 @router.post("/sessions/revoke-all")

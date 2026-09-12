@@ -144,6 +144,59 @@ class TestTokenRefresh:
         assert response.status_code == 401
 
     @pytest.mark.asyncio
+    async def test_logout_revokes_the_refresh_token(self, client, user, fake_redis):
+        """
+        Signing out used to be purely cosmetic: the web client cleared
+        localStorage while the refresh token kept minting access tokens for a
+        week. There was no logout route to call.
+        """
+        fake_redis.store[f"session:{user.id}:sid-out"] = "{}"
+        refresh = create_refresh_token({"sub": str(user.id), "session_id": "sid-out"})
+        access = create_access_token(
+            {"sub": str(user.id), "email": user.email, "session_id": "sid-out"}
+        )
+
+        before = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh})
+        assert before.status_code == 200, "precondition: the session is live"
+
+        logout = await client.post(
+            "/api/v1/auth/logout", headers={"Authorization": f"Bearer {access}"}
+        )
+        assert logout.status_code == 200
+        assert logout.json()["session_revoked"] is True
+
+        after = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh})
+        assert after.status_code == 401, "the refresh token outlived the logout"
+
+    @pytest.mark.asyncio
+    async def test_logout_leaves_other_sessions_alone(self, client, user, fake_redis):
+        """Signing out of one device must not sign out the rest."""
+        fake_redis.store[f"session:{user.id}:phone"] = "{}"
+        fake_redis.store[f"session:{user.id}:laptop"] = "{}"
+        access = create_access_token(
+            {"sub": str(user.id), "email": user.email, "session_id": "laptop"}
+        )
+
+        await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {access}"})
+
+        phone = create_refresh_token({"sub": str(user.id), "session_id": "phone"})
+        assert (
+            await client.post("/api/v1/auth/refresh", json={"refresh_token": phone})
+        ).status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_logout_without_a_session_still_succeeds(self, client, user):
+        """A token predating session binding has nothing to revoke, not an error."""
+        access = create_access_token({"sub": str(user.id), "email": user.email})
+
+        response = await client.post(
+            "/api/v1/auth/logout", headers={"Authorization": f"Bearer {access}"}
+        )
+
+        assert response.status_code == 200
+        assert response.json()["session_revoked"] is False
+
+    @pytest.mark.asyncio
     async def test_disabled_user_cannot_refresh(self, client, user, test_db_session):
         user.model.is_active = False
         await test_db_session.commit()
