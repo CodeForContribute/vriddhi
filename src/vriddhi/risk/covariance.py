@@ -202,20 +202,21 @@ class CovarianceEstimator:
         mu = np.trace(sample_cov) / p
         target = mu * np.eye(p)
 
-        # Compute shrinkage intensity
+        # Dispersion of the sample covariance around the target, as the full
+        # Frobenius norm. This used to subtract the diagonal, but in Ledoit &
+        # Wolf d^2 = ||S - mu*I||^2 includes it - and the diagonal is where
+        # most of the dispersion lives, since it carries how far each variance
+        # sits from their common mean. Dropping it made d^2 far too small and
+        # the ratio below saturated: shrinkage came out 1.0 for every shape
+        # tested, i.e. the estimator always returned a scaled identity and
+        # threw away the data entirely.
         delta = sample_cov - target
+        gamma = float(np.sum(delta**2))
 
-        # Sum of squared off-diagonal elements
-        delta_sq = delta**2
-        sum_delta_sq = np.sum(delta_sq) - np.trace(delta_sq)
-
-        # Asymptotic approximation
+        # Estimated total variance of the entries of S (pi in the paper).
         x = returns**2
-        sum_x_sq = np.sum(x.T @ x / n - sample_cov**2)
-
-        # Shrinkage intensity
-        gamma = sum_delta_sq
-        kappa = sum_x_sq / n
+        pi_hat = float(np.sum(x.T @ x / n - sample_cov**2))
+        kappa = pi_hat / n
 
         shrinkage = 1.0 if gamma == 0 else max(0, min(1, kappa / gamma))
 
@@ -255,11 +256,15 @@ class CovarianceEstimator:
         np.fill_diagonal(target_corr, 1.0)
         target = target_corr * std_outer
 
-        # Compute shrinkage intensity (simplified)
+        # NOTE: this intensity is a placeholder, not the Ledoit-Wolf estimator.
+        # It is 1/n whatever the data says - 0.4% for a year of history - so
+        # this method is effectively the sample covariance with a constant-
+        # correlation tint. Deriving the real intensity needs the paper's
+        # pi/rho/gamma decomposition. Until then, prefer LEDOIT_WOLF (shrinks
+        # toward a scaled identity) or OAS, both of which are correct here.
         delta = sample_cov - target
         gamma = np.sum(delta**2)
 
-        # Shrinkage intensity
         shrinkage = min(1.0, max(0.0, 1.0 / n)) if gamma > 0 else 0.0
 
         # Shrunk covariance

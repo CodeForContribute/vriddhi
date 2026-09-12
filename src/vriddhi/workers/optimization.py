@@ -26,6 +26,11 @@ from vriddhi.workers.celery_app import celery_app
 logger = structlog.get_logger(__name__)
 settings = get_settings()
 
+# Annualisation factor and the risk-free rate, configured in one place.
+# See vriddhi.config.IndianMarketSettings.
+TRADING_DAYS = settings.market.trading_days_per_year
+RISK_FREE_RATE = settings.market.risk_free_rate
+
 
 def get_db_session():
     """Create a database session for worker tasks."""
@@ -117,6 +122,11 @@ def run_optimization(
                 # Apply constraints
                 constraints_obj = _build_constraints(constraints or {}, len(symbols))
 
+                # One shrunk covariance for the whole run: the solver that
+                # picks the weights and the metrics that report them must be
+                # looking at the same risk model.
+                cov_matrix = _covariance(returns)
+
                 # Detect market regime if regime-aware optimization is enabled
                 regime_data = None
                 effective_risk_aversion = risk_aversion
@@ -197,11 +207,16 @@ def run_optimization(
                         holdings=holdings,
                         current_weights=current_weights,
                         total_value=total_value,
+                        cov_matrix=cov_matrix,
                     )
                 elif method == "risk_parity":
-                    result = _run_risk_parity_optimization(returns, symbols, constraints_obj)
+                    result = _run_risk_parity_optimization(
+                        returns, symbols, constraints_obj, cov_matrix=cov_matrix
+                    )
                 elif method == "min_variance":
-                    result = _run_min_variance_optimization(returns, symbols, constraints_obj)
+                    result = _run_min_variance_optimization(
+                        returns, symbols, constraints_obj, cov_matrix=cov_matrix
+                    )
                 else:
                     raise ValueError(f"Unknown optimization method: {method}")
 
@@ -229,6 +244,7 @@ def run_optimization(
                     result["weights"],
                     symbols,
                     holdings,
+                    cov_matrix=cov_matrix,
                 )
 
                 # Store results
@@ -489,14 +505,23 @@ async def _fetch_holdings(db: AsyncSession, portfolio_id: str):
     return wrapped_holdings
 
 
-async def _fetch_prices(db: AsyncSession, security_ids: list, lookback_days: int = 252):
-    """Fetch historical prices for security IDs."""
-    start_date = date.today() - timedelta(days=lookback_days)
+async def _fetch_prices(db: AsyncSession, security_ids: list, lookback_days: int = TRADING_DAYS):
+    """
+    Fetch historical prices for security IDs.
+
+    lookback_days counts *trading* days. The window asked for 252 calendar
+    days, which on the NSE calendar is about 173 sessions - a third less
+    history than intended - so widen the query and let _calculate_returns
+    trim to the last `lookback_days` rows.
+    """
+    calendar_span = int(lookback_days * 365 / TRADING_DAYS) + 10
+    start_date = date.today() - timedelta(days=calendar_span)
     result = await db.execute(
         select(Price)
         .where(
             Price.security_id.in_(security_ids),
             Price.date >= start_date,
+            Price.is_trading_day.is_(True),
         )
         .order_by(Price.date)
     )
@@ -508,7 +533,10 @@ async def _fetch_tax_lots(db: AsyncSession, portfolio_id: str) -> list:
     result = await db.execute(
         select(TaxLot).where(
             TaxLot.portfolio_id == portfolio_id,
-            not TaxLot.is_closed,
+            # .is_(False), not `not`: Python's `not` on a column evaluates
+            # eagerly to False and SQLAlchemy renders the whole clause as
+            # WHERE false, so tax-aware runs silently saw zero lots.
+            TaxLot.is_closed.is_(False),
         )
     )
     return result.scalars().all()
@@ -905,7 +933,25 @@ class InsufficientDataError(ValueError):
     pass
 
 
-def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict = None) -> np.ndarray:
+def _adjusted_close(price) -> float:
+    """
+    Split- and dividend-adjusted close.
+
+    Raw close treats a corporate action as a real return: a 1:5 split reads as
+    a -80% day, which poisons the mean and inflates the covariance for every
+    stock that split during the window. Falls back to close only for price
+    sources that carry no adjusted series.
+    """
+    adjusted = getattr(price, "adj_close", None)
+    return float(adjusted if adjusted is not None else price.close)
+
+
+def _calculate_returns(
+    prices,
+    symbols: list[str],
+    security_id_to_symbol: dict = None,
+    lookback_days: int = TRADING_DAYS,
+) -> np.ndarray:
     """
     Calculate daily returns from prices.
 
@@ -932,7 +978,7 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
         if not symbol and security_id_to_symbol:
             symbol = security_id_to_symbol.get(str(p.security_id))
         if symbol:
-            price_data.append({"date": p.date, "symbol": symbol, "close": float(p.close)})
+            price_data.append({"date": p.date, "symbol": symbol, "close": _adjusted_close(p)})
 
     df = pd.DataFrame(price_data)
 
@@ -944,6 +990,11 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
 
     pivot = df.pivot(index="date", columns="symbol", values="close")
     returns = pivot.pct_change().dropna()
+
+    # _fetch_prices deliberately over-fetches calendar days to land at least
+    # `lookback_days` sessions; keep the most recent ones.
+    if lookback_days and len(returns) > lookback_days:
+        returns = returns.iloc[-lookback_days:]
 
     # Check for missing symbols
     missing_symbols = [s for s in symbols if s not in returns.columns]
@@ -992,15 +1043,44 @@ def _calculate_returns(prices, symbols: list[str], security_id_to_symbol: dict =
     return returns_subset.values
 
 
-TRADING_DAYS = settings.market.trading_days_per_year
-RISK_FREE_RATE = settings.market.risk_free_rate
-
 # SLSQP stops when the objective improves by less than ftol. On a daily
 # covariance the objective is around 1e-8, i.e. already "converged" at the
 # starting point, so the solvers below annualise first and ask for a tighter
 # tolerance. Without this they returned their starting guess - equal weight -
 # whatever the data said.
 _SLSQP_OPTIONS = {"ftol": 1e-12, "maxiter": 1000}
+
+
+def _covariance(returns: np.ndarray, *, shrink: bool = True) -> np.ndarray:
+    """
+    Annualised covariance, Ledoit-Wolf shrunk by default.
+
+    The sample covariance of ~250 days over a portfolio of similar size is
+    badly conditioned, and a minimum-variance solver will happily pour weight
+    into whichever pair of assets the noise made look most hedged. Shrinking
+    toward a scaled identity is the standard fix and risk/covariance.py
+    already implements it; it was simply never wired up.
+
+    shrink=False gives the raw sample estimate, which is what the closed-form
+    unit tests check against.
+    """
+    if not shrink or returns.shape[0] <= returns.shape[1]:
+        return np.cov(returns.T) * TRADING_DAYS
+
+    from vriddhi.risk.covariance import CovarianceEstimator, ShrinkageMethod
+
+    estimate = CovarianceEstimator(
+        method=ShrinkageMethod.LEDOIT_WOLF,
+        annualize=True,
+        trading_days=TRADING_DAYS,
+    ).estimate(returns)
+    logger.info(
+        "covariance_estimated",
+        method=estimate.method.value,
+        shrinkage=round(float(estimate.shrinkage_intensity), 4),
+        condition_number=round(float(estimate.condition_number), 1),
+    )
+    return estimate.covariance
 
 
 def _weight_bounds(constraints: dict, n_assets: int) -> tuple[float, float]:
@@ -1144,6 +1224,7 @@ def _run_mean_variance_optimization(
     holdings: list = None,
     current_weights: np.ndarray = None,
     total_value: float = 0,
+    cov_matrix: np.ndarray | None = None,
 ):
     """
     Run classic mean-variance optimization with optional tax awareness.
@@ -1155,10 +1236,11 @@ def _run_mean_variance_optimization(
 
     n_assets = len(symbols)
     mean_returns = np.mean(returns, axis=0)
-    cov_matrix = np.cov(returns.T)
+    if cov_matrix is None:
+        cov_matrix = _covariance(returns, shrink=False)
 
     # Annual expected return (for comparing with tax cost)
-    annual_return_factor = 252  # Trading days
+    annual_return_factor = TRADING_DAYS
 
     # Tax penalty coefficient - how much to penalize tax cost vs return
     # A value of 1.0 means 1 rupee of tax is equivalent to 1 rupee of lost return
@@ -1166,7 +1248,7 @@ def _run_mean_variance_optimization(
 
     def objective(weights):
         port_return = np.dot(weights, mean_returns) * annual_return_factor
-        port_var = np.dot(weights, np.dot(cov_matrix, weights)) * annual_return_factor
+        port_var = np.dot(weights, np.dot(cov_matrix, weights))
 
         # Base mean-variance objective
         base_objective = -(port_return - risk_aversion * port_var)
@@ -1221,7 +1303,12 @@ def _run_mean_variance_optimization(
     return {"weights": result.x}
 
 
-def _run_risk_parity_optimization(returns: np.ndarray, symbols: list[str], constraints: dict):
+def _run_risk_parity_optimization(
+    returns: np.ndarray,
+    symbols: list[str],
+    constraints: dict,
+    cov_matrix: np.ndarray | None = None,
+):
     """
     Equal risk contribution: every holding contributes the same share of
     portfolio risk, which tilts away from the volatile names.
@@ -1232,7 +1319,8 @@ def _run_risk_parity_optimization(returns: np.ndarray, symbols: list[str], const
     from scipy.optimize import minimize
 
     n_assets = len(symbols)
-    cov_matrix = np.cov(returns.T) * TRADING_DAYS
+    if cov_matrix is None:
+        cov_matrix = _covariance(returns, shrink=False)
     min_weight, max_weight = _weight_bounds(constraints, n_assets)
 
     def objective(weights):
@@ -1284,6 +1372,7 @@ def _run_min_variance_optimization(
     returns: np.ndarray,
     symbols: list[str],
     constraints: dict,
+    cov_matrix: np.ndarray | None = None,
 ):
     """Run minimum variance optimization."""
     from scipy.optimize import minimize
@@ -1292,7 +1381,8 @@ def _run_min_variance_optimization(
     # Annualised so the objective is O(0.01) rather than O(1e-4): on the daily
     # covariance SLSQP's default tolerance was larger than any improvement it
     # could make, so it returned equal weight every time.
-    cov_matrix = np.cov(returns.T) * TRADING_DAYS
+    if cov_matrix is None:
+        cov_matrix = _covariance(returns, shrink=False)
     min_weight, max_weight = _weight_bounds(constraints, n_assets)
 
     def objective(weights):
@@ -1316,8 +1406,16 @@ def _calculate_metrics(
     optimal_weights: np.ndarray,
     symbols: list[str],
     holdings,
+    cov_matrix: np.ndarray | None = None,
 ):
-    """Calculate portfolio metrics for current and optimized portfolios."""
+    """
+    Calculate portfolio metrics for current and optimized portfolios.
+
+    cov_matrix is the *annualised* covariance the solver used. Reporting the
+    risk of a portfolio under a different risk model than the one that chose
+    it is how an optimizer ends up recommending a portfolio it then rates
+    worse than the one you already hold.
+    """
     # Current weights from holdings
     total_value = sum(float(h.current_price * h.quantity) for h in holdings)
     current_weights = np.array(
@@ -1325,13 +1423,12 @@ def _calculate_metrics(
     )
 
     mean_returns = np.mean(returns, axis=0)
-    cov_matrix = np.cov(returns.T)
+    if cov_matrix is None:
+        cov_matrix = _covariance(returns, shrink=False)
 
     def calc_metrics(weights):
         port_return = float(np.dot(weights, mean_returns)) * TRADING_DAYS
-        port_vol = float(np.sqrt(np.dot(weights, np.dot(cov_matrix, weights)))) * np.sqrt(
-            TRADING_DAYS
-        )
+        port_vol = float(np.sqrt(np.dot(weights, np.dot(cov_matrix, weights))))
         # Sharpe is excess return over the risk-free rate, not raw return. This
         # reported a number the DMRG solver was not optimising: the solver
         # subtracts the rate, the report did not.
@@ -1508,7 +1605,7 @@ def _simulate_backtest(
         if not symbol and security_id_to_symbol:
             symbol = security_id_to_symbol.get(str(p.security_id))
         if symbol:
-            price_data.append({"date": p.date, "symbol": symbol, "close": float(p.close)})
+            price_data.append({"date": p.date, "symbol": symbol, "close": _adjusted_close(p)})
 
     df = pd.DataFrame(price_data)
 
