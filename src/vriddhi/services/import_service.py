@@ -159,11 +159,16 @@ class BrokerParser(ABC):
 
     def can_parse(self, headers: list[str]) -> bool:
         """Check if this parser can handle the given headers."""
+        return self.match_score(headers) >= 0.6
+
+    def match_score(self, headers: list[str]) -> float:
+        """Fraction of this parser's expected columns present in the file."""
+        expected = [e.lower() for e in self.expected_columns]
+        if not expected:
+            return 0.0
         headers_lower = [h.lower().strip() for h in headers]
-        expected_lower = [e.lower() for e in self.expected_columns]
-        # Check if most expected columns are present
-        matches = sum(1 for e in expected_lower if any(e in h for h in headers_lower))
-        return matches >= len(expected_lower) * 0.6  # At least 60% match
+        matches = sum(1 for e in expected if any(e in h for h in headers_lower))
+        return matches / len(expected)
 
     def normalize_symbol(self, symbol: str) -> str:
         """Normalize stock symbol."""
@@ -806,15 +811,28 @@ class ImportService:
         Returns:
             Detected BrokerFormat
         """
+        best_parser = None
+        best_score = 0.0
         for parser in self.parsers[:-1]:  # Exclude generic parser
-            if parser.can_parse(headers):
-                logger.info(
-                    "broker_format_detected",
-                    format=parser.broker_format.value,
-                    headers=headers[:5],
-                )
-                return parser.broker_format
+            score = parser.match_score(headers)
+            if score > best_score:
+                best_parser, best_score = parser, score
 
+        # Several broker layouts use entirely generic column names (Kotak
+        # expects Symbol/Quantity/Average Price/LTP), so a partial match used to
+        # claim an ordinary CSV and then silently drop the columns that layout
+        # does not know - including purchase dates, which decides STCG vs LTCG.
+        # Claim a broker format only on a complete match; everything else goes
+        # to the generic parser, which reads flexible aliases.
+        if best_parser is not None and best_score >= 1.0:
+            logger.info(
+                "broker_format_detected",
+                format=best_parser.broker_format.value,
+                headers=headers[:5],
+            )
+            return best_parser.broker_format
+
+        logger.info("broker_format_generic", best_score=round(best_score, 2), headers=headers[:5])
         return BrokerFormat.GENERIC
 
     def get_parser(self, broker_format: BrokerFormat) -> BrokerParser:

@@ -14,11 +14,16 @@ from pydantic import BaseModel, Field
 class BrokerFormat(str, Enum):
     """Supported broker export formats."""
 
+    # Must mirror vriddhi.services.import_service.BrokerFormat: auto-detect
+    # returns one of those values and the response model rejects anything it
+    # does not know, which turned a detected Kotak file into a 400.
     ZERODHA = "zerodha"
     GROWW = "groww"
     UPSTOX = "upstox"
     ANGEL_ONE = "angel_one"
     ICICI_DIRECT = "icici_direct"
+    HDFC_SECURITIES = "hdfc_securities"
+    KOTAK_SECURITIES = "kotak_securities"
     GENERIC = "generic"
     AUTO_DETECT = "auto_detect"
 
