@@ -4,7 +4,7 @@ Portfolio management routes.
 Handles portfolio CRUD, holdings import, and performance tracking.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
 
@@ -1433,6 +1433,7 @@ async def add_holding(
     portfolio_id: str,
     request: AddHoldingRequest,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Add a new holding (tax lot) to the portfolio.
@@ -1440,16 +1441,38 @@ async def add_holding(
     Creates a new tax lot with full cost basis tracking including
     all transaction costs. Validates the symbol against known securities.
     """
-    # Validate symbol exists
-    symbol_upper = request.symbol.upper()
+    # The portfolio must exist and belong to the caller.
+    try:
+        portfolio_uuid = UUID(portfolio_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid portfolio ID format.",
+        )
 
-    if symbol_upper not in KNOWN_SECURITIES:
+    portfolio = (
+        await db.execute(select(PortfolioModel).where(PortfolioModel.id == portfolio_uuid))
+    ).scalar_one_or_none()
+    if not portfolio:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Portfolio not found")
+    if str(portfolio.user_id) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this portfolio",
+        )
+
+    # Resolve against the securities table - the same source the symbol search
+    # uses. This used to check a hardcoded 30-symbol dict, so a symbol the
+    # typeahead happily offered could be rejected here.
+    symbol_upper = request.symbol.upper()
+    security = (
+        await db.execute(select(SecurityModel).where(SecurityModel.symbol == symbol_upper))
+    ).scalar_one_or_none()
+    if not security:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown symbol '{request.symbol}'. Please search for valid securities first.",
         )
-
-    security = KNOWN_SECURITIES[symbol_upper]
 
     # Validate purchase date
     if request.purchase_date > date.today():
@@ -1493,42 +1516,60 @@ async def add_holding(
         Decimal("0.0001"), rounding=ROUND_HALF_UP
     )
 
-    # Get or create tax lot tracker for portfolio
-    if portfolio_id not in _tax_lot_trackers:
-        _tax_lot_trackers[portfolio_id] = TaxLotTracker(
-            UUID(portfolio_id) if len(portfolio_id) == 36 else uuid4()
-        )
-
-    tracker = _tax_lot_trackers[portfolio_id]
-
-    # Create the tax lot
-    lot = TaxLot(
+    # Persist the lot and the holding. This whole block used to write to
+    # `_tax_lot_trackers`, a module-level dict, with `security_id=uuid4()` and
+    # no database session at all - so the endpoint returned 201 Created and
+    # saved nothing, and the rows vanished when the worker restarted.
+    lot = TaxLotModel(
         id=uuid4(),
-        portfolio_id=tracker.portfolio_id,
-        security_id=uuid4(),  # Would look up from securities table
-        symbol=symbol_upper,
+        portfolio_id=portfolio_uuid,
+        security_id=security.id,
         purchase_date=request.purchase_date,
         purchase_price=request.purchase_price,
-        original_quantity=request.quantity,
+        quantity=request.quantity,
         remaining_quantity=request.quantity,
         cost_basis=cost_basis,
         cost_per_unit=cost_per_unit,
-        brokerage=brokerage,
-        stt=stt,
-        stamp_duty=stamp_duty,
-        other_charges=other_charges,
-        source=LotSource.PURCHASE,
         fmv_grandfathering=request.fmv_jan31_2018,
-        notes=request.notes or "",
     )
+    db.add(lot)
 
-    # Add to tracker
-    tracker.add_lot(lot)
+    existing = (
+        await db.execute(
+            select(HoldingModel).where(
+                HoldingModel.portfolio_id == portfolio_uuid,
+                HoldingModel.security_id == security.id,
+            )
+        )
+    ).scalar_one_or_none()
 
-    # Calculate tax status
-    holding_days = lot.holding_period_days()
-    is_ltcg_eligible = lot.is_ltcg_eligible()
-    days_to_ltcg = lot.days_to_ltcg()
+    if existing:
+        # Weighted average across the lots, on cost basis so the charges count.
+        total_cost = existing.total_cost_basis + cost_basis
+        total_qty = existing.quantity + request.quantity
+        existing.quantity = total_qty
+        existing.total_cost_basis = total_cost
+        existing.average_cost = total_cost / total_qty if total_qty > 0 else Decimal("0")
+    else:
+        db.add(
+            HoldingModel(
+                id=uuid4(),
+                portfolio_id=portfolio_uuid,
+                security_id=security.id,
+                quantity=request.quantity,
+                average_cost=cost_per_unit,
+                total_cost_basis=cost_basis,
+            )
+        )
+
+    await db.flush()
+
+    # Tax status, from the purchase date we just stored. Equity is long-term
+    # after 12 months under the Indian rules.
+    LTCG_DAYS = 365
+    holding_days = (date.today() - request.purchase_date).days
+    is_ltcg_eligible = holding_days >= LTCG_DAYS
+    days_to_ltcg = None if is_ltcg_eligible else LTCG_DAYS - holding_days
 
     logger.info(
         "holding_added",
@@ -1543,7 +1584,7 @@ async def add_holding(
         id=str(lot.id),
         portfolio_id=portfolio_id,
         symbol=symbol_upper,
-        security_name=security["name"],
+        security_name=security.name,
         quantity=request.quantity,
         purchase_price=request.purchase_price,
         purchase_date=request.purchase_date,
@@ -1559,7 +1600,7 @@ async def add_holding(
         holding_days=holding_days,
         days_to_ltcg=days_to_ltcg,
         fmv_grandfathering=request.fmv_jan31_2018,
-        created_at=lot.created_at,
+        created_at=lot.created_at or datetime.now(UTC),
     )
 
 

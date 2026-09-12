@@ -81,6 +81,7 @@ export const api = {
       axiosInstance.post('/auth/register', data),
     refresh: (refreshToken: string) =>
       axiosInstance.post('/auth/refresh', { refresh_token: refreshToken }),
+    logout: () => axiosInstance.post('/auth/logout'),
     me: () => axiosInstance.get('/auth/me'),
     getProfile: () => axiosInstance.get('/auth/profile'),
     updateProfile: (data: { full_name?: string; phone?: string; pan?: string; tax_slab?: string }) =>

@@ -174,7 +174,15 @@ export function TopNav() {
     }
   };
 
-  const signOut = () => {
+  const signOut = async () => {
+    // Revoke the session server-side first. Without this the refresh token
+    // kept minting access tokens for a week after "signing out", so this
+    // button cleared the browser and nothing else.
+    try {
+      await api.auth.logout();
+    } catch {
+      // An expired or already-revoked session still has to sign out locally.
+    }
     localStorage.removeItem('user');
     localStorage.removeItem('isAuthenticated');
     localStorage.removeItem('access_token');
