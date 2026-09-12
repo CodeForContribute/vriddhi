@@ -398,9 +398,10 @@ export function TopNav() {
         aria-label="Primary"
         className="overflow-x-auto px-4 md:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {/* No horizontal padding on the items, so the first label and its ink
-            bar line up with the brand above and the page title below. */}
-        <ul className="flex min-w-max items-stretch gap-6">
+        {/* Equal-width slots: labels differ in length, so a fixed gap leaves
+            the tabs at an uneven pitch (112px between the first pair, 74px
+            between the last). One slot width gives a steady rhythm. */}
+        <ul className="flex min-w-max items-stretch">
           {primaryNav.map((item) => {
             const active = isRouteActive(pathname, item.href);
             return (
@@ -410,7 +411,7 @@ export function TopNav() {
                   data-tour={item.tourId}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex items-center gap-2 border-b-2 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'flex min-w-[8.5rem] items-center justify-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     active
                       ? 'border-primary text-foreground'
                       : 'border-transparent text-muted-foreground hover:text-foreground'
