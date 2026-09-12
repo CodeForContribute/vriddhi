@@ -393,8 +393,10 @@ export const api = {
     return response.data;
   },
 
+  // /risk/stress-tests/{id} is not a route the backend serves; the real one
+  // is /risk/portfolio/{id}/stress. This 404'd on every Risk page load.
   getStressTests: async (portfolioId: string) => {
-    const response = await axiosInstance.get(`/risk/stress-tests/${portfolioId}`);
+    const response = await axiosInstance.get(`/risk/portfolio/${portfolioId}/stress`);
     return response.data;
   },
 

@@ -69,6 +69,12 @@ export default function OptimizePage() {
   const [selectedRisk, setSelectedRisk] = useState('moderate');
   const [jobId, setJobId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // These four had no onChange and no ref, so whatever the user set here
+  // never left the browser and every run went out with constraints = {}.
+  const [maxPosition, setMaxPosition] = useState(10);
+  const [minPositions, setMinPositions] = useState(5);
+  const [taxAware, setTaxAware] = useState(true);
+  const [regimeAware, setRegimeAware] = useState(true);
 
   // Fetch user's portfolios to get the actual portfolio ID
   const { data: portfolios } = useQuery({
@@ -101,6 +107,12 @@ export default function OptimizePage() {
       const job = await api.startOptimization(portfolioId, {
         method: selectedMethod,
         risk_profile: selectedRisk,
+        tax_aware: taxAware,
+        regime_aware: regimeAware,
+        constraints: {
+          max_single_stock: maxPosition / 100,
+          min_stocks: minPositions,
+        },
       });
 
       // Remembered so a refresh, or coming back later, picks the run up again.
@@ -371,12 +383,20 @@ export default function OptimizePage() {
             {showAdvanced && (
               <CardContent className="space-y-4">
                 <div>
-                  <label className="text-sm font-medium">Max Position Size</label>
+                  <div className="flex items-baseline justify-between">
+                    <label htmlFor="max-position" className="text-sm font-medium">
+                      Max Position Size
+                    </label>
+                    <span className="text-sm tabular-nums">{maxPosition}%</span>
+                  </div>
                   <input
+                    id="max-position"
                     type="range"
                     min="5"
                     max="25"
-                    defaultValue="10"
+                    value={maxPosition}
+                    onChange={(e) => setMaxPosition(Number(e.target.value))}
+                    disabled={isRunning}
                     className="w-full mt-2"
                   />
                   <div className="flex justify-between text-xs text-muted-foreground">
@@ -385,21 +405,43 @@ export default function OptimizePage() {
                   </div>
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Min Positions</label>
+                  <div className="flex items-baseline justify-between">
+                    <label htmlFor="min-positions" className="text-sm font-medium">
+                      Min Positions
+                    </label>
+                    <span className="text-sm tabular-nums">{minPositions}</span>
+                  </div>
                   <input
+                    id="min-positions"
                     type="range"
                     min="3"
                     max="20"
-                    defaultValue="5"
+                    value={minPositions}
+                    onChange={(e) => setMinPositions(Number(e.target.value))}
+                    disabled={isRunning}
                     className="w-full mt-2"
                   />
                 </div>
                 <div className="flex items-center gap-2">
-                  <input type="checkbox" id="tax-aware" defaultChecked className="rounded" />
+                  <input
+                    type="checkbox"
+                    id="tax-aware"
+                    checked={taxAware}
+                    onChange={(e) => setTaxAware(e.target.checked)}
+                    disabled={isRunning}
+                    className="rounded"
+                  />
                   <label htmlFor="tax-aware" className="text-sm">Tax-aware optimization</label>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input type="checkbox" id="regime-conditional" defaultChecked className="rounded" />
+                  <input
+                    type="checkbox"
+                    id="regime-conditional"
+                    checked={regimeAware}
+                    onChange={(e) => setRegimeAware(e.target.checked)}
+                    disabled={isRunning}
+                    className="rounded"
+                  />
                   <label htmlFor="regime-conditional" className="text-sm">Regime-conditional</label>
                 </div>
               </CardContent>

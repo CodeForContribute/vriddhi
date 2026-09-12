@@ -370,20 +370,24 @@ class SyncService:
                 price = await self.yahoo_client.get_live_price(symbol, exchange="nse")
 
                 if price is not None:
+                    # Persist first: this used to append "success" and only
+                    # then attempt the write, so a failed write was reported
+                    # to the user as a completed sync.
+                    persisted = True
+                    if self.db:
+                        persisted = await self._persist_price(symbol, price, today)
+
                     results.append(
                         PriceSyncResult(
                             security_id=symbol,
                             symbol=symbol,
                             current_price=price,
                             last_updated=datetime.utcnow(),
-                            status="success",
+                            status="success" if persisted else "failed",
+                            error=None if persisted else "Could not save the price",
                         )
                     )
                     logger.debug("price_synced", symbol=symbol, price=float(price))
-
-                    # Persist price to database
-                    if self.db:
-                        await self._persist_price(symbol, price, today)
                 else:
                     # Price not available
                     results.append(
@@ -417,18 +421,18 @@ class SyncService:
         symbol: str,
         price: Decimal,
         price_date: date,
-    ) -> None:
+    ) -> bool:
         """
         Persist a price record to the database.
 
-        Uses upsert to handle duplicate dates gracefully.
+        Uses upsert to handle duplicate dates gracefully. Returns whether the
+        row was actually written, so the caller cannot report a sync as
+        successful when nothing reached the database.
         """
-        from uuid import uuid4
-
         from sqlalchemy.dialects.postgresql import insert
 
         if not self.db:
-            return
+            return False
 
         try:
             # Find security by symbol
@@ -437,27 +441,29 @@ class SyncService:
 
             if not security:
                 logger.warning("security_not_found", symbol=symbol)
-                return
+                return False
 
-            # Upsert price record
+            # Upsert the price row. `prices` is keyed on (security_id, date)
+            # and has no id and no updated_at; passing them made every insert
+            # fail with "Unconsumed column names: id", which the except below
+            # then swallowed into a warning while the sync reported success.
+            # adj_close is NOT NULL, so a single live quote fills it too - the
+            # quote is already adjusted for anything before today.
             stmt = (
                 insert(Price)
                 .values(
-                    id=uuid4(),
                     security_id=security.id,
                     date=price_date,
-                    open=price,  # Use current price for all OHLC when only have single price
+                    open=price,  # one live quote, so OHLC all carry it
                     high=price,
                     low=price,
                     close=price,
+                    adj_close=price,
                     volume=0,
                 )
                 .on_conflict_do_update(
                     index_elements=["security_id", "date"],
-                    set_={
-                        "close": price,
-                        "updated_at": datetime.utcnow(),
-                    },
+                    set_={"close": price, "adj_close": price},
                 )
             )
 
@@ -470,13 +476,16 @@ class SyncService:
                 price=float(price),
                 date=price_date.isoformat(),
             )
+            return True
 
         except Exception as e:
-            logger.warning(
+            logger.error(
                 "price_persist_failed",
                 symbol=symbol,
                 error=str(e),
+                exc_info=True,
             )
+            return False
 
     async def _calculate_valuations(
         self,
