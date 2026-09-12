@@ -279,7 +279,7 @@ async def list_notifications(
             NotificationResponse(
                 id=str(n.id),
                 type=NotificationType(n.category.value),
-                priority=NotificationPriority(n.priority.value),
+                priority=NotificationPriority(n.priority),
                 title=n.title,
                 message=n.message,
                 read=n.is_read,
@@ -406,52 +406,6 @@ async def update_notification_preferences(
         timezone=prefs.timezone,
         email_digest=prefs.email_digest,
         digest_frequency=prefs.digest_frequency,
-    )
-
-
-@router.get("/{notification_id}", response_model=NotificationResponse)
-async def get_notification(
-    notification_id: str,
-    current_user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Get a specific notification by ID.
-    """
-    user_id = current_user["user_id"]
-    user_uuid = UUID(user_id)
-
-    try:
-        notification_uuid = UUID(notification_id)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid notification ID format",
-        )
-
-    query = select(NotificationModel).where(
-        NotificationModel.id == notification_uuid,
-        NotificationModel.user_id == user_uuid,
-    )
-    result = await db.execute(query)
-    notification = result.scalar_one_or_none()
-
-    if not notification:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Notification not found",
-        )
-
-    return NotificationResponse(
-        id=str(notification.id),
-        type=NotificationType(notification.category.value),
-        priority=NotificationPriority(notification.priority.value),
-        title=notification.title,
-        message=notification.message,
-        read=notification.is_read,
-        created_at=notification.created_at,
-        read_at=notification.read_at,
-        metadata=notification.metadata_json,
     )
 
 
@@ -879,3 +833,52 @@ async def list_notification_categories(
             },
         ]
     }
+
+
+# Declared last on purpose: a path parameter matches any single segment, so
+# with this above them GET /notifications/history, /health, /channels,
+# /categories and /types/list were all swallowed by it and returned 422.
+@router.get("/{notification_id}", response_model=NotificationResponse)
+async def get_notification(
+    notification_id: str,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get a specific notification by ID.
+    """
+    user_id = current_user["user_id"]
+    user_uuid = UUID(user_id)
+
+    try:
+        notification_uuid = UUID(notification_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid notification ID format",
+        )
+
+    query = select(NotificationModel).where(
+        NotificationModel.id == notification_uuid,
+        NotificationModel.user_id == user_uuid,
+    )
+    result = await db.execute(query)
+    notification = result.scalar_one_or_none()
+
+    if not notification:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found",
+        )
+
+    return NotificationResponse(
+        id=str(notification.id),
+        type=NotificationType(notification.category.value),
+        priority=NotificationPriority(notification.priority),
+        title=notification.title,
+        message=notification.message,
+        read=notification.is_read,
+        created_at=notification.created_at,
+        read_at=notification.read_at,
+        metadata=notification.metadata_json,
+    )

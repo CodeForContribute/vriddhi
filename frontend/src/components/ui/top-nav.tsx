@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -108,23 +108,31 @@ export function TopNav() {
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    api
-      .getNotifications(1, 10)
-      .then((data: any) =>
-        setNotifications(
-          (data.notifications || []).map((n: any) => ({
-            id: n.id,
-            type: n.notification_type || 'info',
-            title: n.title,
-            message: n.message,
-            time: n.created_at ? new Date(n.created_at).toLocaleDateString() : '',
-            read: n.is_read || false,
-          }))
-        )
-      )
-      .catch(() => setNotifications([]));
+  const loadNotifications = useCallback(async () => {
+    try {
+      const data: any = await api.getNotifications(1, 10);
+      setNotifications(
+        (data.notifications || []).map((n: any) => ({
+          id: n.id,
+          type: n.notification_type || 'info',
+          title: n.title,
+          message: n.message,
+          time: n.created_at ? new Date(n.created_at).toLocaleDateString() : '',
+          read: n.is_read || false,
+        }))
+      );
+    } catch {
+      setNotifications([]);
+    }
   }, []);
+
+  // Poll so results that finish while the user is elsewhere - an optimization
+  // can take minutes - still surface without a page reload.
+  useEffect(() => {
+    loadNotifications();
+    const interval = setInterval(loadNotifications, 30000);
+    return () => clearInterval(interval);
+  }, [loadNotifications]);
 
   // Close menus on outside click, on Escape, and whenever the route changes.
   useEffect(() => {
@@ -285,7 +293,14 @@ export function TopNav() {
                   {unreadCount > 0 && (
                     <button
                       className="text-xs text-primary hover:underline"
-                      onClick={() => setNotifications(notifications.map((n) => ({ ...n, read: true })))}
+                      onClick={async () => {
+                        setNotifications(notifications.map((n) => ({ ...n, read: true })));
+                        try {
+                          await api.notifications.markAllRead();
+                        } finally {
+                          loadNotifications();
+                        }
+                      }}
                     >
                       Mark all read
                     </button>
@@ -300,11 +315,14 @@ export function TopNav() {
                     notifications.slice(0, 4).map((n) => (
                       <button
                         key={n.id}
-                        onClick={() =>
+                        onClick={async () => {
                           setNotifications(
                             notifications.map((x) => (x.id === n.id ? { ...x, read: true } : x))
-                          )
-                        }
+                          );
+                          if (!n.read) {
+                            await api.notifications.markRead([n.id]).catch(() => {});
+                          }
+                        }}
                         className={cn(
                           'flex w-full gap-3 border-b p-3 text-left last:border-0 hover:bg-muted/50',
                           !n.read && 'bg-primary/5'

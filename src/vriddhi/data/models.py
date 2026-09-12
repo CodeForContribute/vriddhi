@@ -707,7 +707,14 @@ class Notification(Base):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     category: Mapped[NotificationCategory] = mapped_column(
-        Enum(NotificationCategory, name="notificationcategory", create_constraint=False),
+        # values_callable is required: without it SQLAlchemy sends the member
+        # NAME ("SYSTEM") while the database enum stores lowercase labels.
+        Enum(
+            NotificationCategory,
+            name="notificationcategory",
+            create_constraint=False,
+            values_callable=lambda x: [e.value for e in x],
+        ),
         nullable=False,
     )
     priority: Mapped[str] = mapped_column(String(20), default="medium")

@@ -215,8 +215,12 @@ export const api = {
   notifications: {
     list: (page?: number, pageSize?: number) =>
       axiosInstance.get('/notifications/', { params: { page, page_size: pageSize } }),
+    // The API marks notifications read one at a time (PUT /{id}/read); there
+    // is no bulk /mark-read endpoint, which is why this silently did nothing.
     markRead: (ids: string[]) =>
-      axiosInstance.post('/notifications/mark-read', { notification_ids: ids }),
+      Promise.all(ids.map((id) => axiosInstance.put(`/notifications/${id}/read`))),
+    markAllRead: () => axiosInstance.put('/notifications/read-all'),
+    unreadCount: () => axiosInstance.get('/notifications/unread-count'),
     getPreferences: () => axiosInstance.get('/notifications/preferences'),
     updatePreferences: (prefs: any) =>
       axiosInstance.put('/notifications/preferences', prefs),
@@ -424,9 +428,17 @@ export const api = {
   },
 
   markNotificationsRead: async (ids: string[]) => {
-    const response = await axiosInstance.post('/notifications/mark-read', {
-      notification_ids: ids,
-    });
+    await Promise.all(ids.map((id) => axiosInstance.put(`/notifications/${id}/read`)));
+    return { marked: ids.length };
+  },
+
+  markAllNotificationsRead: async () => {
+    const response = await axiosInstance.put('/notifications/read-all');
+    return response.data;
+  },
+
+  getUnreadNotificationCount: async () => {
+    const response = await axiosInstance.get('/notifications/unread-count');
     return response.data;
   },
 
