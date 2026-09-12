@@ -535,6 +535,9 @@ class OptimizationRun(Base):
     portfolio_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False
     )
+    # Which technique the user asked for. Results used to derive this label
+    # from bond_dimension, so every run reported itself as MPS.
+    method: Mapped[str] = mapped_column(String(30), nullable=False, default="mean_variance")
     risk_aversion: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
     tax_awareness: Mapped[bool] = mapped_column(Boolean, default=True)
     constraints: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

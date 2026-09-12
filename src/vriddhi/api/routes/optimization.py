@@ -6,6 +6,7 @@ Handles optimization job submission, status tracking, and results retrieval.
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import structlog
@@ -37,10 +38,16 @@ class OptimizationConstraints(BaseModel):
     turnover_limit: Decimal | None = None
 
 
+OPTIMIZATION_METHODS = ("mean_variance", "min_variance", "risk_parity", "mps")
+
+
 class OptimizationRequest(BaseModel):
     """Optimization job request."""
 
     portfolio_id: str
+    # The technique the user picked. This field did not exist, so the value the
+    # UI sent was silently dropped and every run used the same method.
+    method: Literal["mean_variance", "min_variance", "risk_parity", "mps"] = "mean_variance"
     risk_aversion: Decimal = Field(default=Decimal("2.0"), ge=0, le=10)
     tax_aware: bool = True
     constraints: OptimizationConstraints | None = None
@@ -226,14 +233,61 @@ async def start_optimization(
             detail="Portfolio not found",
         )
 
+    # One run at a time per portfolio. Two runs would fight over the same
+    # result and double the solver load; a partial unique index enforces the
+    # same rule in the database, this check produces the friendly answer.
+    active = await db.execute(
+        select(OptimizationRun).where(
+            OptimizationRun.portfolio_id == portfolio_uuid,
+            OptimizationRun.status.in_(("pending", "running")),
+        )
+    )
+    running = active.scalars().first()
+    if running is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "optimization_already_running",
+                "message": "An optimization is already running for this portfolio. "
+                "Wait for it to finish, or cancel it first.",
+                "job_id": str(running.id),
+                "method": running.method,
+            },
+        )
+
+    # Decimal survives model_dump() but neither JSONB nor Celery's JSON
+    # serializer can encode it, so any request that actually set constraints
+    # used to fail on insert.
+    # Translate into the worker's vocabulary. The worker reads max_weight and
+    # min_positions; sending the API's own names meant every request silently
+    # fell back to the default 10% cap, whatever the user asked for. Decimal
+    # also has to go: neither JSONB nor Celery's JSON serializer accepts it.
+    constraints_payload: dict = {}
+    if request.constraints:
+        constraints_payload = {
+            "max_weight": float(request.constraints.max_single_stock),
+            "max_sector": float(request.constraints.max_sector),
+            "min_positions": request.constraints.min_stocks,
+            "max_positions": request.constraints.max_stocks,
+            "excluded_symbols": request.constraints.excluded_symbols,
+            "excluded_sectors": request.constraints.excluded_sectors,
+            "long_only": request.constraints.long_only,
+            "turnover_limit": (
+                float(request.constraints.turnover_limit)
+                if request.constraints.turnover_limit is not None
+                else None
+            ),
+        }
+
     # Create optimization run in database
     job_id = str(uuid4())
     job = OptimizationRun(
         id=UUID(job_id),
         portfolio_id=portfolio_uuid,
+        method=request.method,
         risk_aversion=request.risk_aversion,
         tax_awareness=request.tax_aware,
-        constraints=request.constraints.model_dump() if request.constraints else {},
+        constraints=constraints_payload,
         bond_dimension=request.bond_dimension,
         num_sweeps=100,
         convergence_achieved=False,
@@ -245,21 +299,35 @@ async def start_optimization(
         started_at=datetime.utcnow(),
     )
     db.add(job)
-    await db.flush()
+    # Commit before dispatching: the worker starts immediately and must be able
+    # to see the row it is meant to update.
+    await db.commit()
 
-    # Queue Celery task
-    run_optimization.delay(
-        job_id=job_id,
-        portfolio_id=request.portfolio_id,
-        user_id=user_id,
-        # MPS is opt-in: only when the caller explicitly sets a bond dimension.
-        method="mps" if request.bond_dimension else "mean_variance",
-        risk_aversion=float(request.risk_aversion),
-        constraints=request.constraints.model_dump() if request.constraints else None,
-        mps_params={"bond_dimension": request.bond_dimension} if request.bond_dimension else None,
+    # task_id is set to the job id so that cancelling can actually revoke the
+    # task; revoke() was previously called with an id Celery had never seen.
+    run_optimization.apply_async(
+        task_id=job_id,
+        kwargs={
+            "job_id": job_id,
+            "portfolio_id": request.portfolio_id,
+            "user_id": user_id,
+            "method": request.method,
+            "risk_aversion": float(request.risk_aversion),
+            "tax_aware": request.tax_aware,
+            "regime_aware": request.regime_aware,
+            "constraints": constraints_payload or None,
+            "mps_params": (
+                {"bond_dimension": request.bond_dimension} if request.method == "mps" else None
+            ),
+        },
     )
 
-    logger.info("optimization_job_created", job_id=job_id, portfolio_id=request.portfolio_id)
+    logger.info(
+        "optimization_job_created",
+        job_id=job_id,
+        portfolio_id=request.portfolio_id,
+        method=request.method,
+    )
 
     return OptimizationResponse(
         job_id=job_id,
@@ -584,7 +652,7 @@ async def get_optimization_result_endpoint(
         "job_id": job_id,
         "status": job.status,
         "portfolio_id": str(job.portfolio_id),
-        "method": "mps" if job.bond_dimension else "mean_variance",
+        "method": job.method,
         "weights": weights_list,
         "current_metrics": current_metrics,
         "optimized_metrics": optimized_metrics,
