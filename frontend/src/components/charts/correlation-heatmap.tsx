@@ -42,7 +42,19 @@ export function CorrelationHeatmap({ portfolioId, data }: CorrelationHeatmapProp
         if (response.ok) {
           const correlationData = await response.json();
           if (correlationData.symbols && correlationData.matrix) {
-            setApiData(correlationData);
+            // The API serialises Decimals as strings ("0.1592"), and every
+            // cell here is rendered with .toFixed(). While this component was
+            // rendered without a portfolioId it never fetched, so the mock
+            // numbers hid the mismatch.
+            setApiData({
+              symbols: correlationData.symbols,
+              matrix: (correlationData.matrix as unknown[][]).map((row) =>
+                row.map((cell) => {
+                  const value = typeof cell === 'string' ? parseFloat(cell) : Number(cell);
+                  return Number.isFinite(value) ? value : 0;
+                })
+              ),
+            });
           }
         }
       } catch (err) {

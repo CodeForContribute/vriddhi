@@ -19,44 +19,87 @@ import { api } from '@/lib/api';
 import { formatPercent, cn } from '@/lib/utils';
 
 export default function RiskPage() {
+  // Every query below used to pass the literal string 'primary' where a
+  // portfolio UUID belongs, so metrics and factors 400'd and stress tests
+  // 404'd - and the page rendered 0.00 for everything rather than saying so.
+  const { data: portfolios } = useQuery({
+    queryKey: ['portfolios'],
+    queryFn: async () => (await api.portfolios.list()).data,
+  });
+  const portfolioId: string | undefined = portfolios?.[0]?.id;
+
   const { data: regime, isLoading: regimeLoading } = useQuery({
     queryKey: ['regime'],
     queryFn: () => api.getCurrentRegime(),
   });
 
-  const { data: riskMetrics } = useQuery({
-    queryKey: ['risk-metrics', 'primary'],
-    queryFn: () => api.getPortfolioRisk('primary'),
+  const { data: riskMetrics, isError: metricsFailed } = useQuery({
+    queryKey: ['risk-metrics', portfolioId],
+    queryFn: () => api.getPortfolioRisk(portfolioId!),
+    enabled: Boolean(portfolioId),
   });
 
   const { data: factors } = useQuery({
-    queryKey: ['factor-exposures', 'primary'],
-    queryFn: () => api.getFactorExposures('primary'),
+    queryKey: ['factor-exposures', portfolioId],
+    queryFn: () => api.getFactorExposures(portfolioId!),
+    enabled: Boolean(portfolioId),
   });
 
   const { data: stressTests } = useQuery({
-    queryKey: ['stress-tests', 'primary'],
-    queryFn: () => api.getStressTests('primary'),
+    queryKey: ['stress-tests', portfolioId],
+    queryFn: () => api.getStressTests(portfolioId!),
+    enabled: Boolean(portfolioId),
   });
 
-  // Use API data or default to zeros
-  const metrics = riskMetrics || {
-    volatility_annual: 0,
-    beta: 0,
-    var_95: 0,
-    cvar_95: 0,
-    max_drawdown: 0,
-    sharpe_ratio: 0,
-    sortino_ratio: 0,
-    downside_deviation: 0,
-    skewness: 0,
-    kurtosis: 0,
+  // The API serialises Decimals as JSON strings and names the field
+  // `volatility`, not `volatility_annual`. While these queries were sending
+  // 'primary' and always 400ing, `metrics` was the all-zero literal below and
+  // both mismatches stayed hidden; the first real response crashed the page
+  // on `metrics.beta.toFixed is not a function`.
+  const num = (value: unknown): number => {
+    const parsed = typeof value === 'string' ? parseFloat(value) : Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  // /risk/factors/{id} returns `exposures` as an object keyed by factor name,
+  // with the betas as strings; the chart wants an array of
+  // {factor_name, exposure, t_statistic}. Passing the raw object through
+  // crashed it on `chartData.map is not a function`.
+  const factorData = Object.entries(
+    (factors?.exposures ?? {}) as Record<string, unknown>
+  ).map(([factor_name, value]) => ({
+    factor: factor_name,
+    factor_name,
+    exposure: num(value),
+    t_statistic: 0,
+  }));
+
+  const metrics = {
+    volatility_annual: num(riskMetrics?.volatility),
+    beta: num(riskMetrics?.beta),
+    var_95: num(riskMetrics?.var_95),
+    cvar_95: num(riskMetrics?.cvar_95),
+    max_drawdown: num(riskMetrics?.max_drawdown),
+    sharpe_ratio: num(riskMetrics?.sharpe_ratio),
+    sortino_ratio: num(riskMetrics?.sortino_ratio),
+    downside_deviation: num(riskMetrics?.downside_deviation),
+    skewness: num(riskMetrics?.skewness),
+    kurtosis: num(riskMetrics?.kurtosis),
   };
 
   return (
     <div className="space-y-4 sm:space-y-6 animate-fade-in">
       {/* Product Tour */}
       <ProductTour tourId={RISK_TOUR_ID} steps={riskTourSteps} />
+
+      {/* A page of 0.00s is indistinguishable from a flat portfolio, which is
+          how these queries failing for months went unnoticed. */}
+      {metricsFailed && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm">
+          Risk metrics could not be loaded, so the figures below are not your
+          portfolio&apos;s. Try again shortly.
+        </div>
+      )}
 
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -151,7 +194,7 @@ export default function RiskPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="h-[250px] sm:h-[350px]">
-            <FactorExposureChart data={factors?.exposures} />
+            <FactorExposureChart data={factorData} portfolioId={portfolioId} />
           </CardContent>
         </Card>
 
@@ -164,7 +207,7 @@ export default function RiskPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="h-[250px] sm:h-[350px]">
-            <CorrelationHeatmap />
+            <CorrelationHeatmap portfolioId={portfolioId} />
           </CardContent>
         </Card>
       </div>

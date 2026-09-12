@@ -583,36 +583,57 @@ async def get_factor_exposures(
         else {}
     )
 
-    # Query factor exposures for each security
+    # The factor_exposures table is wide - one row per security per as_of_date
+    # with a column for each factor beta. This block queried it as if it were
+    # long (fe.date, fe.factor_name, fe.exposure), none of which exist, so the
+    # endpoint answered 500 "type object 'FactorExposure' has no attribute
+    # 'date'" for any portfolio that actually had exposures on file.
+    FACTOR_COLUMNS = {
+        "Market": "market_beta",
+        "Size": "size_beta",
+        "Value": "value_beta",
+        "Momentum": "momentum_beta",
+        "Quality": "quality_beta",
+        "Low Volatility": "low_vol_beta",
+        "FII Ownership": "fii_ownership_beta",
+        "Promoter Holding": "promoter_beta",
+        "PSU": "psu_beta",
+        "Liquidity": "liquidity_beta",
+        "Export": "export_beta",
+    }
+
     security_ids = list(weights.keys())
     factor_result = await db.execute(
         select(FactorExposureModel)
         .where(FactorExposureModel.security_id.in_(security_ids))
-        .order_by(FactorExposureModel.date.desc())
+        .order_by(FactorExposureModel.as_of_date.desc())
     )
-    factor_data = factor_result.scalars().all()
 
-    # Aggregate factor exposures by factor name (weighted average)
-    factor_exposures = {}
-    for fe in factor_data:
-        if fe.security_id in weights:
-            weight = weights[fe.security_id]
-            factor_name = fe.factor_name
-            if factor_name not in factor_exposures:
-                factor_exposures[factor_name] = {
-                    "beta": 0.0,
-                    "contribution": 0.0,
-                }
-            factor_exposures[factor_name]["beta"] += weight * float(fe.exposure or 0)
+    # Newest row per security; the order_by above puts it first.
+    latest: dict = {}
+    for row in factor_result.scalars().all():
+        latest.setdefault(row.security_id, row)
 
-    # Convert to response format
+    factor_exposures: dict[str, float] = {}
+    for security_id, row in latest.items():
+        weight = weights.get(security_id)
+        if weight is None:
+            continue
+        for factor_name, column in FACTOR_COLUMNS.items():
+            beta = getattr(row, column, None)
+            if beta is None:
+                continue
+            factor_exposures[factor_name] = factor_exposures.get(factor_name, 0.0) + weight * float(
+                beta
+            )
+
     exposures = []
-    for factor_name, data in factor_exposures.items():
+    for factor_name, beta in factor_exposures.items():
         exposures.append(
             FactorExposure(
                 factor_name=factor_name,
-                beta=Decimal(str(round(data["beta"], 4))),
-                contribution_to_risk=Decimal(str(round(abs(data["beta"]) * 0.1, 4))),
+                beta=Decimal(str(round(beta, 4))),
+                contribution_to_risk=Decimal(str(round(abs(beta) * 0.1, 4))),
                 factor_return_1m=None,
             )
         )
@@ -802,7 +823,8 @@ async def get_stress_test(
     factor_query = (
         select(FactorExposureModel.security_id, FactorExposureModel.market_beta)
         .where(FactorExposureModel.security_id.in_(security_ids))
-        .order_by(FactorExposureModel.security_id, FactorExposureModel.date.desc())
+        # as_of_date, not date - the column is named as_of_date on the table.
+        .order_by(FactorExposureModel.security_id, FactorExposureModel.as_of_date.desc())
         .distinct(FactorExposureModel.security_id)
     )
     factor_result = await db.execute(factor_query)

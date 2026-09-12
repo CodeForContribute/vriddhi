@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from vriddhi.config import get_settings
 from vriddhi.data.models import Holding, OptimizationRun, Portfolio, Price, Security, TaxLot
+from vriddhi.services.in_app_notifications import notify_optimization_finished
 from vriddhi.tax import rules
 from vriddhi.tax.types import SecurityTaxCategory
 from vriddhi.workers.celery_app import celery_app
@@ -421,8 +422,6 @@ async def _notify_job_finished(db: AsyncSession, job, error: str | None) -> None
     Never let a missing notification fail the job it is reporting on.
     """
     try:
-        from vriddhi.services.in_app_notifications import notify_optimization_finished
-
         portfolio = (
             await db.execute(select(Portfolio).where(Portfolio.id == job.portfolio_id))
         ).scalar_one_or_none()
@@ -438,10 +437,15 @@ async def _notify_job_finished(db: AsyncSession, job, error: str | None) -> None
             error=error,
         )
     except Exception as exc:  # noqa: BLE001 - notification is best effort
-        logger.warning(
+        # Still best effort - a missing notification must not fail the run that
+        # produced the result - but logged as an error with a traceback. As a
+        # lazy import inside this try, a circular import silently swallowed
+        # every notification and only left a warning nobody read.
+        logger.error(
             "optimization_notification_failed",
             job_id=str(getattr(job, "id", "")),
             error=str(exc),
+            exc_info=True,
         )
 
 

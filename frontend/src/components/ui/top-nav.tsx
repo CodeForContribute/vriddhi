@@ -73,6 +73,7 @@ export function TopNav() {
   const [searchTerm, setSearchTerm] = useState('');
   const [openMenu, setOpenMenu] = useState<'notifications' | 'account' | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadTotal, setUnreadTotal] = useState<number | null>(null);
   const [user, setUser] = useState<{ name?: string; email?: string } | null>(null);
   const [marketStatus, setMarketStatus] = useState<MarketStatus>(() => getMarketStatus());
   const [istTime, setIstTime] = useState('');
@@ -118,11 +119,18 @@ export function TopNav() {
           title: n.title,
           message: n.message,
           time: n.created_at ? new Date(n.created_at).toLocaleDateString() : '',
-          read: n.is_read || false,
+          // The API serialises this as `read`. Reading `is_read` gave
+          // undefined for every row, so every notification counted as unread
+          // and the badge sat on 9+ forever, even with none unread.
+          read: Boolean(n.read),
         }))
       );
+      // The server knows the real count across all pages; this list is only
+      // the first ten.
+      setUnreadTotal(typeof data.unread_count === 'number' ? data.unread_count : null);
     } catch {
       setNotifications([]);
+      setUnreadTotal(null);
     }
   }, []);
 
@@ -159,7 +167,7 @@ export function TopNav() {
       ?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [pathname]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = unreadTotal ?? notifications.filter((n) => !n.read).length;
 
   const cycleTheme = () => {
     const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light';
