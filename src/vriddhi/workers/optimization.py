@@ -129,6 +129,19 @@ def run_optimization(
                         constraints_obj = _adjust_constraints_for_regime(
                             constraints_obj, regime_data["regime"]
                         )
+                        # The regime tilt lowers the cap for diversification,
+                        # but it must not push it below 1/n: capping every
+                        # asset below equal weight leaves no portfolio that
+                        # sums to 1, which showed up as weights totalling 0.85
+                        # and as an infeasible-constraint failure for MPS.
+                        equal_weight = 1.0 / max(len(symbols), 1)
+                        if constraints_obj.get("max_weight", 1.0) < equal_weight:
+                            logger.info(
+                                "regime_max_weight_floored",
+                                regime=regime_data["regime"],
+                                floored_to=equal_weight,
+                            )
+                            constraints_obj["max_weight"] = equal_weight
                         logger.info(
                             "regime_detected",
                             regime=regime_data["regime"],
@@ -299,10 +312,11 @@ async def _update_job_status(
         if job:
             # Check for state transition validity
             valid_transitions = {
-                "pending": ["running", "failed"],
-                "running": ["completed", "failed"],
+                "pending": ["running", "failed", "cancelled"],
+                "running": ["completed", "failed", "cancelled"],
                 "completed": [],  # Terminal state
                 "failed": [],  # Terminal state
+                "cancelled": [],  # Terminal state
             }
 
             current_status = job.status
@@ -314,8 +328,9 @@ async def _update_job_status(
                     requested=status,
                 )
                 # Allow the transition but log warning
-                if current_status in ("completed", "failed"):
-                    # Don't update terminal states
+                if current_status in ("completed", "failed", "cancelled"):
+                    # Don't update terminal states. Without "cancelled" here a
+                    # worker that kept running could resurrect a cancelled job.
                     return
 
             job.status = status
@@ -334,15 +349,18 @@ async def _update_job_status(
             if result:
                 job.result = json.dumps(result)
                 # Also update individual columns for API compatibility
-                if "optimized_metrics" in result:
+                # Truthiness, not key presence: these keys exist with null
+                # values for methods that do not produce them, and `in` let a
+                # None through into .get().
+                if result.get("optimized_metrics"):
                     metrics = result["optimized_metrics"]
                     job.expected_return = Decimal(str(metrics.get("expected_return", 0)))
                     job.expected_volatility = Decimal(str(metrics.get("volatility", 0)))
                     job.sharpe_ratio = Decimal(str(metrics.get("sharpe_ratio", 0)))
                     job.cvar_95 = Decimal(str(metrics.get("cvar_95", 0))) if metrics.get("cvar_95") else None
-                if "weights" in result:
+                if result.get("weights"):
                     job.recommended_weights = result["weights"]
-                if "convergence_info" in result:
+                if result.get("convergence_info"):
                     conv = result["convergence_info"]
                     job.convergence_achieved = conv.get("converged", False)
                     if "sweeps" in conv:
@@ -352,6 +370,9 @@ async def _update_job_status(
                     job.estimated_tax_cost = Decimal(str(tax.get("total_tax", 0))) if tax.get("total_tax") else None
             if error:
                 job.error = error
+
+            if status in ("completed", "failed"):
+                await _notify_job_finished(db, job, error)
 
             await db.commit()
         else:
@@ -366,6 +387,38 @@ async def _update_job_status(
         )
         await db.rollback()
         raise
+
+
+async def _notify_job_finished(db: AsyncSession, job, error: str | None) -> None:
+    """
+    Leave an in-app notification so the user finds the result when they return.
+
+    A run can take minutes, by which time the user has usually navigated away.
+    Never let a missing notification fail the job it is reporting on.
+    """
+    try:
+        from vriddhi.services.in_app_notifications import notify_optimization_finished
+
+        portfolio = (
+            await db.execute(select(Portfolio).where(Portfolio.id == job.portfolio_id))
+        ).scalar_one_or_none()
+        if portfolio is None:
+            return
+
+        await notify_optimization_finished(
+            db,
+            user_id=portfolio.user_id,
+            job_id=job.id,
+            portfolio_name=portfolio.name,
+            succeeded=job.status == "completed",
+            error=error,
+        )
+    except Exception as exc:  # noqa: BLE001 - notification is best effort
+        logger.warning(
+            "optimization_notification_failed",
+            job_id=str(getattr(job, "id", "")),
+            error=str(exc),
+        )
 
 
 async def _fetch_portfolio(db: AsyncSession, portfolio_id: str, user_id: str):

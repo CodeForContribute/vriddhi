@@ -109,9 +109,22 @@ export default function OptimizePage() {
       return job;
     },
     onError: (err: any) => {
+      const detail = err?.response?.data?.detail;
+
+      if (err?.response?.status === 409 && detail?.job_id) {
+        // A run is already going for this portfolio - started in another tab,
+        // or still finishing. Watch that one instead of reporting a failure.
+        setJobId(detail.job_id);
+        localStorage.setItem(ACTIVE_JOB_KEY, detail.job_id);
+        setIsOptimizing(true);
+        setError(detail.message || 'An optimization is already running for this portfolio.');
+        setErrorCode('optimization_already_running');
+        return;
+      }
+
       setIsOptimizing(false);
-      setError(err.message || 'Optimization failed. Please try again.');
-      setErrorCode(err.code || null);
+      setError(detail?.message || err.message || 'Optimization failed. Please try again.');
+      setErrorCode(err.code || detail?.code || null);
     },
   });
 
@@ -273,14 +286,19 @@ export default function OptimizePage() {
             </CardHeader>
             <CardContent className="space-y-2 sm:space-y-3">
               {optimizationMethods.map((method) => (
+                // Only one optimization runs at a time per portfolio, so the
+                // other techniques are not choices until this one finishes.
                 <button
                   key={method.id}
                   onClick={() => setSelectedMethod(method.id)}
+                  disabled={isRunning}
+                  aria-disabled={isRunning}
                   className={cn(
                     'w-full p-2.5 sm:p-3 rounded-lg border text-left transition-all',
                     selectedMethod === method.id
                       ? 'border-primary bg-primary/5'
-                      : 'border-border hover:border-primary/50'
+                      : 'border-border hover:border-primary/50',
+                    isRunning && selectedMethod !== method.id && 'opacity-50 cursor-not-allowed'
                   )}
                 >
                   <div className="flex items-start gap-2 sm:gap-3">
