@@ -119,8 +119,15 @@ export default function TaxPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {/* Year Dropdown */}
+          {/* This year picks the year of the Schedule CG report and nothing
+              else: unrealised gains, lots and harvesting are all as-of-today,
+              so they do not vary by financial year. Sitting unlabelled in the
+              page header it read as a filter over everything below, and
+              changing it appeared to do nothing at all. */}
           <div className="relative">
+            <span className="hidden sm:inline text-xs text-muted-foreground mr-1.5">
+              Report year
+            </span>
             <button
               onClick={() => setShowYearDropdown(!showYearDropdown)}
               className="flex items-center gap-1.5 sm:gap-2 h-9 rounded-md border bg-background px-2 sm:px-3 text-xs sm:text-sm hover:bg-muted transition-colors"

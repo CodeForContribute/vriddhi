@@ -7,6 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
+// Set both to offer a demo sign-in; the button is hidden otherwise.
+const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL || '';
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD || '';
+const DEMO_AVAILABLE = Boolean(DEMO_EMAIL && DEMO_PASSWORD);
+
 console.log('API_BASE_URL:', API_BASE_URL);
 
 export default function LoginPage() {
@@ -202,6 +207,9 @@ export default function LoginPage() {
     }
   };
 
+  // The demo button used to hardcode test@example.com / TestPass123, an
+  // account that exists in no environment, so it always failed with "Demo
+  // account not available". It now only appears when one is configured.
   const handleDemoLogin = async () => {
     setIsLoading(true);
     setError('');
@@ -212,8 +220,8 @@ export default function LoginPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
-          username: 'test@example.com',
-          password: 'TestPass123',
+          username: DEMO_EMAIL,
+          password: DEMO_PASSWORD,
         }),
       });
 
@@ -408,15 +416,17 @@ export default function LoginPage() {
               {isLoading ? 'Please wait...' : 'Sign in with Google'}
             </Button>
 
-            <Button
-              type="button"
-              variant="ghost"
-              className="w-full mt-2 text-muted-foreground"
-              onClick={handleDemoLogin}
-              disabled={isLoading}
-            >
-              {isLoading ? 'Please wait...' : 'Try Demo Account'}
-            </Button>
+            {DEMO_AVAILABLE && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full mt-2 text-muted-foreground"
+                onClick={handleDemoLogin}
+                disabled={isLoading}
+              >
+                {isLoading ? 'Please wait...' : 'Try Demo Account'}
+              </Button>
+            )}
           </div>
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
