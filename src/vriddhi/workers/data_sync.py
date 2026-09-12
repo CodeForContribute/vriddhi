@@ -624,3 +624,27 @@ async def _validate_data_quality_async(
         except Exception as e:
             logger.error("data_quality_validation_failed", error=str(e))
             raise
+
+
+@celery_app.task(
+    name="vriddhi.workers.data_sync.sync_broker_holdings",
+    max_retries=2,
+)
+def sync_broker_holdings():
+    """
+    Pull holdings from every active broker connection.
+
+    Runs after the close on weekdays. Connections whose token has expired are
+    skipped: Zerodha tokens cannot be refreshed, so only the user signing in
+    again can restore them.
+    """
+    return asyncio.run(_sync_broker_holdings_async())
+
+
+async def _sync_broker_holdings_async():
+    """Async implementation of the scheduled broker sync."""
+    from vriddhi.services.broker_sync import sync_all_broker_connections
+
+    session_factory = get_db_session()
+    async with session_factory() as db:
+        return await sync_all_broker_connections(db)

@@ -91,6 +91,14 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute="0", hour="22", day_of_week="1-5"),
         "options": {"queue": "data_sync"},
     },
+    # Pull holdings from connected brokers at 4:30 PM IST, after the close and
+    # after EOD prices. Zerodha tokens expire at 6 AM, so this only picks up
+    # users who signed in that day; the rest are asked to reconnect.
+    "sync-broker-holdings-daily": {
+        "task": "vriddhi.workers.data_sync.sync_broker_holdings",
+        "schedule": crontab(minute="30", hour="16", day_of_week="1-5"),
+        "options": {"queue": "data_sync"},
+    },
     # Sync FII/DII data at 6 PM IST
     "sync-fii-dii-daily": {
         "task": "vriddhi.workers.data_sync.sync_fii_dii",

@@ -18,7 +18,9 @@ Design notes:
   asks for it, because a portfolio may also contain manually imported holdings.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -26,9 +28,12 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vriddhi.config import get_settings
+from vriddhi.data.models import BrokerConnection
 from vriddhi.data.models import Exchange as ExchangeEnum
 from vriddhi.data.models import Holding, Portfolio, Security, SecurityType, TaxLot
-from vriddhi.execution.brokers.base import BrokerAdapter
+from vriddhi.execution.brokers.base import AuthToken, BrokerAdapter, BrokerType
+from vriddhi.utils.encryption import decrypt_value
 
 logger = structlog.get_logger(__name__)
 
@@ -58,6 +63,132 @@ class BrokerSyncResult:
             "holdings_without_cost_basis": self.holdings_without_cost_basis,
             "unmatched_local_holdings": self.unmatched_local_holdings,
         }
+
+
+def build_adapter_for_connection(connection: BrokerConnection) -> BrokerAdapter | None:
+    """
+    Build an authenticated adapter from a stored broker connection.
+
+    Returns None when the broker is not supported or the server has no
+    credentials for it, so callers can skip rather than fail.
+    """
+    from vriddhi.execution.brokers.groww import GrowwAdapter
+    from vriddhi.execution.brokers.zerodha import ZerodhaAdapter
+
+    settings = get_settings()
+
+    if connection.broker == "zerodha":
+        if not settings.brokers.zerodha_configured:
+            return None
+        adapter: BrokerAdapter = ZerodhaAdapter(
+            api_key=settings.brokers.zerodha_api_key,
+            api_secret=settings.brokers.zerodha_api_secret.get_secret_value(),
+        )
+    elif connection.broker == "groww":
+        adapter = GrowwAdapter(paper_trading=False)
+    else:
+        return None
+
+    if connection.access_token_encrypted:
+        access_token = decrypt_value(
+            connection.access_token_encrypted,
+            settings.security.encryption_key.get_secret_value(),
+        )
+        adapter.auth_token = AuthToken(
+            access_token=access_token,
+            refresh_token=None,
+            broker=BrokerType(connection.broker),
+            user_id=connection.broker_user_id or "",
+            user_name="",
+            email="",
+            expires_at=connection.token_expires_at,
+            scopes=[],
+        )
+
+    return adapter
+
+
+async def sync_all_broker_connections(
+    db: AsyncSession,
+    *,
+    adapter_factory: Callable[[BrokerConnection], BrokerAdapter | None] = build_adapter_for_connection,
+    now: datetime | None = None,
+) -> dict:
+    """
+    Sync every active broker connection into that user's portfolio.
+
+    Intended for the scheduled job. Connections whose token has expired are
+    skipped rather than retried: Zerodha tokens die at 6 AM IST and cannot be
+    refreshed, so only the user signing in again can fix it.
+
+    Holdings go into the user's oldest active portfolio, which is the one the
+    UI treats as primary. A per-connection portfolio link would be better and
+    is worth adding when a user can have more than one.
+    """
+    now = now or datetime.now(UTC)
+    summary = {"synced": 0, "skipped_expired": 0, "skipped_unsupported": 0, "failed": 0}
+
+    # Ids first, then a fresh load per iteration: a rollback after a failed
+    # connection expires every loaded object, and touching an expired attribute
+    # would trigger lazy IO in an async context.
+    connection_ids = (
+        (await db.execute(select(BrokerConnection.id).where(BrokerConnection.is_active.is_(True))))
+        .scalars()
+        .all()
+    )
+
+    for connection_id in connection_ids:
+        connection = await db.get(BrokerConnection, connection_id)
+        if connection is None:
+            continue
+
+        broker_name = connection.broker
+        owner_id = connection.user_id
+        expires_at = connection.token_expires_at
+        if expires_at is not None:
+            reference = now if expires_at.tzinfo else now.replace(tzinfo=None)
+            if expires_at <= reference:
+                summary["skipped_expired"] += 1
+                continue
+
+        adapter = adapter_factory(connection)
+        if adapter is None:
+            summary["skipped_unsupported"] += 1
+            continue
+
+        portfolio = (
+            (
+                await db.execute(
+                    select(Portfolio)
+                    .where(
+                        Portfolio.user_id == owner_id,
+                        Portfolio.is_active.is_(True),
+                    )
+                    .order_by(Portfolio.created_at)
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if portfolio is None:
+            continue
+
+        try:
+            await sync_broker_portfolio(db, portfolio, adapter)
+            await db.commit()
+            summary["synced"] += 1
+        except Exception as exc:  # noqa: BLE001 - one broken connection must not stop the rest
+            await db.rollback()
+            summary["failed"] += 1
+            logger.error(
+                "scheduled_broker_sync_failed",
+                broker=broker_name,
+                user_id=str(owner_id),
+                error=str(exc),
+            )
+
+    logger.info("scheduled_broker_sync_completed", **summary)
+    return summary
 
 
 async def _resolve_security(
