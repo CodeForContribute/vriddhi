@@ -16,12 +16,20 @@ interface BrokerConfig {
   logo: string;
   description: string;
   features: string[];
-  status: 'connected' | 'disconnected' | 'error';
+  status: 'connected' | 'disconnected' | 'expired' | 'error';
   lastSync?: string;
   accountId?: string;
 }
 
 const defaultBrokers: BrokerConfig[] = [
+  {
+    id: 'zerodha',
+    name: 'Zerodha',
+    logo: 'Z',
+    description: 'Sign in with Kite to sync your stocks and mutual funds',
+    features: ['Stocks and mutual funds', 'Holdings sync', 'Daily sign-in'],
+    status: 'disconnected',
+  },
   {
     id: 'groww',
     name: 'Groww',
@@ -52,13 +60,41 @@ export default function BrokersPage() {
     },
   });
 
+  // Kite finishes the sign-in on its own site and sends the user back here
+  // with a one-time request_token to exchange for a session.
+  useEffect(() => {
+    const requestToken = new URLSearchParams(window.location.search).get('request_token');
+    if (!requestToken) return;
+
+    (async () => {
+      setConnecting('zerodha');
+      try {
+        await api.brokers.callback('zerodha', requestToken, '');
+        queryClient.invalidateQueries({ queryKey: ['broker-connections'] });
+        setError(null);
+      } catch (err: any) {
+        setError(
+          err.response?.data?.detail || 'Could not finish connecting to Zerodha. Try again.'
+        );
+      } finally {
+        setConnecting(null);
+        // The token is single use; keep it out of the address bar and history.
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    })();
+  }, [queryClient]);
+
   // Build broker list with real connection status
   const brokerList = defaultBrokers.map(broker => {
     const connection = connections?.find((c: any) => c.broker_type === broker.id);
     if (connection?.is_connected) {
+      // Zerodha sessions end at 6 AM IST every day and cannot be refreshed,
+      // so an expired connection needs the user to sign in again.
+      const expired =
+        !!connection.expires_at && new Date(connection.expires_at).getTime() <= Date.now();
       return {
         ...broker,
-        status: 'connected' as const,
+        status: expired ? ('expired' as const) : ('connected' as const),
         accountId: connection.broker_user_id,
         lastSync: connection.connected_at,
       };
@@ -71,6 +107,16 @@ export default function BrokersPage() {
     mutationFn: async (brokerId: string) => {
       if (brokerId === 'groww') {
         const response = await api.brokers.connect('groww');
+        return response.data;
+      }
+      if (brokerId === 'zerodha') {
+        const response = await api.brokers.connect(
+          'zerodha',
+          `${window.location.origin}/settings/brokers`
+        );
+        // Kite completes the sign-in on its own site and redirects back here
+        // with a request_token, which the effect below exchanges for a session.
+        window.location.href = response.data.auth_url;
         return response.data;
       }
       throw new Error('Unsupported broker');
@@ -328,6 +374,11 @@ export default function BrokersPage() {
                         Connected
                       </span>
                     )}
+                    {broker.status === 'expired' && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
+                        Session expired
+                      </span>
+                    )}
                   </div>
                   <p className="text-sm text-muted-foreground mt-1">
                     {broker.description}
@@ -358,7 +409,14 @@ export default function BrokersPage() {
 
                 {/* Actions */}
                 <div className="flex flex-col gap-2">
-                  {broker.status === 'connected' ? (
+                  {broker.status === 'expired' ? (
+                    <Button
+                      onClick={() => handleConnect(broker.id)}
+                      disabled={connecting === broker.id}
+                    >
+                      Reconnect
+                    </Button>
+                  ) : broker.status === 'connected' ? (
                     <>
                       <Button
                         variant="outline"

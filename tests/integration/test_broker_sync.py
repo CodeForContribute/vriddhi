@@ -186,3 +186,85 @@ async def test_sync_creates_no_tax_lots_and_says_so(test_db_session, test_portfo
     lots = (await test_db_session.execute(select(TaxLot))).scalars().all()
     assert lots == []
     assert result.holdings_without_cost_basis == 1
+
+
+class FailingAdapter(StubAdapter):
+    async def get_holdings(self):
+        raise RuntimeError("broker unreachable")
+
+
+async def make_connection(db, user, *, broker="zerodha", expires_in_hours=8, active=True):
+    from datetime import UTC, datetime, timedelta
+
+    from vriddhi.data.models import BrokerConnection
+
+    connection = BrokerConnection(
+        id=uuid4(),
+        user_id=user.id,
+        broker=broker,
+        broker_user_id="AB1234",
+        access_token_encrypted="",
+        token_expires_at=datetime.now(UTC) + timedelta(hours=expires_in_hours),
+        is_active=active,
+    )
+    db.add(connection)
+    await db.commit()
+    return connection
+
+
+@pytest.mark.asyncio
+async def test_scheduled_sync_pulls_holdings_for_a_live_connection(
+    test_db_session, test_user, test_portfolio
+):
+    from vriddhi.services.broker_sync import sync_all_broker_connections
+
+    await make_connection(test_db_session, test_user)
+    adapter = StubAdapter(equities=[equity("RELIANCE", "INE002A01018", 12, "1100")])
+
+    summary = await sync_all_broker_connections(test_db_session, adapter_factory=lambda c: adapter)
+
+    assert summary["synced"] == 1
+    rows = await holdings_of(test_db_session, test_portfolio)
+    assert rows["RELIANCE"][0].quantity == 12
+
+
+@pytest.mark.asyncio
+async def test_expired_token_is_skipped_not_retried(test_db_session, test_user, test_portfolio):
+    """Kite tokens die at 6 AM and cannot be refreshed; only the user can fix it."""
+    from vriddhi.services.broker_sync import sync_all_broker_connections
+
+    await make_connection(test_db_session, test_user, expires_in_hours=-1)
+    adapter = StubAdapter(equities=[equity("RELIANCE", "INE002A01018", 12, "1100")])
+
+    summary = await sync_all_broker_connections(test_db_session, adapter_factory=lambda c: adapter)
+
+    assert summary == {"synced": 0, "skipped_expired": 1, "skipped_unsupported": 0, "failed": 0}
+    assert await holdings_of(test_db_session, test_portfolio) == {}
+
+
+@pytest.mark.asyncio
+async def test_unsupported_broker_is_skipped(test_db_session, test_user, test_portfolio):
+    from vriddhi.services.broker_sync import sync_all_broker_connections
+
+    await make_connection(test_db_session, test_user, broker="some_other_broker")
+
+    summary = await sync_all_broker_connections(test_db_session, adapter_factory=lambda c: None)
+
+    assert summary["skipped_unsupported"] == 1
+    assert summary["synced"] == 0
+
+
+@pytest.mark.asyncio
+async def test_one_broken_connection_does_not_stop_the_job(
+    test_db_session, test_user, test_portfolio
+):
+    from vriddhi.services.broker_sync import sync_all_broker_connections
+
+    await make_connection(test_db_session, test_user)
+
+    summary = await sync_all_broker_connections(
+        test_db_session, adapter_factory=lambda c: FailingAdapter()
+    )
+
+    assert summary["failed"] == 1
+    assert summary["synced"] == 0
