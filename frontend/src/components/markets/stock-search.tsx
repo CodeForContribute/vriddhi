@@ -18,19 +18,26 @@ interface StockSearchProps {
   onSelect: (result: SearchResult) => void;
   placeholder?: string;
   className?: string;
+  /** Seeds the box, e.g. from a search started in the top navigation. */
+  initialQuery?: string;
 }
 
 export function StockSearch({
   onSelect,
   placeholder = 'Search stocks...',
   className,
+  initialQuery,
 }: StockSearchProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (initialQuery) setQuery(initialQuery);
+  }, [initialQuery]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {

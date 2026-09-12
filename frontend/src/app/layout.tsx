@@ -2,8 +2,6 @@ import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 import { Providers } from './providers';
-import { Sidebar } from '@/components/ui/sidebar';
-import { Header } from '@/components/ui/header';
 import { AuthGuard } from '@/components/auth-guard';
 
 const inter = Inter({ subsets: ['latin'] });
@@ -35,12 +33,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <Providers>
-          <AuthGuard
-            sidebar={<Sidebar />}
-            header={<Header />}
-          >
-            {children}
-          </AuthGuard>
+          <AuthGuard>{children}</AuthGuard>
         </Providers>
       </body>
     </html>

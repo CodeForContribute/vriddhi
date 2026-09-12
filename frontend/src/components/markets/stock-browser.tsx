@@ -58,6 +58,13 @@ export function StockBrowser() {
   const [total, setTotal] = useState(0);
   const [selectedSector, setSelectedSector] = useState<string | undefined>();
   const [showFilters, setShowFilters] = useState(false);
+  // A search started in the top navigation arrives as ?q=
+  const [navQuery, setNavQuery] = useState<string>();
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setNavQuery(q);
+  }, []);
 
   useEffect(() => {
     fetchStocks();
@@ -95,6 +102,7 @@ export function StockBrowser() {
           <div data-tour="stock-search">
             <StockSearch
               onSelect={(result) => handleStockClick(result.symbol)}
+              initialQuery={navQuery}
             />
           </div>
           <Button
