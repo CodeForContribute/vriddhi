@@ -24,7 +24,10 @@ dependencies = [
     "python-multipart>=0.0.6",
 
     # Database
-    "sqlalchemy>=2.0.25",
+    # The [asyncio] extra pulls greenlet, which SQLAlchemy's async engine needs
+    # at runtime. Without it every async session raises "greenlet library is
+    # required" rather than failing at install time.
+    "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",
     "alembic>=1.13.1",
     "psycopg2-binary>=2.9.9",
@@ -86,20 +89,30 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
+# What it takes to run the suite. CI installs ".[dev,test]"; this extra did
+# not exist, so pip skipped it silently and the integration tests ran against
+# whatever happened to be present.
+test = [
     "pytest>=7.4.4",
     "pytest-asyncio>=0.23.3",
     "pytest-cov>=4.1.0",
     "pytest-mock>=3.12.0",
     "hypothesis>=6.92.2",
+    "faker>=22.2.0",
+    "factory-boy>=3.3.0",
+    "respx>=0.20.2",
+    # tests/conftest.py builds the integration database from
+    # "sqlite+aiosqlite:///:memory:", so this is required, not optional.
+    "aiosqlite>=0.19.0",
+]
+
+dev = [
+    "vriddhi[test]",
     "mypy>=1.8.0",
     "ruff>=0.1.13",
     "black>=24.1.0",
     "isort>=5.13.2",
     "pre-commit>=3.6.0",
-    "faker>=22.2.0",
-    "factory-boy>=3.3.0",
-    "respx>=0.20.2",
 ]
 
 gpu = [
