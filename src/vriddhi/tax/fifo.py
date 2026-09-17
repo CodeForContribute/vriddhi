@@ -438,15 +438,13 @@ class FIFOEngine:
 
         # Rates resolve per transfer date -- waiting across 2024-07-23 changes
         # them, so each leg is priced under its own regime.
-        current_tax = (
-            max(current_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(today)
-            + max(current_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(today)
-        )
+        current_tax = max(current_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(
+            today
+        ) + max(current_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(today)
 
-        future_tax = (
-            max(future_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(future_date)
-            + max(future_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(future_date)
-        )
+        future_tax = max(future_result.stcg_amount, Decimal("0")) * rules.equity_stcg_rate(
+            future_date
+        ) + max(future_result.ltcg_amount, Decimal("0")) * rules.equity_ltcg_rate(future_date)
 
         return {
             "current_date": today.isoformat(),

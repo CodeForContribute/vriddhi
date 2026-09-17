@@ -16,21 +16,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
-from vriddhi.config import get_settings
 from vriddhi.api.routes.auth import get_current_user
 from vriddhi.api.schemas.mobile import (
     MobileFactorExposuresResponse,
     MobileRiskMetricsResponse,
 )
+from vriddhi.config import get_settings
 from vriddhi.data.models import FactorExposure as FactorExposureModel
-from vriddhi.data.models import (
-    FIIDIIFlow,
-    Holding,
-    MarketRegimeState,
-    Portfolio,
-    Price,
-    Security,
-)
+from vriddhi.data.models import FIIDIIFlow, Holding, MarketRegimeState, Portfolio, Price, Security
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()

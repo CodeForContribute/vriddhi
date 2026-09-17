@@ -6,11 +6,12 @@ and Schedule CG report generation.
 """
 
 import contextlib
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 import structlog
+from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -21,9 +22,6 @@ from vriddhi.api.routes.auth import get_current_user
 from vriddhi.data.models import Portfolio, Price, Security
 from vriddhi.data.models import TaxLot as TaxLotModel
 from vriddhi.data.models import Trade as TradeModel
-
-from dateutil.relativedelta import relativedelta
-
 from vriddhi.tax import rules
 from vriddhi.tax.types import SecurityTaxCategory
 
@@ -828,7 +826,9 @@ async def execute_harvest(
 
     # Calculate tax savings (use STCG rate for simplicity, actual depends on holding period)
     today = date.today()
-    tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
+    tax_rate = (
+        _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
+    )
     tax_savings = abs(realized_loss) * tax_rate
 
     # Create sell trade record
@@ -946,7 +946,9 @@ async def execute_harvest_all(
             continue
 
         # Calculate tax savings
-        tax_rate = _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
+        tax_rate = (
+            _stcg_rate(today) if not _is_ltcg(tax_lot.purchase_date, today) else _ltcg_rate(today)
+        )
         tax_savings = abs(realized_loss) * tax_rate
 
         # Create sell trade record
@@ -1061,7 +1063,9 @@ async def get_ltcg_transitions(
         # STCG @ 15% vs LTCG @ 10% = 5% savings
         if unrealized_gain > 0:
             stcg_tax = unrealized_gain * _stcg_rate(today)
-            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(today)
+            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(
+                today
+            )
             potential_savings = stcg_tax - ltcg_tax
         else:
             potential_savings = Decimal("0")
@@ -1478,7 +1482,9 @@ async def get_near_ltcg_simple(
         # Calculate tax savings from waiting
         if unrealized_gain > 0:
             stcg_tax = unrealized_gain * _stcg_rate(today)
-            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(today)
+            ltcg_tax = max(unrealized_gain - _ltcg_exemption(today), Decimal("0")) * _ltcg_rate(
+                today
+            )
             potential_savings = stcg_tax - ltcg_tax
         else:
             potential_savings = Decimal("0")

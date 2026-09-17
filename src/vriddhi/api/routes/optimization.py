@@ -541,7 +541,9 @@ async def get_optimization_status(
     if job.error:
         if "No holdings" in job.error or "no holdings" in job.error.lower():
             error_code = "NO_HOLDINGS"
-            error_message = "No holdings found in portfolio. Please add holdings before running optimization."
+            error_message = (
+                "No holdings found in portfolio. Please add holdings before running optimization."
+            )
         elif "Insufficient" in job.error or "insufficient" in job.error.lower():
             error_code = "INSUFFICIENT_DATA"
             error_message = "Insufficient market data for optimization. Please ensure your holdings have price history."
@@ -703,15 +705,17 @@ async def get_optimization_result_endpoint(
         elif trade_direction == "sell":
             total_sell += trade_value
 
-        weights_list.append({
-            "symbol": symbol,
-            "name": symbol,
-            "current_weight": current_weight,
-            "target_weight": target_weight,
-            "weight_change": weight_change,
-            "trade_direction": trade_direction,
-            "trade_value": trade_value,
-        })
+        weights_list.append(
+            {
+                "symbol": symbol,
+                "name": symbol,
+                "current_weight": current_weight,
+                "target_weight": target_weight,
+                "weight_change": weight_change,
+                "trade_direction": trade_direction,
+                "trade_value": trade_value,
+            }
+        )
 
     # Get tax impact if available
     tax_impact = result_data.get("tax_impact") or {}

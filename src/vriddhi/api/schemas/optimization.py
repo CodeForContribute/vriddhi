@@ -7,8 +7,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Literal
 
-from vriddhi.tax import rules
 from pydantic import BaseModel, Field
+
+from vriddhi.tax import rules
 
 
 class OptimizationMethod(str, Enum):

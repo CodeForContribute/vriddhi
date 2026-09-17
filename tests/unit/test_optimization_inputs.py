@@ -32,9 +32,7 @@ from vriddhi.workers.optimization import (
 
 def test_open_tax_lots_are_actually_filtered():
     """`not TaxLot.is_closed` collapsed the entire WHERE clause to false."""
-    stmt = select(TaxLot).where(
-        TaxLot.portfolio_id == uuid4(), TaxLot.is_closed.is_(False)
-    )
+    stmt = select(TaxLot).where(TaxLot.portfolio_id == uuid4(), TaxLot.is_closed.is_(False))
     sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
 
     assert "WHERE false" not in sql.lower(), "the filter is a constant, no lot can match"

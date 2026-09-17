@@ -805,10 +805,11 @@ class ReportService:
             ReportResult with Excel file
         """
         try:
-            from openpyxl import Workbook
-            from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-            from openpyxl.utils import get_column_letter
             from io import BytesIO
+
+            from openpyxl import Workbook
+            from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+            from openpyxl.utils import get_column_letter
 
             report_id = str(uuid4())
 
@@ -824,40 +825,50 @@ class ReportService:
             header_fill = PatternFill(start_color="1a73e8", end_color="1a73e8", fill_type="solid")
             header_align = Alignment(horizontal="center", vertical="center")
             thin_border = Border(
-                left=Side(style='thin'),
-                right=Side(style='thin'),
-                top=Side(style='thin'),
-                bottom=Side(style='thin')
+                left=Side(style="thin"),
+                right=Side(style="thin"),
+                top=Side(style="thin"),
+                bottom=Side(style="thin"),
             )
 
             # Title row
-            ws.merge_cells('A1:I1')
-            ws['A1'] = f"Holdings Report - {portfolio_name}"
-            ws['A1'].font = Font(bold=True, size=14)
-            ws['A1'].alignment = Alignment(horizontal="center")
+            ws.merge_cells("A1:I1")
+            ws["A1"] = f"Holdings Report - {portfolio_name}"
+            ws["A1"].font = Font(bold=True, size=14)
+            ws["A1"].alignment = Alignment(horizontal="center")
 
             # Date row
-            ws.merge_cells('A2:I2')
-            ws['A2'] = f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-            ws['A2'].alignment = Alignment(horizontal="center")
+            ws.merge_cells("A2:I2")
+            ws["A2"] = f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+            ws["A2"].alignment = Alignment(horizontal="center")
 
             # Summary row if available
             row_start = 4
             if summary:
-                ws['A4'] = "Total Value:"
-                ws['B4'] = f"₹{summary.get('total_value', 0):,.2f}"
-                ws['C4'] = "Total Cost:"
-                ws['D4'] = f"₹{summary.get('total_cost', 0):,.2f}"
-                ws['E4'] = "Unrealized Gain:"
-                ws['F4'] = f"₹{summary.get('total_gain', 0):,.2f}"
-                ws['G4'] = "Day Change:"
-                ws['H4'] = f"₹{summary.get('day_change', 0):,.2f}"
-                for col in ['A', 'C', 'E', 'G']:
-                    ws[f'{col}4'].font = Font(bold=True)
+                ws["A4"] = "Total Value:"
+                ws["B4"] = f"₹{summary.get('total_value', 0):,.2f}"
+                ws["C4"] = "Total Cost:"
+                ws["D4"] = f"₹{summary.get('total_cost', 0):,.2f}"
+                ws["E4"] = "Unrealized Gain:"
+                ws["F4"] = f"₹{summary.get('total_gain', 0):,.2f}"
+                ws["G4"] = "Day Change:"
+                ws["H4"] = f"₹{summary.get('day_change', 0):,.2f}"
+                for col in ["A", "C", "E", "G"]:
+                    ws[f"{col}4"].font = Font(bold=True)
                 row_start = 6
 
             # Headers
-            headers = ['Symbol', 'Name', 'Quantity', 'Avg Cost', 'Current Price', 'Current Value', 'P&L', 'P&L %', 'Weight %']
+            headers = [
+                "Symbol",
+                "Name",
+                "Quantity",
+                "Avg Cost",
+                "Current Price",
+                "Current Value",
+                "P&L",
+                "P&L %",
+                "Weight %",
+            ]
             for col, header in enumerate(headers, 1):
                 cell = ws.cell(row=row_start, column=col, value=header)
                 cell.font = header_font
@@ -870,19 +881,21 @@ class ReportService:
             negative_fill = PatternFill(start_color="f8d7da", end_color="f8d7da", fill_type="solid")
 
             for i, holding in enumerate(holdings, row_start + 1):
-                pnl = float(holding.get('pnl', 0) or holding.get('unrealized_gain', 0) or 0)
-                pnl_pct = float(holding.get('pnl_pct', 0) or holding.get('unrealized_gain_pct', 0) or 0)
+                pnl = float(holding.get("pnl", 0) or holding.get("unrealized_gain", 0) or 0)
+                pnl_pct = float(
+                    holding.get("pnl_pct", 0) or holding.get("unrealized_gain_pct", 0) or 0
+                )
 
                 row_data = [
-                    holding.get('symbol', ''),
-                    holding.get('name', ''),
-                    float(holding.get('quantity', 0)),
-                    float(holding.get('average_cost', 0)),
-                    float(holding.get('current_price', 0)),
-                    float(holding.get('current_value', 0)),
+                    holding.get("symbol", ""),
+                    holding.get("name", ""),
+                    float(holding.get("quantity", 0)),
+                    float(holding.get("average_cost", 0)),
+                    float(holding.get("current_price", 0)),
+                    float(holding.get("current_value", 0)),
                     pnl,
                     pnl_pct,
-                    float(holding.get('weight', 0) or holding.get('current_weight', 0) or 0) * 100,
+                    float(holding.get("weight", 0) or holding.get("current_weight", 0) or 0) * 100,
                 ]
 
                 for col, value in enumerate(row_data, 1):
@@ -891,11 +904,11 @@ class ReportService:
 
                     # Format numbers
                     if col in [3]:  # Quantity
-                        cell.number_format = '#,##0'
+                        cell.number_format = "#,##0"
                     elif col in [4, 5, 6, 7]:  # Money columns
-                        cell.number_format = '₹#,##0.00'
+                        cell.number_format = "₹#,##0.00"
                     elif col in [8, 9]:  # Percentage columns
-                        cell.number_format = '0.00%'
+                        cell.number_format = "0.00%"
                         cell.value = value / 100 if value else 0
 
                 # Color code P&L columns
@@ -913,8 +926,8 @@ class ReportService:
                 ws.column_dimensions[get_column_letter(col)].width = 15
 
             # Symbol and Name columns wider
-            ws.column_dimensions['A'].width = 12
-            ws.column_dimensions['B'].width = 30
+            ws.column_dimensions["A"].width = 12
+            ws.column_dimensions["B"].width = 30
 
             # Save to bytes
             output = BytesIO()
@@ -949,7 +962,9 @@ class ReportService:
 
         except ImportError:
             logger.error("openpyxl_not_installed", message="Excel generation requires openpyxl")
-            raise ValueError("Excel generation requires openpyxl. Install with: pip install openpyxl")
+            raise ValueError(
+                "Excel generation requires openpyxl. Install with: pip install openpyxl"
+            )
 
     async def generate_tax_excel(
         self,
@@ -973,10 +988,11 @@ class ReportService:
             ReportResult with Excel file
         """
         try:
-            from openpyxl import Workbook
-            from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-            from openpyxl.utils import get_column_letter
             from io import BytesIO
+
+            from openpyxl import Workbook
+            from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+            from openpyxl.utils import get_column_letter
 
             report_id = str(uuid4())
 
@@ -989,28 +1005,48 @@ class ReportService:
             header_font = Font(bold=True, color="FFFFFF")
             header_fill = PatternFill(start_color="1a73e8", end_color="1a73e8", fill_type="solid")
             thin_border = Border(
-                left=Side(style='thin'),
-                right=Side(style='thin'),
-                top=Side(style='thin'),
-                bottom=Side(style='thin')
+                left=Side(style="thin"),
+                right=Side(style="thin"),
+                top=Side(style="thin"),
+                bottom=Side(style="thin"),
             )
 
             # Title
-            ws_summary.merge_cells('A1:D1')
-            ws_summary['A1'] = f"Capital Gains Tax Report - FY {financial_year}"
-            ws_summary['A1'].font = Font(bold=True, size=14)
-            ws_summary['A1'].alignment = Alignment(horizontal="center")
+            ws_summary.merge_cells("A1:D1")
+            ws_summary["A1"] = f"Capital Gains Tax Report - FY {financial_year}"
+            ws_summary["A1"].font = Font(bold=True, size=14)
+            ws_summary["A1"].alignment = Alignment(horizontal="center")
 
-            ws_summary['A2'] = f"Assessment Year: {summary.get('assessment_year', '')}"
-            ws_summary['A3'] = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+            ws_summary["A2"] = f"Assessment Year: {summary.get('assessment_year', '')}"
+            ws_summary["A3"] = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
             # Summary table
             summary_data = [
                 ("Category", "Amount (₹)", "Tax Rate", "Estimated Tax (₹)"),
-                ("STCG (Section 111A)", float(summary.get('total_stcg_111a', 0)), "15%", float(summary.get('total_stcg_111a', 0)) * 0.15),
-                ("STCG (Other)", float(summary.get('total_stcg_other', 0)), "Slab Rate", float(summary.get('total_stcg_other', 0)) * 0.30),
-                ("LTCG (Section 112A)", float(summary.get('total_ltcg_112a', 0)), "10%", float(summary.get('total_ltcg_112a', 0)) * 0.10),
-                ("LTCG (Other)", float(summary.get('total_ltcg_other', 0)), "20%", float(summary.get('total_ltcg_other', 0)) * 0.20),
+                (
+                    "STCG (Section 111A)",
+                    float(summary.get("total_stcg_111a", 0)),
+                    "15%",
+                    float(summary.get("total_stcg_111a", 0)) * 0.15,
+                ),
+                (
+                    "STCG (Other)",
+                    float(summary.get("total_stcg_other", 0)),
+                    "Slab Rate",
+                    float(summary.get("total_stcg_other", 0)) * 0.30,
+                ),
+                (
+                    "LTCG (Section 112A)",
+                    float(summary.get("total_ltcg_112a", 0)),
+                    "10%",
+                    float(summary.get("total_ltcg_112a", 0)) * 0.10,
+                ),
+                (
+                    "LTCG (Other)",
+                    float(summary.get("total_ltcg_other", 0)),
+                    "20%",
+                    float(summary.get("total_ltcg_other", 0)) * 0.20,
+                ),
             ]
 
             for row_idx, row_data in enumerate(summary_data, 5):
@@ -1021,32 +1057,42 @@ class ReportService:
                         cell.font = header_font
                         cell.fill = header_fill
                     elif col_idx in [2, 4]:
-                        cell.number_format = '₹#,##0.00'
+                        cell.number_format = "₹#,##0.00"
 
             # LTCG Exemption info
-            ws_summary['A11'] = "LTCG Exemption (Section 112A)"
-            ws_summary['A11'].font = Font(bold=True)
-            ws_summary['A12'] = "Exemption Limit:"
-            ws_summary['B12'] = 125000
-            ws_summary['B12'].number_format = '₹#,##0'
-            ws_summary['A13'] = "Exemption Used:"
-            ws_summary['B13'] = float(summary.get('ltcg_exemption_used', 0))
-            ws_summary['B13'].number_format = '₹#,##0'
-            ws_summary['A14'] = "Remaining:"
-            ws_summary['B14'] = float(summary.get('ltcg_exemption_remaining', 125000))
-            ws_summary['B14'].number_format = '₹#,##0'
+            ws_summary["A11"] = "LTCG Exemption (Section 112A)"
+            ws_summary["A11"].font = Font(bold=True)
+            ws_summary["A12"] = "Exemption Limit:"
+            ws_summary["B12"] = 125000
+            ws_summary["B12"].number_format = "₹#,##0"
+            ws_summary["A13"] = "Exemption Used:"
+            ws_summary["B13"] = float(summary.get("ltcg_exemption_used", 0))
+            ws_summary["B13"].number_format = "₹#,##0"
+            ws_summary["A14"] = "Remaining:"
+            ws_summary["B14"] = float(summary.get("ltcg_exemption_remaining", 125000))
+            ws_summary["B14"].number_format = "₹#,##0"
 
             # Total estimated tax
-            ws_summary['A16'] = "Total Estimated Tax:"
-            ws_summary['A16'].font = Font(bold=True, size=12)
-            ws_summary['B16'] = float(summary.get('total_estimated_tax', 0))
-            ws_summary['B16'].font = Font(bold=True, size=12)
-            ws_summary['B16'].number_format = '₹#,##0.00'
+            ws_summary["A16"] = "Total Estimated Tax:"
+            ws_summary["A16"].font = Font(bold=True, size=12)
+            ws_summary["B16"] = float(summary.get("total_estimated_tax", 0))
+            ws_summary["B16"].font = Font(bold=True, size=12)
+            ws_summary["B16"].number_format = "₹#,##0.00"
 
             # Schedule CG sheet
             ws_cg = wb.create_sheet("Schedule CG")
 
-            headers = ['Symbol', 'Section', 'Qty', 'Acquisition Date', 'Sale Date', 'Cost of Acquisition', 'Sale Value', 'Capital Gain', 'Taxable Gain']
+            headers = [
+                "Symbol",
+                "Section",
+                "Qty",
+                "Acquisition Date",
+                "Sale Date",
+                "Cost of Acquisition",
+                "Sale Value",
+                "Capital Gain",
+                "Taxable Gain",
+            ]
 
             for col, header in enumerate(headers, 1):
                 cell = ws_cg.cell(row=1, column=col, value=header)
@@ -1056,22 +1102,22 @@ class ReportService:
 
             for row_idx, entry in enumerate(entries, 2):
                 row_data = [
-                    entry.get('symbol', ''),
-                    entry.get('section', ''),
-                    float(entry.get('quantity', 0)),
-                    entry.get('acquisition_date', ''),
-                    entry.get('sale_date', ''),
-                    float(entry.get('cost_of_acquisition', 0)),
-                    float(entry.get('sale_consideration', 0)),
-                    float(entry.get('capital_gain', 0)),
-                    float(entry.get('taxable_gain', 0)),
+                    entry.get("symbol", ""),
+                    entry.get("section", ""),
+                    float(entry.get("quantity", 0)),
+                    entry.get("acquisition_date", ""),
+                    entry.get("sale_date", ""),
+                    float(entry.get("cost_of_acquisition", 0)),
+                    float(entry.get("sale_consideration", 0)),
+                    float(entry.get("capital_gain", 0)),
+                    float(entry.get("taxable_gain", 0)),
                 ]
 
                 for col_idx, value in enumerate(row_data, 1):
                     cell = ws_cg.cell(row=row_idx, column=col_idx, value=value)
                     cell.border = thin_border
                     if col_idx in [6, 7, 8, 9]:
-                        cell.number_format = '₹#,##0.00'
+                        cell.number_format = "₹#,##0.00"
 
             # Adjust column widths
             for ws in [ws_summary, ws_cg]:
@@ -1112,7 +1158,9 @@ class ReportService:
 
         except ImportError:
             logger.error("openpyxl_not_installed", message="Excel generation requires openpyxl")
-            raise ValueError("Excel generation requires openpyxl. Install with: pip install openpyxl")
+            raise ValueError(
+                "Excel generation requires openpyxl. Install with: pip install openpyxl"
+            )
 
     async def schedule_report(
         self,

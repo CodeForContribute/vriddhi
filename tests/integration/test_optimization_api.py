@@ -81,7 +81,9 @@ async def test_requested_method_is_stored_and_dispatched(
     job_id = response.json()["job_id"]
 
     run = (
-        await test_db_session.execute(select(OptimizationRun).where(OptimizationRun.id == UUID(job_id)))
+        await test_db_session.execute(
+            select(OptimizationRun).where(OptimizationRun.id == UUID(job_id))
+        )
     ).scalar_one()
     assert run.method == "min_variance", "the technique the user picked must be recorded"
     assert dispatched[0]["kwargs"]["method"] == "min_variance"
@@ -90,9 +92,7 @@ async def test_requested_method_is_stored_and_dispatched(
 
 
 @pytest.mark.asyncio
-async def test_constraints_are_translated_to_the_workers_names(
-    client, test_portfolio, dispatched
-):
+async def test_constraints_are_translated_to_the_workers_names(client, test_portfolio, dispatched):
     """The worker reads max_weight/min_positions; the API's own names are ignored."""
     async with client as http:
         await http.post("/api/v1/optimize/", json={**BODY, "portfolio_id": str(test_portfolio.id)})

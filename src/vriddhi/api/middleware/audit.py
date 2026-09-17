@@ -107,7 +107,7 @@ class AuditLogger:
     """Centralized audit logging service."""
 
     # Map endpoints to audit actions
-    ENDPOINT_ACTIONS: dict[str, tuple[AuditAction, AuditSeverity]] = {
+    ENDPOINT_ACTIONS: dict[tuple[str, str], tuple[AuditAction, AuditSeverity]] = {
         # Authentication
         ("POST", "/api/auth/login"): (AuditAction.LOGIN, AuditSeverity.INFO),
         ("POST", "/api/auth/logout"): (AuditAction.LOGOUT, AuditSeverity.INFO),

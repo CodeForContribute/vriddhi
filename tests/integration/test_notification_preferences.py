@@ -42,9 +42,7 @@ def client(test_db_session, test_user):
 @pytest.mark.asyncio
 async def test_a_toggle_reaches_the_database(client, test_db_session, test_user):
     async with client as http:
-        response = await http.put(
-            "/api/v1/notifications/preferences", json={"sms_enabled": True}
-        )
+        response = await http.put("/api/v1/notifications/preferences", json={"sms_enabled": True})
 
     assert response.status_code == 200
     assert response.json()["sms_enabled"] is True
@@ -90,9 +88,7 @@ async def test_per_category_channels_are_stored(client, test_db_session, test_us
 
 
 @pytest.mark.asyncio
-async def test_a_first_read_creates_defaults_rather_than_404ing(
-    client, test_db_session, test_user
-):
+async def test_a_first_read_creates_defaults_rather_than_404ing(client, test_db_session, test_user):
     async with client as http:
         response = await http.get("/api/v1/notifications/preferences")
 
@@ -104,9 +100,7 @@ async def test_a_first_read_creates_defaults_rather_than_404ing(
     rows = (
         (
             await test_db_session.execute(
-                select(NotificationPreference).where(
-                    NotificationPreference.user_id == test_user.id
-                )
+                select(NotificationPreference).where(NotificationPreference.user_id == test_user.id)
             )
         )
         .scalars()

@@ -36,7 +36,9 @@ class SMSService:
             True if sent successfully, False otherwise
         """
         # Format message
-        message = f"Your Vriddhi verification code is {otp}. Valid for 5 minutes. Do not share this code."
+        message = (
+            f"Your Vriddhi verification code is {otp}. Valid for 5 minutes. Do not share this code."
+        )
 
         return await self.send_sms(phone, message)
 

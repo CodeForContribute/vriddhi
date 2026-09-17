@@ -38,9 +38,11 @@ def sample(n_obs: int, n_assets: int, seed: int = 4) -> np.ndarray:
 
 
 def shrinkage_of(returns: np.ndarray) -> float:
-    return CovarianceEstimator(
-        method=ShrinkageMethod.LEDOIT_WOLF, annualize=False
-    ).estimate(returns).shrinkage_intensity
+    return (
+        CovarianceEstimator(method=ShrinkageMethod.LEDOIT_WOLF, annualize=False)
+        .estimate(returns)
+        .shrinkage_intensity
+    )
 
 
 @pytest.mark.parametrize(("shape", "expected"), REFERENCE.items())
@@ -86,8 +88,10 @@ def test_the_shrunk_matrix_is_a_convex_blend_of_sample_and_target():
     target = np.trace(sample_cov) / centered.shape[1] * np.eye(centered.shape[1])
     expected = intensity * target + (1 - intensity) * sample_cov
 
-    actual = CovarianceEstimator(
-        method=ShrinkageMethod.LEDOIT_WOLF, annualize=False
-    ).estimate(returns).covariance
+    actual = (
+        CovarianceEstimator(method=ShrinkageMethod.LEDOIT_WOLF, annualize=False)
+        .estimate(returns)
+        .covariance
+    )
 
     assert np.allclose(actual, expected, atol=1e-12)

@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 # Import the FastAPI app
 from vriddhi.api.main import app
 
-
 # All API endpoints that the frontend expects
 # Format: (HTTP_METHOD, PATH_PATTERN, DESCRIPTION)
 FRONTEND_EXPECTED_ROUTES = [
@@ -28,7 +27,6 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/auth/sessions", "List active sessions"),
     ("DELETE", "/api/v1/auth/sessions/{session_id}", "Revoke session"),
     ("DELETE", "/api/v1/auth/account", "Delete account"),
-
     # Portfolio routes
     ("GET", "/api/v1/portfolio/", "List portfolios"),
     ("POST", "/api/v1/portfolio/", "Create portfolio"),
@@ -47,14 +45,12 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/portfolio/securities/{symbol}", "Get security"),
     ("POST", "/api/v1/portfolio/calculate-charges", "Calculate transaction charges"),
     ("GET", "/api/v1/portfolio/export", "Export all user data"),
-
     # Tax routes (Frontend-compatible)
     ("GET", "/api/v1/tax/lots/{portfolio_id}", "Get tax lots (simple)"),
     ("GET", "/api/v1/tax/unrealized-gains/{portfolio_id}", "Get unrealized gains"),
     ("GET", "/api/v1/tax/harvesting/{portfolio_id}", "Get harvesting opportunities"),
     ("GET", "/api/v1/tax/near-ltcg/{portfolio_id}", "Get near LTCG positions"),
     ("GET", "/api/v1/tax/rates", "Get tax rates"),
-
     # Tax routes (Full API)
     ("GET", "/api/v1/tax/portfolio/{portfolio_id}/lots", "Get tax lots (detailed)"),
     ("GET", "/api/v1/tax/portfolio/{portfolio_id}/unrealized", "Get unrealized summary"),
@@ -65,7 +61,6 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/tax/portfolio/{portfolio_id}/realized", "Get realized gains"),
     ("GET", "/api/v1/tax/portfolio/{portfolio_id}/schedule-cg", "Download Schedule CG"),
     ("GET", "/api/v1/tax/portfolio/{portfolio_id}/ltcg-transitions", "Get LTCG transitions"),
-
     # Risk routes
     ("GET", "/api/v1/risk/metrics/{portfolio_id}", "Get risk metrics"),
     ("GET", "/api/v1/risk/factors/{portfolio_id}", "Get factor exposures"),
@@ -77,12 +72,10 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/risk/portfolio/{portfolio_id}/stress", "Get stress test results"),
     ("GET", "/api/v1/risk/vix", "Get India VIX data"),
     ("GET", "/api/v1/risk/fii-dii", "Get FII/DII flows"),
-
     # Optimization routes
     ("POST", "/api/v1/optimize/", "Start optimization"),
     ("GET", "/api/v1/optimize/{job_id}/status", "Get optimization status"),
     ("GET", "/api/v1/optimize/{job_id}/result", "Get optimization result"),
-
     # Sync routes
     ("POST", "/api/v1/sync/quick/{portfolio_id}", "Quick sync"),
     ("POST", "/api/v1/sync/full/{portfolio_id}", "Full sync"),
@@ -90,7 +83,6 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/sync/result/{sync_id}", "Get sync result"),
     ("GET", "/api/v1/sync/progress/{portfolio_id}", "Get sync progress"),
     ("GET", "/api/v1/sync/history/{portfolio_id}", "Get sync history"),
-
     # Broker routes
     ("GET", "/api/v1/brokers/", "List broker connections"),
     ("POST", "/api/v1/brokers/connect", "Connect broker"),
@@ -98,14 +90,12 @@ FRONTEND_EXPECTED_ROUTES = [
     ("DELETE", "/api/v1/brokers/{broker}", "Disconnect broker"),
     ("POST", "/api/v1/brokers/{broker}/sync/{portfolio_id}", "Sync holdings from broker"),
     ("GET", "/api/v1/brokers/{broker}/holdings", "Get broker holdings"),
-
     # Import routes
     ("GET", "/api/v1/import/formats", "Get supported formats"),
     ("POST", "/api/v1/import/{portfolio_id}/preview", "Preview import"),
     ("POST", "/api/v1/import/{portfolio_id}/confirm", "Confirm import"),
     ("POST", "/api/v1/import/{portfolio_id}/quick-import", "Quick import"),
     ("GET", "/api/v1/import/template", "Get import template"),
-
     # Notification routes
     ("GET", "/api/v1/notifications/", "List notifications"),
     ("GET", "/api/v1/notifications/unread-count", "Get unread count"),
@@ -122,13 +112,15 @@ FRONTEND_EXPECTED_ROUTES = [
     ("GET", "/api/v1/notifications/health", "Get notification service health"),
     ("GET", "/api/v1/notifications/channels", "List notification channels"),
     ("GET", "/api/v1/notifications/categories", "List notification categories"),
-
     # Report routes
     ("POST", "/api/v1/reports/portfolio/{portfolio_id}/generate", "Generate portfolio report"),
-    ("GET", "/api/v1/reports/portfolio/{portfolio_id}/download/{report_type}", "Download portfolio report"),
+    (
+        "GET",
+        "/api/v1/reports/portfolio/{portfolio_id}/download/{report_type}",
+        "Download portfolio report",
+    ),
     ("POST", "/api/v1/reports/schedule", "Schedule recurring report"),
     ("GET", "/api/v1/reports/types", "List report types"),
-
     # Market routes
     ("GET", "/api/v1/markets/status", "Get market status"),
     ("GET", "/api/v1/markets/indices", "Get market indices"),
@@ -149,8 +141,11 @@ FRONTEND_EXPECTED_ROUTES = [
     ("PUT", "/api/v1/markets/watchlists/{watchlist_id}", "Update watchlist"),
     ("DELETE", "/api/v1/markets/watchlists/{watchlist_id}", "Delete watchlist"),
     ("POST", "/api/v1/markets/watchlists/{watchlist_id}/items", "Add watchlist item"),
-    ("DELETE", "/api/v1/markets/watchlists/{watchlist_id}/items/{item_id}", "Remove watchlist item"),
-
+    (
+        "DELETE",
+        "/api/v1/markets/watchlists/{watchlist_id}/items/{item_id}",
+        "Remove watchlist item",
+    ),
     # Health check (at root level, not under /api/v1)
     ("GET", "/health", "Health check"),
     ("GET", "/ready", "Readiness check"),
@@ -163,9 +158,10 @@ def normalize_path(path: str) -> str:
     Converts path parameters to a standard format.
     """
     import re
+
     # Convert {param} to {param_name} format (OpenAPI style)
     # and handle various naming conventions
-    normalized = re.sub(r'\{[^}]+\}', '{param}', path)
+    normalized = re.sub(r"\{[^}]+\}", "{param}", path)
     return normalized
 
 
@@ -182,7 +178,7 @@ def get_backend_routes(client: TestClient) -> set[tuple[str, str]]:
     routes = set()
 
     for path, methods in openapi.get("paths", {}).items():
-        for method in methods.keys():
+        for method in methods:
             if method.upper() in ("GET", "POST", "PUT", "DELETE", "PATCH"):
                 routes.add((method.upper(), normalize_path(path)))
 
@@ -223,21 +219,22 @@ class TestAPIContract:
 
         if missing_routes:
             pytest.fail(
-                f"Frontend expects these routes but backend doesn't have them:\n"
+                "Frontend expects these routes but backend doesn't have them:\n"
                 + "\n".join(f"  - {r}" for r in missing_routes)
             )
 
     @pytest.mark.parametrize(
         "method,path,description",
         FRONTEND_EXPECTED_ROUTES,
-        ids=[f"{m} {p}" for m, p, _ in FRONTEND_EXPECTED_ROUTES]
+        ids=[f"{m} {p}" for m, p, _ in FRONTEND_EXPECTED_ROUTES],
     )
     def test_individual_route_exists(self, method, path, description, backend_routes):
         """Test each frontend route individually for better error reporting."""
         normalized_path = normalize_path(path)
-        assert (method, normalized_path) in backend_routes, (
-            f"Route not found: {method} {path} ({description})"
-        )
+        assert (
+            method,
+            normalized_path,
+        ) in backend_routes, f"Route not found: {method} {path} ({description})"
 
 
 class TestRouteResponseFormats:
@@ -283,7 +280,7 @@ class TestAuthRequirements:
             ("GET", "/api/v1/tax/lots/test-id"),
             ("GET", "/api/v1/risk/metrics/test-id"),
             ("GET", "/api/v1/notifications/"),
-        ]
+        ],
     )
     def test_protected_routes_require_auth(self, client, method, path):
         """Verify protected routes return 401/403 without auth token."""
@@ -303,6 +300,7 @@ class TestAuthRequirements:
 # ============================================================================
 # This section can be used to generate a report of API endpoints
 
+
 def generate_api_report():
     """
     Generate a report comparing frontend expectations vs backend implementation.
@@ -311,6 +309,7 @@ def generate_api_report():
         python -c "from tests.test_api_contract import generate_api_report; generate_api_report()"
     """
     from fastapi.testclient import TestClient
+
     from vriddhi.api.main import app
 
     client = TestClient(app)
@@ -343,9 +342,7 @@ def generate_api_report():
             print(f"         └─ {desc}")
 
     # Find extra backend routes not in frontend list
-    frontend_normalized = {
-        (m, normalize_path(p)) for m, p, _ in FRONTEND_EXPECTED_ROUTES
-    }
+    frontend_normalized = {(m, normalize_path(p)) for m, p, _ in FRONTEND_EXPECTED_ROUTES}
     extra_backend = backend_routes - frontend_normalized
 
     if extra_backend:

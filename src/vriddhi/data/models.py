@@ -774,11 +774,11 @@ class NotificationPreference(Base):
     quiet_hours_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false"
     )
-    quiet_hours_start: Mapped[str] = mapped_column(String(5), nullable=False, server_default="22:00")
-    quiet_hours_end: Mapped[str] = mapped_column(String(5), nullable=False, server_default="07:00")
-    timezone: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default="Asia/Kolkata"
+    quiet_hours_start: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="22:00"
     )
+    quiet_hours_end: Mapped[str] = mapped_column(String(5), nullable=False, server_default="07:00")
+    timezone: Mapped[str] = mapped_column(String(50), nullable=False, server_default="Asia/Kolkata")
 
     email_digest: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     digest_frequency: Mapped[str] = mapped_column(
@@ -816,13 +816,13 @@ class MarketRegimeState(Base):
     def volatility(self) -> float | None:
         """Get volatility from features."""
         features = self.features or {}
-        return features.get('vix')
+        return features.get("vix")
 
     @property
     def trend_strength(self) -> float | None:
         """Get trend strength from features."""
         features = self.features or {}
-        return features.get('nifty_return_30d')
+        return features.get("nifty_return_30d")
 
 
 class FactorExposure(Base):

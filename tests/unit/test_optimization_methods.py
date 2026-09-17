@@ -54,7 +54,9 @@ def test_minimum_variance_respects_the_cap():
     )["weights"]
 
     assert weights.max() <= 0.5 + 1e-6
-    assert weights[0] == pytest.approx(0.5, abs=0.01), "should hold as much of the calm asset as allowed"
+    assert weights[0] == pytest.approx(
+        0.5, abs=0.01
+    ), "should hold as much of the calm asset as allowed"
     assert weights.sum() == pytest.approx(1.0, abs=1e-6)
 
 

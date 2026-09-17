@@ -310,9 +310,7 @@ class TaxClassifier:
         elif tax_type == TaxType.LTCG_DEBT:
             tax_rate = regime.ltcg_other_rate
             if regime.indexation_available:
-                notes.append(
-                    f"Debt LTCG taxed at {_pct(tax_rate)}% with indexation benefit"
-                )
+                notes.append(f"Debt LTCG taxed at {_pct(tax_rate)}% with indexation benefit")
             else:
                 notes.append(
                     f"Debt LTCG taxed at {_pct(tax_rate)}% "
@@ -354,13 +352,9 @@ class TaxClassifier:
         # zero is assumed otherwise.
         if surcharge_rate is not None and surcharge_rate > 0:
             capped = rules.cap_surcharge(surcharge_rate, sale_date)
-            surcharge = (tax_amount * capped).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
+            surcharge = (tax_amount * capped).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if capped < surcharge_rate:
-                notes.append(
-                    f"Surcharge capped at {_pct(capped)}% for special-rate gains"
-                )
+                notes.append(f"Surcharge capped at {_pct(capped)}% for special-rate gains")
             else:
                 notes.append(f"Surcharge: {_pct(capped)}%")
         else:
