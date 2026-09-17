@@ -111,7 +111,9 @@ def build_adapter_for_connection(connection: BrokerConnection) -> BrokerAdapter 
 async def sync_all_broker_connections(
     db: AsyncSession,
     *,
-    adapter_factory: Callable[[BrokerConnection], BrokerAdapter | None] = build_adapter_for_connection,
+    adapter_factory: Callable[
+        [BrokerConnection], BrokerAdapter | None
+    ] = build_adapter_for_connection,
     now: datetime | None = None,
 ) -> dict:
     """

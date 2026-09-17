@@ -54,8 +54,7 @@ def generate_backup_codes() -> tuple[list[str], list[str]]:
         raw = "".join(secrets.choice(_BACKUP_ALPHABET) for _ in range(_BACKUP_CODE_LENGTH))
         plain.append(f"{raw[:5]}-{raw[5:]}")
     hashes = [
-        bcrypt.hashpw(normalize_backup_code(c).encode(), bcrypt.gensalt()).decode()
-        for c in plain
+        bcrypt.hashpw(normalize_backup_code(c).encode(), bcrypt.gensalt()).decode() for c in plain
     ]
     return plain, hashes
 

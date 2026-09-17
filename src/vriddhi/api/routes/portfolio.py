@@ -15,7 +15,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
-from vriddhi.config import get_settings
 from vriddhi.api.routes.auth import get_current_user
 from vriddhi.api.schemas.portfolio import (
     AddHoldingRequest,
@@ -24,12 +23,13 @@ from vriddhi.api.schemas.portfolio import (
     CalculateChargesResponse,
     SecurityLookupResponse,
 )
+from vriddhi.config import get_settings
 from vriddhi.data.models import Holding as HoldingModel
 from vriddhi.data.models import Portfolio as PortfolioModel
 from vriddhi.data.models import Price as PriceModel
 from vriddhi.data.models import Security as SecurityModel
 from vriddhi.data.models import TaxLot as TaxLotModel
-from vriddhi.tax.lot_tracker import LotSource, TaxLot, TaxLotTracker
+from vriddhi.tax.lot_tracker import TaxLotTracker
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -1107,8 +1107,7 @@ async def get_portfolio_history(
     benchmark_prices: dict[date, Decimal] = {}
     if benchmark_security:
         benchmark_prices_result = await db.execute(
-            select(PriceModel)
-            .where(
+            select(PriceModel).where(
                 PriceModel.security_id == benchmark_security.id,
                 PriceModel.date >= start_date,
                 PriceModel.date <= today,
@@ -1137,7 +1136,6 @@ async def get_portfolio_history(
     for d in sorted_dates:
         # Calculate portfolio value for this date
         portfolio_value = Decimal("0")
-        has_all_prices = True
 
         for holding, security in holdings_with_securities:
             if security.id in price_lookup and d in price_lookup[security.id]:
@@ -1146,7 +1144,6 @@ async def get_portfolio_history(
             else:
                 # Use average cost as fallback if no price data
                 portfolio_value += holding.quantity * holding.average_cost
-                has_all_prices = False
 
         if portfolio_value == 0:
             continue
@@ -1156,18 +1153,31 @@ async def get_portfolio_history(
             first_portfolio_value = portfolio_value
 
         # Calculate indexed portfolio value (base 100)
-        indexed_portfolio = (portfolio_value / first_portfolio_value) * 100 if first_portfolio_value else Decimal("100")
+        indexed_portfolio = (
+            (portfolio_value / first_portfolio_value) * 100
+            if first_portfolio_value
+            else Decimal("100")
+        )
         last_portfolio_value = indexed_portfolio
 
         # Calculate indexed benchmark value
         if d in benchmark_prices:
             if first_benchmark_value is None:
                 first_benchmark_value = benchmark_prices[d]
-            indexed_benchmark = (benchmark_prices[d] / first_benchmark_value) * 100 if first_benchmark_value else Decimal("100")
+            indexed_benchmark = (
+                (benchmark_prices[d] / first_benchmark_value) * 100
+                if first_benchmark_value
+                else Decimal("100")
+            )
             last_benchmark_value = indexed_benchmark
         else:
             # Simulate benchmark if no data (slightly less volatility than portfolio)
-            indexed_benchmark = last_benchmark_value * (Decimal("1") + (indexed_portfolio / last_portfolio_value - 1) * Decimal("0.8")) if last_portfolio_value else Decimal("100")
+            indexed_benchmark = (
+                last_benchmark_value
+                * (Decimal("1") + (indexed_portfolio / last_portfolio_value - 1) * Decimal("0.8"))
+                if last_portfolio_value
+                else Decimal("100")
+            )
             last_benchmark_value = indexed_benchmark
 
         data_points.append(
@@ -1697,16 +1707,18 @@ async def export_all_data(
 
     for portfolio in portfolios:
         # Portfolio data
-        portfolios_data.append({
-            "id": str(portfolio.id),
-            "name": portfolio.name,
-            "description": portfolio.description,
-            "risk_tolerance": portfolio.risk_tolerance,
-            "constraints": portfolio.constraints or {},
-            "is_active": portfolio.is_active,
-            "created_at": portfolio.created_at.isoformat(),
-            "updated_at": portfolio.updated_at.isoformat() if portfolio.updated_at else None,
-        })
+        portfolios_data.append(
+            {
+                "id": str(portfolio.id),
+                "name": portfolio.name,
+                "description": portfolio.description,
+                "risk_tolerance": portfolio.risk_tolerance,
+                "constraints": portfolio.constraints or {},
+                "is_active": portfolio.is_active,
+                "created_at": portfolio.created_at.isoformat(),
+                "updated_at": portfolio.updated_at.isoformat() if portfolio.updated_at else None,
+            }
+        )
 
         # Get holdings for this portfolio
         holdings_result = await db.execute(
@@ -1717,41 +1729,47 @@ async def export_all_data(
         holdings_with_securities = holdings_result.all()
 
         for holding, security in holdings_with_securities:
-            holdings_data.append({
-                "portfolio_id": str(portfolio.id),
-                "portfolio_name": portfolio.name,
-                "security_id": str(security.id),
-                "symbol": security.symbol,
-                "security_name": security.name,
-                "isin": security.isin,
-                "quantity": str(holding.quantity),
-                "average_cost": str(holding.average_cost),
-                "total_cost_basis": str(holding.total_cost_basis),
-                "target_weight": str(holding.target_weight) if holding.target_weight else None,
-                "created_at": holding.created_at.isoformat() if hasattr(holding, 'created_at') else None,
-            })
+            holdings_data.append(
+                {
+                    "portfolio_id": str(portfolio.id),
+                    "portfolio_name": portfolio.name,
+                    "security_id": str(security.id),
+                    "symbol": security.symbol,
+                    "security_name": security.name,
+                    "isin": security.isin,
+                    "quantity": str(holding.quantity),
+                    "average_cost": str(holding.average_cost),
+                    "total_cost_basis": str(holding.total_cost_basis),
+                    "target_weight": str(holding.target_weight) if holding.target_weight else None,
+                    "created_at": (
+                        holding.created_at.isoformat() if hasattr(holding, "created_at") else None
+                    ),
+                }
+            )
 
             # Get tax lots (transactions) for this holding
             lots_result = await db.execute(
-                select(TaxLotModel).where(
-                    TaxLotModel.holding_id == holding.id
-                )
+                select(TaxLotModel).where(TaxLotModel.holding_id == holding.id)
             )
             lots = lots_result.scalars().all()
 
             for lot in lots:
-                transactions_data.append({
-                    "portfolio_id": str(portfolio.id),
-                    "symbol": security.symbol,
-                    "security_name": security.name,
-                    "transaction_type": "BUY",
-                    "quantity": str(lot.quantity),
-                    "purchase_price": str(lot.purchase_price),
-                    "cost_basis": str(lot.cost_basis),
-                    "purchase_date": lot.purchase_date.isoformat() if lot.purchase_date else None,
-                    "is_closed": lot.is_closed,
-                    "sold_quantity": str(lot.sold_quantity) if lot.sold_quantity else "0",
-                })
+                transactions_data.append(
+                    {
+                        "portfolio_id": str(portfolio.id),
+                        "symbol": security.symbol,
+                        "security_name": security.name,
+                        "transaction_type": "BUY",
+                        "quantity": str(lot.quantity),
+                        "purchase_price": str(lot.purchase_price),
+                        "cost_basis": str(lot.cost_basis),
+                        "purchase_date": (
+                            lot.purchase_date.isoformat() if lot.purchase_date else None
+                        ),
+                        "is_closed": lot.is_closed,
+                        "sold_quantity": str(lot.sold_quantity) if lot.sold_quantity else "0",
+                    }
+                )
 
     logger.info(
         "data_exported",

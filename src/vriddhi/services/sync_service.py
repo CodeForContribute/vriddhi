@@ -499,7 +499,9 @@ class SyncService:
         # Create price lookup from sync results
         price_lookup: dict[str, Decimal] = {}
         if price_results:
-            price_lookup = {p.symbol: p.current_price for p in price_results if p.status == "success"}
+            price_lookup = {
+                p.symbol: p.current_price for p in price_results if p.status == "success"
+            }
 
         # If no price results, try to get latest prices from database
         if not price_lookup and self.db:
@@ -600,9 +602,10 @@ class SyncService:
         - Splits: Adjusts quantity and cost basis
         - Bonuses: Adjusts quantity and cost basis
         """
+        from datetime import timedelta
+
         from vriddhi.data.ingestion.corporate_actions import CorporateActionsClient
         from vriddhi.data.models import CorporateActionType
-        from datetime import timedelta
 
         actions: list[CorporateActionSync] = []
         client = CorporateActionsClient()
@@ -679,7 +682,9 @@ class SyncService:
                                 action_type=action_type_str,
                                 ex_date=ex_date,
                                 record_date=action_data.get("record_date"),
-                                ratio=f"{ratio_num}:{ratio_den}" if ratio_num and ratio_den else None,
+                                ratio=(
+                                    f"{ratio_num}:{ratio_den}" if ratio_num and ratio_den else None
+                                ),
                                 amount=amount,
                                 description=subject,
                                 is_processed=False,
@@ -781,9 +786,7 @@ class SyncService:
 
         try:
             # Find security by symbol
-            result = await self.db.execute(
-                select(Security).where(Security.symbol == symbol)
-            )
+            result = await self.db.execute(select(Security).where(Security.symbol == symbol))
             security = result.scalar_one_or_none()
 
             if not security:

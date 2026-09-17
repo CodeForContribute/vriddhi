@@ -209,6 +209,9 @@ ignore = [
     "E402",   # module level import not at top (sometimes needed for setup)
     "B007",   # loop variable not used
     "F402",   # import shadowed by loop variable
+    "UP042",  # str+Enum -> StrEnum: str(member) and f-strings would start
+              # rendering the value instead of "Class.MEMBER", which changes
+              # log lines and serialized output. Not a mechanical migration.
 ]
 
 [tool.ruff.lint.per-file-ignores]

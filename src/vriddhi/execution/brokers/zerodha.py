@@ -262,9 +262,7 @@ class ZerodhaAdapter(BrokerAdapter):
             last_price_date = None
             if item.get("last_price_date"):
                 try:
-                    last_price_date = datetime.strptime(
-                        item["last_price_date"], "%Y-%m-%d"
-                    ).date()
+                    last_price_date = datetime.strptime(item["last_price_date"], "%Y-%m-%d").date()
                 except ValueError:
                     last_price_date = None
 

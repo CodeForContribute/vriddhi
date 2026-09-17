@@ -197,13 +197,9 @@ _EQUITY_CATEGORIES = frozenset(
     }
 )
 
-_BUSINESS_TRUST_CATEGORIES = frozenset(
-    {SecurityTaxCategory.REIT, SecurityTaxCategory.INVIT}
-)
+_BUSINESS_TRUST_CATEGORIES = frozenset({SecurityTaxCategory.REIT, SecurityTaxCategory.INVIT})
 
-_GOLD_CATEGORIES = frozenset(
-    {SecurityTaxCategory.GOLD_ETF, SecurityTaxCategory.GOLD_MF}
-)
+_GOLD_CATEGORIES = frozenset({SecurityTaxCategory.GOLD_ETF, SecurityTaxCategory.GOLD_MF})
 
 _DEBT_CATEGORIES = frozenset(
     {

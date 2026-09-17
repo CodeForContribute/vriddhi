@@ -314,6 +314,7 @@ def parse_user_agent(user_agent: str | None) -> tuple[str, str]:
 
     # Try to get version
     import re
+
     if browser == "Chrome":
         match = re.search(r"chrome/(\d+)", ua_lower)
         if match:
@@ -378,7 +379,9 @@ async def start_session(
 
     # Create tokens
     session_id = str(uuid4())
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email, "session_id": session_id})
+    access_token = create_access_token(
+        data={"sub": str(user.id), "email": user.email, "session_id": session_id}
+    )
     refresh_token = create_refresh_token(data={"sub": str(user.id), "session_id": session_id})
 
     # Store session info in Redis
@@ -395,16 +398,18 @@ async def start_session(
     if client_ip and client_ip not in ("127.0.0.1", "localhost", "::1"):
         location = f"IP: {client_ip}"
 
-    session_data = json.dumps({
-        "device": device,
-        "browser": browser,
-        "location": location,
-        "ip": client_ip,
-        "user_agent": user_agent[:200],  # Truncate for storage
-        "last_active": "Now",
-        "created_at": datetime.utcnow().isoformat(),
-        "is_current": True,
-    })
+    session_data = json.dumps(
+        {
+            "device": device,
+            "browser": browser,
+            "location": location,
+            "ip": client_ip,
+            "user_agent": user_agent[:200],  # Truncate for storage
+            "last_active": "Now",
+            "created_at": datetime.utcnow().isoformat(),
+            "is_current": True,
+        }
+    )
 
     # Store session with 7-day expiry (matching refresh token)
     await redis_client.setex(
@@ -1348,7 +1353,9 @@ async def google_callback(
     # Google proves the first factor only; 2FA accounts finish at /2fa/login.
     if user.two_factor_enabled:
         challenge = create_two_factor_challenge(str(user.id))
-        return RedirectResponse(url=f"{frontend_url}/auth/callback?two_factor_challenge={challenge}")
+        return RedirectResponse(
+            url=f"{frontend_url}/auth/callback?two_factor_challenge={challenge}"
+        )
 
     # Create JWT tokens
     access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
@@ -1551,7 +1558,10 @@ async def send_verification_email(email: str, token: str, user_name: str) -> boo
                     },
                     json={
                         "personalizations": [{"to": [{"email": email}]}],
-                        "from": {"email": settings.email.from_email, "name": settings.email.from_name},
+                        "from": {
+                            "email": settings.email.from_email,
+                            "name": settings.email.from_name,
+                        },
                         "subject": subject,
                         "content": [{"type": "text/html", "value": html_content}],
                     },
@@ -1593,9 +1603,12 @@ async def send_password_reset_email(email: str, token: str, user_name: str) -> b
         logger.warning("email_not_configured", message="Skipping email send")
         return False
 
-    reset_url = f"{settings.base_url}/auth/reset-password?token={token}"
     # Also support frontend URL
-    frontend_url = settings.security.allowed_origins[0] if settings.security.allowed_origins else settings.base_url
+    frontend_url = (
+        settings.security.allowed_origins[0]
+        if settings.security.allowed_origins
+        else settings.base_url
+    )
     frontend_reset_url = f"{frontend_url}/reset-password?token={token}"
 
     subject = "Reset your password - Vriddhi"
@@ -1660,7 +1673,10 @@ async def send_password_reset_email(email: str, token: str, user_name: str) -> b
                     },
                     json={
                         "personalizations": [{"to": [{"email": email}]}],
-                        "from": {"email": settings.email.from_email, "name": settings.email.from_name},
+                        "from": {
+                            "email": settings.email.from_email,
+                            "name": settings.email.from_name,
+                        },
                         "subject": subject,
                         "content": [{"type": "text/html", "value": html_content}],
                     },
@@ -1826,7 +1842,11 @@ async def send_verification_email_endpoint(
     )
 
     return SendVerificationEmailResponse(
-        message="Verification email sent. Please check your inbox." if email_sent else "Email service not configured. Please contact support.",
+        message=(
+            "Verification email sent. Please check your inbox."
+            if email_sent
+            else "Email service not configured. Please contact support."
+        ),
         email_sent=email_sent,
     )
 
@@ -1842,9 +1862,7 @@ async def verify_email(
     This endpoint can be called without authentication.
     """
     # Find user with this token
-    result = await db.execute(
-        select(User).where(User.email_verification_token == token)
-    )
+    result = await db.execute(select(User).where(User.email_verification_token == token))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -1854,9 +1872,7 @@ async def verify_email(
         )
 
     # Check if token has expired
-    if user.email_verification_expires and user.email_verification_expires < datetime.now(
-        UTC
-    ):
+    if user.email_verification_expires and user.email_verification_expires < datetime.now(UTC):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification token has expired. Please request a new one.",
@@ -1905,9 +1921,7 @@ async def forgot_password(
 
     # Generate reset token
     token = generate_secure_token()
-    expiry = datetime.now(UTC) + timedelta(
-        hours=settings.email.password_reset_token_expiry_hours
-    )
+    expiry = datetime.now(UTC) + timedelta(hours=settings.email.password_reset_token_expiry_hours)
 
     # Update user with token
     user.password_reset_token = token
@@ -1952,9 +1966,7 @@ async def reset_password(
     Validates the token and updates the user's password.
     """
     # Find user with this token
-    result = await db.execute(
-        select(User).where(User.password_reset_token == request.token)
-    )
+    result = await db.execute(select(User).where(User.password_reset_token == request.token))
     user = result.scalar_one_or_none()
 
     if not user:
@@ -2103,7 +2115,9 @@ async def list_sessions(
         if session_data:
             try:
                 data = json.loads(session_data)
-                session_id = key.decode().split(":")[-1] if isinstance(key, bytes) else key.split(":")[-1]
+                session_id = (
+                    key.decode().split(":")[-1] if isinstance(key, bytes) else key.split(":")[-1]
+                )
                 sessions.append(
                     SessionInfo(
                         id=session_id,

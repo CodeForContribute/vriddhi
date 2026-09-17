@@ -13,7 +13,9 @@ import pytest
 from sqlalchemy import select
 
 from vriddhi.data.models import Holding, Security, SecurityType
-from vriddhi.execution.brokers.base import Exchange, Holding as BrokerHolding, MutualFundHolding
+from vriddhi.execution.brokers.base import Exchange
+from vriddhi.execution.brokers.base import Holding as BrokerHolding
+from vriddhi.execution.brokers.base import MutualFundHolding
 from vriddhi.services.broker_sync import sync_broker_portfolio
 
 

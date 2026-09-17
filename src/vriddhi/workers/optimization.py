@@ -8,7 +8,7 @@ Celery tasks for:
 """
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import numpy as np
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import selectinload
 
 from vriddhi.config import get_settings
-from vriddhi.data.models import Holding, OptimizationRun, Portfolio, Price, Security, TaxLot
+from vriddhi.data.models import Holding, OptimizationRun, Portfolio, Price, TaxLot
 from vriddhi.services.in_app_notifications import notify_optimization_finished
 from vriddhi.tax import rules
 from vriddhi.tax.types import SecurityTaxCategory
@@ -362,15 +362,19 @@ async def _update_job_status(
             job.progress = progress
             # Always update started_at when transitioning to running to fix timezone issues
             if status == "running" and current_status == "pending":
-                job.started_at = datetime.now(tz=timezone.utc)
+                job.started_at = datetime.now(tz=UTC)
             if status in ("completed", "failed"):
-                job.completed_at = datetime.now(tz=timezone.utc)
+                job.completed_at = datetime.now(tz=UTC)
                 if job.started_at:
                     # Ensure both datetimes are timezone-aware for subtraction
-                    started = job.started_at if job.started_at.tzinfo else job.started_at.replace(tzinfo=timezone.utc)
-                    job.duration_seconds = Decimal(str(
-                        (job.completed_at - started).total_seconds()
-                    ))
+                    started = (
+                        job.started_at
+                        if job.started_at.tzinfo
+                        else job.started_at.replace(tzinfo=UTC)
+                    )
+                    job.duration_seconds = Decimal(
+                        str((job.completed_at - started).total_seconds())
+                    )
             if result:
                 job.result = json.dumps(result)
                 # Also update individual columns for API compatibility
@@ -382,7 +386,9 @@ async def _update_job_status(
                     job.expected_return = Decimal(str(metrics.get("expected_return", 0)))
                     job.expected_volatility = Decimal(str(metrics.get("volatility", 0)))
                     job.sharpe_ratio = Decimal(str(metrics.get("sharpe_ratio", 0)))
-                    job.cvar_95 = Decimal(str(metrics.get("cvar_95", 0))) if metrics.get("cvar_95") else None
+                    job.cvar_95 = (
+                        Decimal(str(metrics.get("cvar_95", 0))) if metrics.get("cvar_95") else None
+                    )
                 if result.get("weights"):
                     job.recommended_weights = result["weights"]
                 if result.get("convergence_info"):
@@ -392,7 +398,9 @@ async def _update_job_status(
                         job.num_sweeps = conv["sweeps"]
                 if "tax_impact" in result and result["tax_impact"]:
                     tax = result["tax_impact"]
-                    job.estimated_tax_cost = Decimal(str(tax.get("total_tax", 0))) if tax.get("total_tax") else None
+                    job.estimated_tax_cost = (
+                        Decimal(str(tax.get("total_tax", 0))) if tax.get("total_tax") else None
+                    )
             if error:
                 job.error = error
 
@@ -495,9 +503,7 @@ async def _fetch_holdings(db: AsyncSession, portfolio_id: str):
 
     # Fetch latest price for each security_id
     prices_result = await db.execute(
-        select(Price)
-        .where(Price.security_id.in_(security_ids))
-        .order_by(Price.date.desc())
+        select(Price).where(Price.security_id.in_(security_ids)).order_by(Price.date.desc())
     )
     all_prices = prices_result.scalars().all()
 
@@ -986,7 +992,7 @@ def _calculate_returns(
     # Handle both old format (price.symbol) and new format (price.security_id)
     price_data = []
     for p in prices:
-        symbol = getattr(p, 'symbol', None)
+        symbol = getattr(p, "symbol", None)
         if not symbol and security_id_to_symbol:
             symbol = security_id_to_symbol.get(str(p.security_id))
         if symbol:
@@ -1613,7 +1619,7 @@ def _simulate_backtest(
     # Build price DataFrame - handle both old format (price.symbol) and new format (price.security_id)
     price_data = []
     for p in prices:
-        symbol = getattr(p, 'symbol', None)
+        symbol = getattr(p, "symbol", None)
         if not symbol and security_id_to_symbol:
             symbol = security_id_to_symbol.get(str(p.security_id))
         if symbol:

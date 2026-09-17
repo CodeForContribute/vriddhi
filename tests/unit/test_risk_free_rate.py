@@ -33,9 +33,9 @@ def test_every_module_uses_the_configured_rate():
         "workers.optimization": WORKER_RATE,
         "risk.regime_detector": REGIME_RATE,
         "risk.factor_model": IndianFactorModel.RISK_FREE_RATE,
-        "risk.tail_risk": inspect.signature(
-            TailRiskCalculator.calculate_risk_metrics
-        ).parameters["risk_free_rate"].default,
+        "risk.tail_risk": inspect.signature(TailRiskCalculator.calculate_risk_metrics)
+        .parameters["risk_free_rate"]
+        .default,
         "core.dmrg_optimizer": inspect.signature(DMRGOptimizer.__init__)
         .parameters["risk_free_rate"]
         .default,
@@ -71,9 +71,9 @@ def test_reported_sharpe_is_on_excess_return():
     weights = np.array([0.5, 0.5])
     metrics = _calculate_metrics(returns, weights, ["A", "B"], [holding(100, 1), holding(100, 1)])
 
-    assert metrics["optimized"]["sharpe_ratio"] == pytest.approx(0.0, abs=0.02), (
-        "earning exactly the risk-free rate is a Sharpe of zero, not a positive number"
-    )
+    assert metrics["optimized"]["sharpe_ratio"] == pytest.approx(
+        0.0, abs=0.02
+    ), "earning exactly the risk-free rate is a Sharpe of zero, not a positive number"
 
 
 def test_sharpe_matches_the_returned_return_and_volatility():

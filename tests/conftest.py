@@ -319,6 +319,7 @@ TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 def _compile_jsonb_for_sqlite(type_, compiler, **kw):
     return "JSON"
 
+
 # JWT settings for test tokens
 TEST_JWT_SECRET = "test-secret-key-for-testing-only-do-not-use-in-production"
 TEST_JWT_ALGORITHM = "HS256"

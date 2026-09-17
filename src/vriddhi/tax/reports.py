@@ -528,9 +528,7 @@ class ScheduleCGGenerator:
 
         # Where a year spans a cess change, apply the highest rate present.
         cess_rate = max(cess_rates) if cess_rates else Decimal("0.04")
-        cess = (tax_before_cess * cess_rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        cess = (tax_before_cess * cess_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         def _fmt(rates: set[Decimal]) -> str:
             return ", ".join(f"{(r * 100).normalize():f}%" for r in sorted(rates))

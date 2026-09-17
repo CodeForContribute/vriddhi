@@ -481,8 +481,7 @@ class TaxAwareOptimizer:
 
         # Recommendation: Prefer LTCG sells if exemption available
         exemption_remaining = (
-            self.classifier.ltcg_exemption_for(sale_date)
-            - self.classifier.ltcg_exemption_used_ytd
+            self.classifier.ltcg_exemption_for(sale_date) - self.classifier.ltcg_exemption_used_ytd
         )
         if exemption_remaining > 0 and ltcg_sells:
             recommendations.append(
@@ -698,9 +697,7 @@ class TaxAwareOptimizer:
         if stcg > 0:
             tax += stcg * rules.equity_stcg_rate(sale_date)
         if ltcg > 0:
-            taxable = max(
-                ltcg - self.classifier.ltcg_exemption_for(sale_date), Decimal("0")
-            )
+            taxable = max(ltcg - self.classifier.ltcg_exemption_for(sale_date), Decimal("0"))
             tax += taxable * rules.equity_ltcg_rate(sale_date)
 
         return {
@@ -771,8 +768,7 @@ class TaxAwareOptimizer:
 
         if days_to_fy_end <= 90:
             exemption_remaining = (
-                self.classifier.ltcg_exemption_for(today)
-                - self.classifier.ltcg_exemption_used_ytd
+                self.classifier.ltcg_exemption_for(today) - self.classifier.ltcg_exemption_used_ytd
             )
             recommendations.append(
                 {

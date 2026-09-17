@@ -536,9 +536,7 @@ class Settings(BaseSettings):
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     data_ingestion: DataIngestionSettings = Field(default_factory=DataIngestionSettings)
     tensor: TensorNetworkSettings = Field(default_factory=TensorNetworkSettings)
-    transaction_costs: TransactionCostSettings = Field(
-        default_factory=TransactionCostSettings
-    )
+    transaction_costs: TransactionCostSettings = Field(default_factory=TransactionCostSettings)
     market: IndianMarketSettings = Field(default_factory=IndianMarketSettings)
     firebase: FirebaseSettings = Field(default_factory=FirebaseSettings)
     sms: SMSSettings = Field(default_factory=SMSSettings)

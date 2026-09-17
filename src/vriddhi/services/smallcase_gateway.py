@@ -9,8 +9,6 @@ Documentation: https://developers.gateway.smallcase.com/docs
 
 import time
 from datetime import datetime, timedelta
-from typing import Any
-from uuid import UUID
 
 import httpx
 import jwt

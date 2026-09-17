@@ -468,9 +468,7 @@ async def sync_broker_holdings(
     adapter = await get_broker_adapter(broker_type, current_user, db)
 
     try:
-        result = await sync_broker_portfolio(
-            db, portfolio, adapter, remove_missing=remove_missing
-        )
+        result = await sync_broker_portfolio(db, portfolio, adapter, remove_missing=remove_missing)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -1083,7 +1081,7 @@ async def create_holdings_import_transaction(
         select(BrokerConnection).where(
             BrokerConnection.user_id == user_uuid,
             BrokerConnection.broker == broker,
-            BrokerConnection.is_active == True,
+            BrokerConnection.is_active.is_(True),
         )
     )
     connection = result.scalar_one_or_none()
@@ -1143,7 +1141,7 @@ async def fetch_smallcase_holdings(
         select(BrokerConnection).where(
             BrokerConnection.user_id == user_uuid,
             BrokerConnection.broker == broker,
-            BrokerConnection.is_active == True,
+            BrokerConnection.is_active.is_(True),
         )
     )
     connection = result.scalar_one_or_none()
@@ -1190,7 +1188,6 @@ async def list_supported_brokers():
 
     return {
         "brokers": [
-            {"key": key, "name": name}
-            for key, name in SmallcaseGateway.SUPPORTED_BROKERS.items()
+            {"key": key, "name": name} for key, name in SmallcaseGateway.SUPPORTED_BROKERS.items()
         ]
     }

@@ -10,7 +10,9 @@ from vriddhi.api.middleware.rate_limit import RateLimitMiddleware
 
 
 def middleware() -> RateLimitMiddleware:
-    return RateLimitMiddleware(app=None, requests_per_minute=100, optimization_requests_per_minute=10)
+    return RateLimitMiddleware(
+        app=None, requests_per_minute=100, optimization_requests_per_minute=10
+    )
 
 
 def test_submitting_an_optimization_uses_the_strict_limit():

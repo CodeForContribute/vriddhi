@@ -59,26 +59,16 @@ from vriddhi.data.models import (
     BrokerConnection,
 )
 from vriddhi.data.models import DeviceToken as DeviceTokenModel
-from vriddhi.data.models import (
-    Holding,
-    MarketRegimeState,
-    Portfolio,
-    Price,
-    Security,
-)
+from vriddhi.data.models import Holding, MarketRegimeState, Portfolio, Price, Security
 from vriddhi.data.models import TaxLot as TaxLotModel
-from vriddhi.data.models import (
-    Trade,
-    User,
-)
+from vriddhi.data.models import Trade, User
 from vriddhi.execution.brokers.base import Exchange as BrokerExchange
 from vriddhi.services.email_service import get_email_service
 from vriddhi.services.otp_service import get_otp_service
 from vriddhi.services.sms_service import get_sms_service
-from vriddhi.utils.encryption import decrypt_value, encrypt_value
-
 from vriddhi.tax import rules
 from vriddhi.tax.types import SecurityTaxCategory
+from vriddhi.utils.encryption import decrypt_value, encrypt_value
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()

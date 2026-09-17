@@ -19,8 +19,6 @@ from enum import Enum
 
 import structlog
 
-from vriddhi.tax import rules
-from vriddhi.tax.types import SecurityTaxCategory
 from vriddhi.execution.brokers.base import (
     Exchange,
     Holding,
@@ -30,6 +28,8 @@ from vriddhi.execution.brokers.base import (
     ProductType,
     TransactionCost,
 )
+from vriddhi.tax import rules
+from vriddhi.tax.types import SecurityTaxCategory
 
 logger = structlog.get_logger(__name__)
 
