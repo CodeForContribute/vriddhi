@@ -337,7 +337,8 @@ jobs:
   # ==========================================================================
   e2e-tests:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.58 cannot install browsers on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
     needs: [backend-test, frontend-build]
     if: github.event_name == 'pull_request'
 
