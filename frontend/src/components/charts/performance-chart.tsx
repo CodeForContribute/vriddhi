@@ -26,41 +26,6 @@ interface HistoryPoint {
   benchmark: number;
 }
 
-const generateMockData = (period: string) => {
-  const data = [];
-  let portfolioValue = 100;
-  let benchmarkValue = 100;
-
-  const daysMap: Record<string, number> = {
-    '1M': 22,
-    '3M': 66,
-    '6M': 132,
-    '1Y': 252,
-    '3Y': 756,
-    '5Y': 1260,
-    'ALL': 1260,
-  };
-  const days = daysMap[period] || 252;
-
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - days);
-
-  for (let i = 0; i <= days; i++) {
-    const date = new Date(startDate);
-    date.setDate(date.getDate() + i);
-
-    portfolioValue *= 1 + (Math.random() - 0.48) * 0.015;
-    benchmarkValue *= 1 + (Math.random() - 0.49) * 0.012;
-
-    data.push({
-      date: date.toISOString().split('T')[0],
-      portfolio: portfolioValue,
-      benchmark: benchmarkValue,
-    });
-  }
-  return data;
-};
-
 interface CustomTooltipProps {
   active?: boolean;
   payload?: any[];
@@ -137,7 +102,7 @@ export function PerformanceChart({ period = '1Y', data, portfolioId }: Performan
             }));
             setApiData(parsedData);
           } else {
-            setApiData(null); // Will fall back to mock data
+            setApiData(null);
           }
         }
       } catch (err) {
@@ -152,18 +117,33 @@ export function PerformanceChart({ period = '1Y', data, portfolioId }: Performan
     fetchHistory();
   }, [portfolioId, period]);
 
-  // Use API data if available, otherwise fall back to provided data or mock
+  // Real history only: with none, show an empty state rather than a made-up curve.
   const chartData = useMemo(() => {
     if (apiData && apiData.length > 0) {
       return apiData;
     }
-    return data || generateMockData(period);
-  }, [apiData, data, period]);
+    return data ?? [];
+  }, [apiData, data]);
 
   if (loading) {
     return (
       <div className="w-full h-full flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (chartData.length === 0) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center text-center">
+        <p className="text-sm text-muted-foreground">
+          {error ? 'Could not load performance history' : 'No performance history yet'}
+        </p>
+        {!error && (
+          <p className="text-xs text-muted-foreground mt-1">
+            History builds up once the portfolio has holdings
+          </p>
+        )}
       </div>
     );
   }
