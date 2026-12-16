@@ -287,7 +287,7 @@ export default function PortfolioPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-          <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)} className="shrink-0">
+          <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)} className="shrink-0" aria-label="Import">
             <Upload className="h-4 w-4 sm:mr-2" />
             <span className="hidden sm:inline">Import</span>
           </Button>
@@ -297,6 +297,7 @@ export default function PortfolioPage() {
             onClick={handleSyncClick}
             disabled={isSyncing}
             className="shrink-0"
+            aria-label={isSyncing ? 'Syncing' : 'Sync'}
           >
             {isSyncing ? (
               <>
@@ -310,7 +311,7 @@ export default function PortfolioPage() {
               </>
             )}
           </Button>
-          <Button size="sm" onClick={() => setShowAddHoldingModal(true)} className="shrink-0">
+          <Button size="sm" onClick={() => setShowAddHoldingModal(true)} className="shrink-0" aria-label="Add Holding">
             <Plus className="h-4 w-4 sm:mr-2" />
             <span className="hidden sm:inline">Add Holding</span>
           </Button>
@@ -463,6 +464,8 @@ export default function PortfolioPage() {
                 size="sm"
                 onClick={() => setShowFilterMenu(!showFilterMenu)}
                 className={hasActiveFilters ? 'border-primary' : ''}
+                aria-label="Filter"
+                aria-expanded={showFilterMenu}
               >
                 <Filter className="h-4 w-4 sm:mr-2" />
                 <span className="hidden sm:inline">Filter</span>
@@ -474,7 +477,7 @@ export default function PortfolioPage() {
               </Button>
 
               {showFilterMenu && (
-                <div className="absolute right-0 mt-2 w-56 rounded-lg border bg-card shadow-lg z-50 p-3 space-y-4">
+                <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-56 rounded-lg border bg-card shadow-lg z-50 p-3 space-y-4">
                   <div>
                     <p className="text-sm font-medium mb-2">Tax Status</p>
                     <div className="flex gap-1">
@@ -519,7 +522,7 @@ export default function PortfolioPage() {
             </div>
 
             {/* Export Button */}
-            <Button variant="outline" size="sm" onClick={handleExport}>
+            <Button variant="outline" size="sm" onClick={handleExport} aria-label="Export">
               <Download className="h-4 w-4 sm:mr-2" />
               <span className="hidden sm:inline">Export</span>
             </Button>
