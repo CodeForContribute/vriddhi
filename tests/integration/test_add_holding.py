@@ -186,3 +186,67 @@ async def test_a_future_purchase_date_is_refused(client, test_portfolio, securit
         )
 
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_search_offers_only_symbols_that_can_be_added(
+    client, test_db_session, test_portfolio, security
+):
+    """Search and add read one source: anything search offers, add accepts."""
+    test_db_session.add(
+        Security(id=uuid4(), symbol="NIFTYIDX", name="Test Index", security_type=SecurityType.INDEX)
+    )
+    await test_db_session.commit()
+
+    async with client as http:
+        found = await http.get("/api/v1/portfolio/securities/search", params={"query": "test"})
+        assert found.status_code == 200
+        symbols = [s["symbol"] for s in found.json()]
+        # The index is not holdable, so it is not offered.
+        assert symbols == ["TESTCO"]
+        assert found.json()[0]["name"] == "Test Company Ltd"
+
+        added = await http.post(
+            f"/api/v1/portfolio/{test_portfolio.id}/holdings/add", json=body(symbol=symbols[0])
+        )
+        assert added.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_search_does_not_offer_symbols_missing_from_the_securities_table(client):
+    # INFY used to come from a hardcoded dict, then fail on add with "Unknown symbol".
+    async with client as http:
+        found = await http.get("/api/v1/portfolio/securities/search", params={"query": "INFY"})
+    assert found.status_code == 200
+    assert found.json() == []
+
+
+@pytest.mark.asyncio
+async def test_security_lookup_reads_the_securities_table(client, security):
+    async with client as http:
+        known = await http.get("/api/v1/portfolio/securities/testco")
+        unknown = await http.get("/api/v1/portfolio/securities/INFY")
+    assert known.status_code == 200
+    assert known.json()["symbol"] == "TESTCO"
+    assert known.json()["exchange"] == "NSE"
+    assert unknown.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_holdings_report_holding_period_and_ltcg(client, test_portfolio, security):
+    """Holdings used to omit both fields, so every holding showed as STCG."""
+    old = date.today() - timedelta(days=800)
+    async with client as http:
+        await http.post(
+            f"/api/v1/portfolio/{test_portfolio.id}/holdings/add",
+            json=body(purchase_date=str(old)),
+        )
+        long_term = (await http.get(f"/api/v1/portfolio/{test_portfolio.id}/holdings")).json()
+        assert long_term[0]["holding_days"] == 800
+        assert long_term[0]["is_ltcg"] is True
+
+        # A recent lot of the same security means part of it would be short-term.
+        await http.post(f"/api/v1/portfolio/{test_portfolio.id}/holdings/add", json=body())
+        mixed = (await http.get(f"/api/v1/portfolio/{test_portfolio.id}/holdings")).json()
+    assert mixed[0]["holding_days"] == 800
+    assert mixed[0]["is_ltcg"] is False

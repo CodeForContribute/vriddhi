@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vriddhi.api.dependencies import get_db
@@ -28,8 +28,11 @@ from vriddhi.data.models import Holding as HoldingModel
 from vriddhi.data.models import Portfolio as PortfolioModel
 from vriddhi.data.models import Price as PriceModel
 from vriddhi.data.models import Security as SecurityModel
+from vriddhi.data.models import SecurityType
 from vriddhi.data.models import TaxLot as TaxLotModel
+from vriddhi.tax import rules
 from vriddhi.tax.lot_tracker import TaxLotTracker
+from vriddhi.tax.types import SecurityTaxCategory
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -84,6 +87,10 @@ class HoldingResponse(BaseModel):
     unrealized_gain_pct: Decimal | None
     current_weight: Decimal | None
     target_weight: Decimal | None
+    # Days since the oldest open lot was bought.
+    holding_days: int | None = None
+    # True only when every open lot is long-term, so the whole holding can be sold as LTCG.
+    is_ltcg: bool | None = None
 
 
 class PortfolioSummary(BaseModel):
@@ -422,8 +429,32 @@ async def get_holdings(
     )
     holdings_with_securities = holdings_result.all()
 
+    # Oldest and newest open lot per security, for holding period and LTCG status.
+    lot_dates_result = await db.execute(
+        select(
+            TaxLotModel.security_id,
+            func.min(TaxLotModel.purchase_date),
+            func.max(TaxLotModel.purchase_date),
+        )
+        .where(
+            TaxLotModel.portfolio_id == portfolio_uuid,
+            TaxLotModel.is_closed.is_(False),
+            TaxLotModel.remaining_quantity > 0,
+        )
+        .group_by(TaxLotModel.security_id)
+    )
+    open_lot_dates = {row[0]: (row[1], row[2]) for row in lot_dates_result.all()}
+    today = date.today()
+
     response = []
     for holding, security in holdings_with_securities:
+        holding_days = None
+        is_ltcg = None
+        if security.id in open_lot_dates:
+            oldest, newest = open_lot_dates[security.id]
+            holding_days = (today - oldest).days
+            is_ltcg = rules.is_long_term(SecurityTaxCategory.LISTED_EQUITY, newest, today)
+
         # Get latest price
         price_result = await db.execute(
             select(PriceModel)
@@ -457,6 +488,8 @@ async def get_holdings(
                 unrealized_gain_pct=unrealized_gain_pct,
                 current_weight=holding.current_weight,
                 target_weight=holding.target_weight,
+                holding_days=holding_days,
+                is_ltcg=is_ltcg,
             )
         )
 
@@ -1343,37 +1376,55 @@ def calculate_transaction_charges(
     }
 
 
+# Security types a holding can be added for; derivatives and indices are not holdable.
+_HOLDABLE_SECURITY_TYPES = (
+    SecurityType.EQUITY,
+    SecurityType.MUTUAL_FUND,
+    SecurityType.ETF,
+    SecurityType.BOND,
+)
+
+
+def _security_lookup_response(security: SecurityModel) -> SecurityLookupResponse:
+    return SecurityLookupResponse(
+        symbol=security.symbol,
+        name=security.name,
+        isin=security.isin,
+        exchange=security.exchange.value.upper() if security.exchange else "NSE",
+        security_type=security.security_type.value,
+        sector=security.sector,
+        is_active=security.is_active,
+    )
+
+
 @router.get("/securities/search", response_model=list[SecurityLookupResponse])
 async def search_securities(
     query: str = Query(..., min_length=1, max_length=50, description="Search query"),
     limit: int = Query(10, ge=1, le=50, description="Max results to return"),
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Search for securities by symbol or name.
 
-    Returns matching securities for autocomplete functionality.
+    Reads the securities table, the same source add_holding validates against,
+    so every symbol offered here can actually be added.
     """
     query_upper = query.upper()
-    results = []
+    pattern = f"%{query_upper}%"
 
-    for symbol, details in KNOWN_SECURITIES.items():
-        # Match by symbol or name
-        if query_upper in symbol or query_upper in details["name"].upper():
-            results.append(
-                SecurityLookupResponse(
-                    symbol=symbol,
-                    name=details["name"],
-                    isin=details.get("isin"),
-                    exchange="NSE",
-                    security_type="equity",
-                    sector=details.get("sector"),
-                    is_active=True,
-                )
-            )
-
-            if len(results) >= limit:
-                break
+    result = await db.execute(
+        select(SecurityModel)
+        .where(
+            SecurityModel.is_active.is_(True),
+            SecurityModel.security_type.in_(_HOLDABLE_SECURITY_TYPES),
+            or_(SecurityModel.symbol.ilike(pattern), SecurityModel.name.ilike(pattern)),
+        )
+        # Exact symbol matches first, then alphabetical.
+        .order_by((SecurityModel.symbol == query_upper).desc(), SecurityModel.symbol)
+        .limit(limit)
+    )
+    results = [_security_lookup_response(s) for s in result.scalars().all()]
 
     logger.info(
         "securities_search",
@@ -1388,31 +1439,29 @@ async def search_securities(
 async def get_security(
     symbol: str,
     current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get security details by symbol.
 
     Validates that the symbol exists and returns security information.
     """
-    symbol_upper = symbol.upper()
+    security = (
+        await db.execute(
+            select(SecurityModel).where(
+                SecurityModel.symbol == symbol.upper(),
+                SecurityModel.security_type.in_(_HOLDABLE_SECURITY_TYPES),
+            )
+        )
+    ).scalar_one_or_none()
 
-    if symbol_upper not in KNOWN_SECURITIES:
+    if security is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Security '{symbol}' not found. Please check the symbol and try again.",
         )
 
-    details = KNOWN_SECURITIES[symbol_upper]
-
-    return SecurityLookupResponse(
-        symbol=symbol_upper,
-        name=details["name"],
-        isin=details.get("isin"),
-        exchange="NSE",
-        security_type="equity",
-        sector=details.get("sector"),
-        is_active=True,
-    )
+    return _security_lookup_response(security)
 
 
 @router.post("/calculate-charges", response_model=CalculateChargesResponse)
