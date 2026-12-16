@@ -1,77 +1,61 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, signIn } from './fixtures';
 
 test.describe('Authentication', () => {
-  test.beforeEach(async ({ page }) => {
-    // Clear localStorage before each test
-    await page.goto('/');
-    await page.evaluate(() => localStorage.clear());
-  });
-
-  test('should redirect unauthenticated users to login', async ({ page }) => {
+  test('redirects unauthenticated users to login', async ({ page }) => {
     await page.goto('/portfolio');
-    await expect(page).toHaveURL('/login');
+    await expect(page).toHaveURL(/\/login\?redirect=%2Fportfolio$/);
   });
 
-  test('should display login page correctly', async ({ page }) => {
+  test('displays the login form', async ({ page }) => {
     await page.goto('/login');
 
-    // Check for login form elements
-    await expect(page.getByRole('heading', { name: /sign in/i })).toBeVisible();
-    await expect(page.getByLabel(/email/i)).toBeVisible();
-    await expect(page.getByLabel(/password/i)).toBeVisible();
-    await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
+    await expect(page.getByLabel('Email')).toBeVisible();
+    await expect(page.getByLabel('Password')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
   });
 
-  test('should show error for invalid credentials', async ({ page }) => {
+  test('shows an error for invalid credentials', async ({ page }) => {
     await page.goto('/login');
 
-    await page.getByLabel(/email/i).fill('invalid@example.com');
-    await page.getByLabel(/password/i).fill('wrongpassword');
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.getByLabel('Email').fill('nobody@example.com');
+    await page.getByLabel('Password').fill('wrong-password');
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
 
-    // Should show error message
-    await expect(page.getByText(/invalid/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/incorrect|invalid/i)).toBeVisible();
+    await expect(page).toHaveURL(/\/login/);
   });
 
-  test('should login with valid credentials', async ({ page }) => {
-    await page.goto('/login');
+  test('signs in with valid credentials', async ({ page, user }) => {
+    await signIn(page, user);
 
-    // Fill in demo credentials
-    await page.getByLabel(/email/i).fill('demo@vriddhi.com');
-    await page.getByLabel(/password/i).fill('demo123');
-    await page.getByRole('button', { name: /sign in/i }).click();
-
-    // Should redirect to dashboard
-    await expect(page).toHaveURL('/');
-    await expect(page.getByRole('heading', { name: /dashboard/i })).toBeVisible({
-      timeout: 10000,
-    });
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
   });
 
-  test('should logout successfully', async ({ page }) => {
-    // First login
-    await page.goto('/login');
-    await page.getByLabel(/email/i).fill('demo@vriddhi.com');
-    await page.getByLabel(/password/i).fill('demo123');
-    await page.getByRole('button', { name: /sign in/i }).click();
+  test('signs out and protects pages again', async ({ page, user }) => {
+    await signIn(page, user);
 
-    // Wait for dashboard
-    await expect(page).toHaveURL('/');
+    await page.getByRole('button', { name: 'Account menu' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
 
-    // Click user menu and logout
-    await page.getByRole('button', { name: /user/i }).click();
-    await page.getByRole('menuitem', { name: /sign out/i }).click();
-
-    // Should redirect to login
-    await expect(page).toHaveURL('/login');
+    await expect(page).toHaveURL(/\/login/);
+    await page.goto('/portfolio');
+    await expect(page).toHaveURL(/\/login\?redirect=%2Fportfolio$/);
   });
 });
 
 test.describe('Registration', () => {
-  test('should display registration form', async ({ page }) => {
+  test('creates an account and lands on the dashboard', async ({ page }) => {
     await page.goto('/login');
-    await page.getByRole('link', { name: /create account/i }).click();
+    await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Create Account' })).toBeVisible();
 
-    await expect(page.getByRole('heading', { name: /create account/i })).toBeVisible();
+    await page.getByLabel('Full Name').fill('New E2E User');
+    await page.getByLabel('Email').fill(`e2e-signup-${Date.now()}@example.com`);
+    await page.getByLabel('Password').fill('E2e-Passw0rd!');
+    await page.getByRole('button', { name: 'Create Account' }).click();
+
+    await expect(page).toHaveURL('/');
+    await expect(page.getByRole('heading', { name: 'No Portfolio Found' })).toBeVisible();
   });
 });

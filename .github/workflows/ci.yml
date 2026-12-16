@@ -341,9 +341,69 @@ jobs:
     needs: [backend-test, frontend-build]
     if: github.event_name == 'pull_request'
 
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg15
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: test_user
+      DB_PASSWORD: test_password
+      DB_NAME: test_db
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      ENVIRONMENT: development
+      # Every test signs up and loads pages from one IP; the default 100/minute would throttle the suite.
+      SECURITY_RATE_LIMIT_REQUESTS: 100000
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Migrate and seed the database
+        run: |
+          alembic upgrade head
+          PGPASSWORD=test_password psql -h localhost -U test_user -d test_db -v ON_ERROR_STOP=1 \
+            -f frontend/tests/e2e/seed.sql
+
+      - name: Start API
+        run: |
+          nohup uvicorn vriddhi.api.main:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/health && exit 0; sleep 2; done
+          cat api.log
+          exit 1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -356,16 +416,16 @@ jobs:
           npm ci
           npx playwright install --with-deps
 
-      - name: Start services
-        run: |
-          docker compose up -d db redis
-          sleep 10
-
       - name: Run E2E tests
         working-directory: frontend
         run: npx playwright test
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:8000
+          # Includes /api/v1, as in .env.local and src/lib/api.ts.
+          NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+
+      - name: Show API log
+        if: failure()
+        run: cat api.log
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v4
